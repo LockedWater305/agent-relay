@@ -4,7 +4,7 @@ This pack is for the **BeeZilla project (agent-relay)**. It is a design asset ha
 
 ## Use these files
 
-- `01-production/BeeZilla-Blank-Original-Head.png` is the canonical transparent, 820 × 820 blank from the original front-facing mascot. The lower center is filled with shaded white shell material; the crown and soft edges have been clarified. No eyes, neck, or body. Keep the original thin rim and latch placement in future updates.
+- `01-production/BeeZilla-Blank-Original-Head.png` is the canonical transparent, 820 × 820 blank from the original front-facing mascot. The lower center is filled with shaded white shell material. Shell panels, latches, ears, and antennae follow the sharper left side as the mirrored geometry template. The original middle glass and its asymmetrical reflections remain intact. No eyes, neck, or body.
 - `01-production/overlays/` holds 25 independent transparent expression PNGs. Keep the head and expressions separate. On the 820 × 820 BeeZilla head, start with a 400 × 400 overlay whose top-left corner is at **x = 210, y = 301**. When scaling the head, scale the overlay and offsets by the same factor.
 - For BunnyZilla, MonkeyZilla, or another Zilla, use the same expression overlay on that character's shell; align to the center of its visor and mask to the visor outline. Do not reuse BeeZilla’s whole head on the other characters.
 - `01-production/BeeZilla-Loading-Circle-Transparent.gif` is the seamless 1.2-second loading loop. Use the static Loading PNG for reduced motion. Do not use either for listening or idle.
