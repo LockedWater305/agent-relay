@@ -110,7 +110,9 @@
       <!-- ── inference ─────────────────────────────────────────────── -->
       <section id="inference">
         <h2>Intelligence</h2>
-        <p class="hint">Where answers come from. Your key is stored in this computer's secure storage.</p>
+        <p class="hint">Where answers come from. BeeZilla warns if a key is saved without encryption.</p>
+        <p class="hint" id="inference-scope">Local Only limits which chat models BeeZilla can use. It is not an app-wide internet block. Web search and Music have separate settings.</p>
+        <p class="current" id="inference-destination" role="status">Reading configured chat destination…</p>
 
         <label class="opt">
           <input type="radio" name="provider" value="beezilla" id="provider-beezilla" checked />
@@ -263,6 +265,7 @@
       };
 
       let lastState = null;
+      let unappliedInferenceChange = false;
       let connectingAccount = false;
       const connectHint = "A short-lived token is issued to this computer; your password never reaches the app.";
       const connectCapability = () => lastState?.capabilities?.managedAccountConnect;
@@ -281,6 +284,9 @@
       // refuse" reads like a broken app, so the unconfigured copy is written per
       // selection instead of once.
       function selectionNote(state) {
+        if (state?.inferenceDestination === "loopback") {
+          return "No inference key saved. BeeZilla does not require a key to connect to this service.";
+        }
         const selected = document.querySelector('input[name="provider"]:checked')?.value;
         if (selected === "beezilla") {
           if (state?.capabilities?.managedAccountConnect?.enabled === false) {
@@ -289,6 +295,22 @@
           return "Nothing configured yet. Connect your BeeZilla account, or pick “My own key” to start working.";
         }
         return "Nothing configured yet. Paste your key above and choose Save intelligence.";
+      }
+
+      function renderInferenceDestination(state) {
+        const messages = {
+          loopback: "Chat is configured to use a service on this computer. That service may still relay requests online.",
+          remote: "Chat is configured to use a service online or on another computer. Local Only does not allow this route.",
+          "default-online": "No Base URL is set. Chat is configured to use the default online provider. Local Only does not allow this route.",
+          invalid: "The configured Base URL is not usable. Check the Base URL under Advanced.",
+          expired: "The saved online credential has expired. Renew it or configure a local service.",
+          unconfigured: "No usable chat destination is configured.",
+        };
+        const kind = state?.inferenceDestination;
+        const text = Object.hasOwn(messages, kind)
+          ? messages[kind] : "Could not verify the chat destination from Settings.";
+        $("inference-destination").textContent = text + (unappliedInferenceChange
+          ? " The current engine may not be using this configuration yet." : "");
       }
 
       function renderStatus(state) {
@@ -304,8 +326,9 @@
           $("connect-hint").textContent = connectHint;
         }
         const inf = state?.inference;
+        renderInferenceDestination(lastState);
         $("inference-current").innerHTML = inf
-          ? `Now: <strong>${inf.provider === "beezilla" ? "BeeZilla inference" : inf.provider === "env" ? "environment key" : "your own key"}</strong> · ${inf.key}` +
+          ? `Credential: <strong>${inf.provider === "beezilla" ? "BeeZilla inference" : inf.provider === "env" ? "environment key" : "your own key"}</strong> · ${inf.key}` +
             (inf.source === "env" ? " · overrides saved settings" : "") +
             (inf.expired ? ' · <span style="color:#a4262c">expired — add a new one</span>' : "") +
             (inf.encrypted === false ? " · stored unencrypted" : "")
@@ -378,7 +401,7 @@
       // re-tick the radio from the saved state one line later — picking "My own key"
       // would flip straight back to "BeeZilla inference" and look like a broken click.
       function renderSelectionNote() {
-        if (lastState?.inference || lastState?.inferenceRemovable) return;
+        if (!lastState || lastState.inference || lastState.inferenceRemovable) return;
         $("inference-current").innerHTML = selectionNote(lastState);
       }
 
@@ -406,6 +429,8 @@
       // The settings bridge keeps a successful save/remove even when startup
       // fails, and returns that failure in data.reason rather than res.ok.
       function reportCredentialChange(status, data, completed) {
+        const restarted = !data?.reason && (data?.started === true || data?.restarted === true);
+        if (restarted || status.id === "inference-status") unappliedInferenceChange = !restarted;
         if (data?.status) {
           renderStatus(data.status);
           // A previous Connect result does not describe a saved manual key or
@@ -415,7 +440,7 @@
             $("connect-hint").textContent = connectHint;
           }
         }
-        if (data?.reason || !(data?.started === true || data?.restarted === true)) {
+        if (!restarted) {
           var advice = /Library|history|migration/i.test(data?.reason || "")
             ? "Keep this window open and retry from Settings after Library history is saved. Do not force-quit to apply the change."
             : "Restart the app to apply the change.";
@@ -451,12 +476,14 @@
             return;
           }
           // Sign-in succeeded; reading Settings afterward is a separate operation.
+          unappliedInferenceChange = false;
           const refreshed = await refresh().catch(() => null);
           if (!refreshed?.ok) {
             lastState = {
               ...lastState,
               capabilities: { ...lastState?.capabilities, managedAccountConnect: undefined },
             };
+            renderInferenceDestination(null);
             $("connect-hint").textContent = "Account connected, but couldn’t refresh Settings. Reopen Settings to see the current status.";
             return;
           }
@@ -536,6 +563,7 @@
 
       if (!bridge) {
         $("nobridge").style.display = "block";
+        $("inference-destination").textContent = "Chat destination status is available only inside the BeeZilla desktop app.";
         $("connect-hint").textContent = "Account connection is available only inside the BeeZilla desktop app.";
         document.querySelectorAll("button").forEach((b) => (b.disabled = true));
       } else {
@@ -543,6 +571,7 @@
           if (!res?.ok) throw new Error("Settings unavailable");
         }).catch(() => {
           $("connect-hint").textContent = "Account connection is unavailable until settings can be read. Reopen Settings to try again.";
+          renderInferenceDestination(null);
           say($("inference-status"), "Could not read current settings.", "err");
         });
       }

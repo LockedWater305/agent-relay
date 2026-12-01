@@ -41,6 +41,25 @@ const {
   describeElevenKeyProblem,
 } = await runtimeLib("scripts/lib/music-keys.mjs");
 
+// Configuration, not a provider health check or an egress guarantee. Keep this
+// display-only classification aligned with the runtime's llm.ts (tested below
+// the real Settings bridge). In particular, an explicit loopback doesn't need
+// a key and a LAN host is not eligible for Local Only.
+function configuredChatDestination(inference) {
+  const usableKey = Boolean(inference && !inference.expired);
+  const base = ((usableKey ? inference.baseUrl : process.env.BZ_CHAT_BASE_URL) ?? "").trim();
+  let endpoint;
+  try {
+    const url = new URL(base);
+    if ((url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password) endpoint = url;
+  } catch { /* unknown configuration, not a request */ }
+  const host = endpoint?.hostname ?? "";
+  if (host === "localhost" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host)) return "loopback";
+  if (!usableKey) return inference?.expired ? "expired" : "unconfigured";
+  if (!base) return "default-online";
+  return endpoint ? "remote" : "invalid";
+}
+
 // Send actionable, fixed text to the renderer, not native errors (which may
 // contain document responses, credentials, or private filesystem locations).
 export function publicSettingsResult({ reason, restartFault, ...result }) {
@@ -91,6 +110,7 @@ export function createSettingsHandlers({ dataDir, supervisor, cipher = {}, befor
       // Removal must not depend on successful decryption or provenance. A broken
       // store (or an owned injection whose file vanished) still needs an exit.
       inferenceRemovable: hasRemovableInference(dir) || hasInjectedInferenceKey(),
+      inferenceDestination: configuredChatDestination(inf),
       inference: inf
         ? {
             provider: inf.provider,

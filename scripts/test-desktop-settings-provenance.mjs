@@ -15,6 +15,7 @@ import * as path from "node:path";
 import * as url from "node:url";
 import vm from "node:vm";
 import test from "node:test";
+import { stripTypeScriptTypes } from "node:module";
 import * as security from "../desktop/security.mjs";
 import { createLibraryTransition, canonicalRecord, LEGACY_KEY, PENDING_PREFIX } from "../desktop/library-vault.mjs";
 import * as connect from "../desktop/connect.mjs";
@@ -782,4 +783,144 @@ test("renderer Settings Save refuses managed inference without private adoption"
   assert.equal(fx.starts.length, 1);
   assert.deepEqual(reply, { ok: false, error: "Use Connect BeeZilla account to set up managed inference." });
   checkStored(await fx.status(), byok);
+});
+
+// The destination is a disclosure, not a provider probe. Inspect the real runtime
+// check using an inert fetch so the Settings label follows real chat routing.
+async function transport(env) {
+  const code = stripTypeScriptTypes(read("src/lib/buzzy/llm.ts"));
+  const context = vm.createContext({ URL, process: { env: { BZ_RUNTIME: "local", ...env } },
+    fetch() { assert.fail("the privacy status must not test a provider"); } });
+  const mod = new vm.SourceTextModule(code, { context });
+  await mod.link(() => assert.fail("the transport fixture retired its standalone imports"));
+  await mod.evaluate();
+  return mod.namespace;
+}
+const localBase = "http://127.0.0.1:7331/v1";
+const disclosure = (ui) => ui.nodes.get("inference-destination")?.textContent ?? "";
+
+test("a keyless on-device model is configured, not a prompt to connect to a cloud account", async (t) => {
+  const fx = await fixture(t, { env: { BZ_CHAT_BASE_URL: localBase } });
+  const actual = await transport(fx.starts.at(-1).env);
+  assert.equal(actual.CATALOG_IS_LOCAL, true);
+  assert.equal(actual.localChatTransportIssue(), null);
+  assert.equal(fx.starts.at(-1).env.BZ_CHAT_KEY, undefined);
+  const ui = renderer(fx.bridge);
+  await ui.idle();
+  assert.doesNotMatch(ui.nodes.get("inference-current").innerHTML, /nothing configured|connect your BeeZilla account/i);
+  assert.equal((await fx.status()).inferenceDestination, "loopback");
+  assert.match(disclosure(ui), /configured.*this computer.*still.*online/i);
+  assert.equal(ui.nodes.get("clear-inference").disabled, true);
+  ui.select("byok");
+  ui.nodes.get("baseUrl").value = "https://draft.example.invalid/v1";
+  ui.nodes.get("model").value = "unsaved model";
+  assert.match(disclosure(ui), /this computer/i, "unsaved controls cannot imply a route change");
+  assert.equal(fx.starts.length, 1, "reading or editing a draft in Settings cannot restart the runtime");
+});
+
+test("chat destination status matches the runtime for ordinary loopback and remote settings", async (t) => {
+  const cases = [
+    ["http://localhost:11434/v1", "loopback", true],
+    ["http://[::1]:11434/v1", "loopback", true],
+    ["http://192.168.1.11:11434/v1", "remote", false],
+    ["https://provider.example.invalid/v1", "remote", false],
+    ["", "default-online", false],
+    ["not-an-address", "invalid", false],
+  ];
+  for (const [baseUrl, kind, local] of cases) {
+    const fx = await fixture(t, { stored: { ...byok, baseUrl } });
+    const actual = await transport(fx.starts.at(-1).env);
+    assert.equal(actual.CATALOG_IS_LOCAL, local, baseUrl);
+    assert.equal(Boolean(actual.localChatTransportIssue()), kind === "invalid", baseUrl);
+    assert.equal((await fx.status()).inferenceDestination, kind, baseUrl);
+    const ui = renderer(fx.bridge);
+    await ui.idle();
+    assert.doesNotMatch(disclosure(ui), /https?:|\.invalid|\d{3}\.\d/i, "the new status is a description, not an endpoint echo");
+    assert.match(disclosure(ui), {
+      loopback: /service on this computer/i, remote: /online or on another computer/i,
+      "default-online": /default online provider/i, invalid: /Base URL.*not usable/i,
+    }[kind], kind);
+  }
+});
+
+test("credential expiry does not hide an independently configured loopback", async (t) => {
+  const expired = { ...managed, expiresAt: "2000-01-01T00:00:00.000Z" };
+  const off = await fixture(t, { stored: expired });
+  assert.equal((await off.status()).inferenceDestination, "expired");
+  assert.equal((await transport(off.starts.at(-1).env)).localChatTransportIssue()?.code, "managed_expired");
+  const local = await fixture(t, { stored: expired, env: { BZ_CHAT_BASE_URL: localBase } });
+  assert.equal((await local.status()).inferenceDestination, "loopback");
+  assert.equal((await transport(local.starts.at(-1).env)).localChatTransportIssue(), null);
+  const ui = renderer(local.bridge);
+  await ui.idle();
+  assert.match(disclosure(ui), /service on this computer/i);
+  assert.match(ui.nodes.get("inference-current").innerHTML, /expired/i, "credential disclosure remains separate");
+});
+
+test("a failed Settings lookup does not guess, and a browser without the bridge does not claim a destination", async () => {
+  const failed = renderer({ get: async () => ({ ok: false }) });
+  await failed.idle();
+  failed.select("byok");
+  assert.match(disclosure(failed), /could not verify.*settings/i);
+  assert.doesNotMatch(failed.nodes.get("inference-current").innerHTML, /nothing configured/i);
+  const browser = renderer(undefined);
+  await browser.idle();
+  assert.match(disclosure(browser), /only.*desktop app/i);
+});
+
+test("a sign-in receipt without a fresh Settings read stops reporting the previous destination", async () => {
+  let reads = 0;
+  const ui = renderer({
+    get: async () => ++reads === 1
+      ? { ok: true, data: { inferenceDestination: "loopback", capabilities: { managedAccountConnect: { enabled: true } } } }
+      : { ok: false },
+    // No real account or network. This is the acknowledged bridge response only.
+    connect: async () => ({ ok: true, data: { ok: true } }),
+  });
+  await ui.idle();
+  assert.match(disclosure(ui), /service on this computer/i);
+  await ui.click("connect-account");
+  assert.match(ui.nodes.get("connect-hint").textContent, /connected.*refresh/i);
+  assert.match(disclosure(ui), /could not verify/i);
+  assert.doesNotMatch(disclosure(ui), /service on this computer/i);
+});
+
+test("a saved configuration is not presented as applied after a failed engine restart", async (t) => {
+  const fx = await fixture(t, { stored: byok });
+  const ui = renderer(fx.bridge);
+  await ui.idle();
+  assert.match(disclosure(ui), /online or on another computer/i);
+  fx.setStopFailure(true);
+  ui.nodes.get("key").value = "synthetic-key-local-probe-1234567890";
+  ui.nodes.get("baseUrl").value = localBase;
+  await ui.click("save-inference");
+  assert.equal(fx.starts.at(-1).env.BZ_CHAT_BASE_URL, byok.baseUrl, "the previous runtime is still live");
+  assert.match(ui.nodes.get("inference-status").textContent, /did not restart/i);
+  assert.match(disclosure(ui), /configured.*this computer.*may not be using/i);
+  assert.doesNotMatch(disclosure(ui), /now using|currently using/i);
+});
+
+test("saving a local URL does not hide a genuine remote URL override", async (t) => {
+  const override = "https://override.example.invalid/v1";
+  for (const baseUrl of [override, undefined]) {
+    const fx = await fixture(t, { stored: byok, env: baseUrl ? { BZ_CHAT_BASE_URL: baseUrl } : {} });
+    const ui = renderer(fx.bridge);
+    await ui.idle();
+    ui.nodes.get("key").value = "synthetic-key-local-probe-1234567890";
+    ui.nodes.get("baseUrl").value = localBase;
+    await ui.click("save-inference");
+    assert.match(ui.nodes.get("inference-status").textContent, /restarted/i);
+    assert.equal(fx.starts.at(-1).env.BZ_CHAT_BASE_URL, baseUrl ?? localBase);
+    assert.equal((await transport(fx.starts.at(-1).env)).CATALOG_IS_LOCAL, !baseUrl);
+    assert.match(disclosure(ui), baseUrl ? /online or on another computer/i : /service on this computer/i);
+    assert.doesNotMatch(disclosure(ui), /may not be using/i);
+  }
+});
+
+test("the visible scope distinguishes local inference from an app-wide internet block", () => {
+  const html = read("public/buzzy/settings.html");
+  const policy = html.match(/<p\b[^>]*\bid="inference-scope"[^>]*>([^<]+)<\/p>/i)?.[1] || "";
+  assert.match(policy, /Local Only.*not an app-wide internet block/i);
+  assert.match(policy, /Web search and Music have separate settings/i);
+  assert.match(html, /id="inference-destination"[^>]*role="status"/i);
 });
