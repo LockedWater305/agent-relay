@@ -336,3 +336,50 @@ test("standalone storage: recognized catalogs retain unknown top-level metadata"
   assert.deepEqual(JSON.parse(store.get(localKey)).futurePreference,input.futurePreference);
   assert.equal(page.el("storageNotice").hidden,true);
 });
+
+test("standalone storage: a stale tab cannot restore answers cleared by another tab", () => {
+  const initial = JSON.parse(goodCatalog);
+  initial.jobs[0].answers = {what_happened:"synthetic private detail"};
+  const storage = new Map([[localKey,JSON.stringify(initial)]]), attempts = [];
+  const first = bootStandalone(origin,storage,attempts);
+  const second = bootStandalone(origin,storage,attempts);
+  first.click("memLink"); first.click("forgetJob");
+  const cleared = storage.get(localKey);
+  assert.deepEqual(JSON.parse(cleared).jobs[0].answers,{});
+  second.click("talkLink");
+  assert.equal(storage.get(localKey),cleared,"a snapshot from before the clear must not restore the previous answers");
+  assert.match(second.el("storageNotice").textContent,/changed in another tab/i);
+  const recovered=bootStandalone(origin,storage,attempts);
+  recovered.click("memLink");
+  assert.doesNotMatch(recovered.el("app").innerHTML,/synthetic private detail/);
+  assert.equal(attempts.length,0);
+});
+
+test("standalone storage: an old tab cannot recreate a deleted or replaced catalog", () => {
+  for (const replacement of [null, JSON.stringify({currentId:"other",jobs:[{...savedJob,id:"other"}]})]) {
+    const storage=new Map([[localKey,goodCatalog]]), attempts=[];
+    const old=bootStandalone(origin,storage,attempts);
+    if (replacement===null) storage.delete(localKey);
+    else storage.set(localKey,replacement);
+    old.click("newjob");
+    assert.equal(storage.get(localKey) ?? null,replacement);
+    assert.match(old.el("storageNotice").textContent,/changed in another tab/i);
+    old.click("cancel");
+    assert.equal(storage.get(localKey) ?? null,replacement);
+    assert.equal(attempts.length,0);
+  }
+});
+
+test("standalone storage: failed check before a write leaves the saved catalog untouched", () => {
+  const raw=new Map([[localKey,goodCatalog]]);
+  let readsFail=false;
+  const storage={get(k){if(readsFail)throw Error("unavailable");return raw.get(k);},set(k,v){raw.set(k,v);}};
+  const page=bootStandalone(origin,storage,[]);
+  const before=raw.get(localKey);
+  readsFail=true;page.click("newjob");readsFail=false;
+  assert.equal(raw.get(localKey),before);
+  assert.equal(page.el("storageNotice").hidden,false);
+  assert.match(page.el("storageNotice").textContent,/won’t be saved/i);
+  page.click("cancel");
+  assert.equal(raw.get(localKey),before,"no retry may silently overwrite an unverified copy");
+});

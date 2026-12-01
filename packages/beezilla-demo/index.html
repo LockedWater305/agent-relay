@@ -588,7 +588,9 @@
 
     const catalog = { currentId: null, hideCompleted: true, jobs: [], userId: null };
     let state = emptyJob();
-    let unsafeToReplace = false;
+    const unreadableNotice = "Saved jobs couldn’t be read. They haven’t been replaced. New work in this tab won’t be saved. Copy anything you need before reloading to retry.";
+    let saveHold = "";
+    let expectedCatalog = null;
     let savedEnvelope = null;
 
     function snapshotCurrent() {
@@ -607,12 +609,24 @@
 
     function saveState() {
       snapshotCurrent();
-      if (unsafeToReplace) {
-        storageNotice("Saved jobs couldn’t be read. They haven’t been replaced. New work in this tab won’t be saved. Copy anything you need before reloading to retry.");
+      if (!saveHold) {
+        try {
+          // A still-open tab must not restore a job (or its answers) that
+          // another tab changed or cleared since our last successful save.
+          if (localStorage.getItem(STORAGE_KEY) !== expectedCatalog)
+            saveHold = "Saved jobs changed in another tab. Your edits here won’t be saved over those changes. Copy anything you need before reloading.";
+        } catch (_) {
+          saveHold = unreadableNotice;
+        }
+      }
+      if (saveHold) {
+        storageNotice(saveHold);
         return;
       }
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...savedEnvelope, ...catalog }));
+        const next = JSON.stringify({ ...savedEnvelope, ...catalog });
+        localStorage.setItem(STORAGE_KEY, next);
+        expectedCatalog = next;
         storageNotice("");
       } catch (_) {
         storageNotice("Changes are not saved in this browser. Copy your work before closing or reloading this tab.");
@@ -622,6 +636,7 @@
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
+        expectedCatalog = raw;
         if (raw !== null) {
           const saved = JSON.parse(raw);
           if (saved && !Array.isArray(saved) && Array.isArray(saved.jobs) &&
@@ -657,7 +672,7 @@
       } catch (_) {
         // Unreadable is not the same thing as empty. Normal renders auto-save.
         // Keep this tab temporary rather than replacing potentially recoverable work.
-        unsafeToReplace = true;
+        saveHold = unreadableNotice;
       }
       state = emptyJob();
       catalog.jobs = [state];
