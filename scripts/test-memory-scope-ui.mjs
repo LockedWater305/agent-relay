@@ -163,3 +163,13 @@ test('actual Add company name-submit malformed success cannot turn company Memor
  assert.equal(extra.length,0,'invalid active selection must never fall back to account-wide Memory');
  assert.match(h.root.innerHTML,/Couldn/);assert.doesNotMatch(h.root.innerHTML,/Other company|Saved decision/);
 });
+
+test('opening Memory declares no off-origin fonts or preconnect', () => {
+  const tags = [...html.matchAll(/<(?:link|script|img|iframe)\b[^>]*>/gi)];
+  const endpoints = tags.flatMap((tag) => [...tag[0].matchAll(/\b(?:href|src)\s*=\s*["']([^"']+)["']/gi)].map((match) => match[1]));
+  assert.deepEqual(endpoints.filter((url) => /^(?:https?:)?\/\//i.test(url)), []);
+  for (const [, style] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
+    assert.doesNotMatch(style, /@import\s+(?:url\()?\s*["']?(?:https?:)?\/\/|url\(\s*["']?(?:https?:)?\/\//i);
+  }
+  assert.match(html, /font-family:\s*Inter,\s*system-ui,\s*sans-serif/i);
+});
