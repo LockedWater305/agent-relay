@@ -294,6 +294,41 @@ function metadataImageIO(f){
 }
 function metadataDrop(p,name,x=50,y=60){p.stage.dispatch('drop',{clientX:x,clientY:y,dataTransfer:{files:[{type:'image/png',name}]}});}
 
+// Committed image transformations are user edits in their own right. Inspect
+// the board actually written by the route after each gesture/history action.
+for(const kind of ['move','resize'])test('transform history: completed '+kind+' is undoable without discarding a preceding drawing',async t=>{
+ const images=identityImages();images[0].id=images[1].id='same';
+ const f=await fixture(t,identityBoard(images)),p=await f.mount();await p.draw();await p.save();
+ const before=plain(f.data().board);await imageMove(f,p,1,15,9,kind);await p.save();
+ const after=plain(f.data().board);assert.notDeepEqual(after,before);
+ p.el('undo').click();await p.save();
+ assert.deepEqual(f.data().board,before,'Undo should restore the geometry, not erase the unrelated drawing');
+ assert.deepEqual(selectedImages(p),[1]);
+ p.el('redo').click();await p.save();assert.deepEqual(f.data().board,after);
+ p.el('undo').click();await p.save();p.el('undo').click();await p.save();assert.deepEqual(f.data().board,identityBoard(images));
+});
+test('transform history: the first edit on a saved board supports Undo/Redo and a round trip is a no-op',async t=>{
+ const initial=identityBoard(identityImages()),f=await fixture(t,initial),p=await f.mount();
+ await imageMove(f,p,0,-5,13);await p.save();const moved=plain(f.data().board);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,initial);
+ const writes=f.posts().length;imageStart(p,0);
+ f.event('pointermove',{clientX:415,clientY:106});f.event('pointermove',{clientX:400,clientY:100});f.event('pointerup');
+ await f.timers(1200);assert.equal(f.posts().length,writes,'returning to the original position must not clear Redo or schedule a revision');
+ p.el('redo').click();await p.save();assert.deepEqual(f.data().board,moved);
+});
+test('transform history: autosaving an unrelated drop never leaks an unfinished move; undo steps retain that drop',async t=>{
+ const images=identityImages(),f=await fixture(t,identityBoard(images)),p=await f.mount(),pending=metadataImageIO(f);
+ imageStart(p,1);f.event('pointermove',{clientX:430,clientY:113});metadataDrop(p,'extra.png',32,41);
+ pending[0].onerror();await f.timers(1200);
+ const withDrop=plain(f.data().board);assert.deepEqual(withDrop.images.slice(0,2),images,'save should include the new image, not in-flight geometry');
+ assert.equal(withDrop.images.length,3);
+ f.event('pointermove',{clientX:451,clientY:125});f.event('pointerup');await f.timers(1200);
+ const finished=plain(withDrop);finished.images[1].x+=51;finished.images[1].y+=25;assert.deepEqual(f.data().board,finished);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,withDrop);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,identityBoard(images));
+ p.el('redo').click();await p.save();p.el('redo').click();await p.save();assert.deepEqual(f.data().board,finished);
+});
+
 test('image records including IDs and unknown metadata survive ordinary Save and reload unchanged',async t=>{
  const images=identityImages(),f=await fixture(t,identityBoard(images)),p=await f.mount();
  assert.equal(f.posts().length,0);await p.draw();await p.save();
