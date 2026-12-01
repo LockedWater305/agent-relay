@@ -344,9 +344,19 @@
       pageHidden = true;
       retireBoardCaptures();
     });
-    document.addEventListener("visibilitychange", function () { if (document.hidden) flushSave(); });
+    document.addEventListener("visibilitychange", function () {
+      // On mobile this can be the last observable lifecycle change. Preserve
+      // the actual in-flight ink/geometry without waiting for pointerup/pagehide.
+      if (document.hidden) { finishStroke(); finishImageDrag(); flushSave(); }
+      else if (currentPage() && hydrated && revision !== savedRevision) {
+        // A failed best-effort background save gets one ordinary foreground
+        // retry, even if its acknowledgement arrives just after tab return.
+        function retryVisible() { if (!document.hidden && currentPage() && revision !== savedRevision) autoSave(); }
+        if (pendingSave) pendingSave.then(retryVisible); else retryVisible();
+      }
+    });
     window.addEventListener("beforeunload", function (event) {
-      if (ownsPage() && hydrated && (revision !== savedRevision || pendingSave)) {
+      if (ownsPage() && hydrated && (draft || changedImageDrag() || revision !== savedRevision || pendingSave)) {
         event.preventDefault(); event.returnValue = "";
       }
     });
@@ -684,11 +694,14 @@
       }
       drag.changed = true;
     });
+    function changedImageDrag() {
+      if (!drag || !drag.changed || images.indexOf(drag.image) < 0) return false;
+      var im = drag.image;
+      return drag.mode === "move" ? im.x !== drag.ox || im.y !== drag.oy : im.w !== drag.ow || im.h !== drag.oh;
+    }
     function finishImageDrag(e) {
       if (!drag || (e && e.pointerId !== drag.pointerId)) return;
-      var im = drag.image;
-      var didChange = drag.changed && images.indexOf(im) >= 0 && hydrated && ownsPage() &&
-        (drag.mode === "move" ? im.x !== drag.ox || im.y !== drag.oy : im.w !== drag.ow || im.h !== drag.oh);
+      var didChange = changedImageDrag() && hydrated && ownsPage();
       // One history entry per committed gesture, including an explicit Save or
       // document drain. An excursion back to the origin leaves Redo untouched.
       if (didChange) snapshot();
