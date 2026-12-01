@@ -158,33 +158,58 @@ test('history uses owner-resolved metadata, not card metadata, and persists relo
 });
 // Focus is observed through the actual History resolution; the synthetic
 // drawer and mounted Talk mirror the cold view or the shell's hidden cache.
-function historyFocusFixture(fetcher) {
+function historyFocusFixture(fetcher, options = {}) {
  const u = ui(fetcher), find = u.ctx.document.getElementById;
  const input = find('chatInput'), openButton = {}, elsewhere = {}, calls = [];
  let active = openButton, mounted = true;
- const toggle = { focus() { active = toggle; calls.push('focus History'); } };
- const drawer = { contains: element => element === openButton };
+ const attrs = new Map(), toggleAttrs = new Map(), classes = new Set();
+ if (options.open !== false) classes.add('open');
+ const triggerHandlers = new Map();
+ const toggle = { focus() { active = toggle; calls.push('focus History'); },
+   setAttribute(k,v) { toggleAttrs.set(k,v); }, addEventListener(type,fn){triggerHandlers.set(type,fn);} };
+ const closer = { focus() { active = closer; calls.push('focus Close'); } };
+ const handlers = new Map();
+ const drawer = { inert: options.open === false, contains: element => element === openButton || element === closer,
+   classList: {add: name=>classes.add(name), remove: name=>classes.delete(name), contains: name=>classes.has(name)},
+   setAttribute(k,v) { attrs.set(k,v); }, querySelector: sel => sel === '#sessionsClose' ? closer : null,
+   addEventListener(type,fn){handlers.set(type,fn);} };
  const main = { querySelector: id => id === '#sessionsDrawer' ? drawer : null };
  const screen = {
    closest: sel => sel === 'main' ? main : null,
    contains: node => node === input,
    querySelector: id => id === '#sessionsToggle' ? toggle : null,
  };
- u.ctx.document.getElementById = id => id === 'chatScreen' ? screen :
-   id === 'bzPageCache' && !mounted ? {} : find(id);
+ const own={chatScreen:screen,sessionsDrawer:drawer,sessionsToggle:toggle,sessionsClose:closer};
+ u.ctx.document.getElementById = id => own[id] ??
+   (id === 'bzPageCache' && !mounted ? {} : find(id));
  Object.defineProperty(u.ctx.document, 'activeElement', { get: () => active });
- u.ctx.closeSessionsDrawer = () => calls.push('close');
+ u.ctx.sessionsCloseTimer=null;u.ctx.loadSessions=()=>{calls.push('read History');};
+ u.ctx.clearTimeout=()=>{};u.ctx.setTimeout=()=>1;
+ vm.runInContext(['openSessionsDrawer','closeSessionsDrawer','dismissSessionsDrawer','dismissSessionsOnEscape'].map(fn).join('\n'),u.ctx);
+ const close=u.ctx.closeSessionsDrawer;
+ u.ctx.closeSessionsDrawer = (...args) => { calls.push('close'); return close(...args); };
  u.ctx.showChatScreen = () => calls.push('show');
  input.focus = () => { active = input; calls.push('focus draft'); };
+ const bindings=html.split("\n").filter(line=>
+   ['sessionsToggle','sessionsDrawer','sessionsClose'].some(id=>line.startsWith('    document.getElementById("'+id+'").') &&
+     (line.includes('.onclick =') || line.includes('.addEventListener('))));
+ assert.ok(bindings?.length>=2,'run actual History triggers');
+ vm.runInContext(bindings.join('\n'),u.ctx);
  return { ...u, callsFocus: calls, focused: () => active, focusElsewhere() { active = elsewhere; },
-   hideTalk() { mounted = false; }, toggle, input, openButton, elsewhere };
+   hideTalk() { mounted = false; }, toggle, input, openButton, elsewhere, closer, drawer, attrs,toggleAttrs,
+   fireDrawerKey(key, props = {}, target = drawer) {
+     const event={key,currentTarget:target,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this.stopped=true;},...props};
+     (target===toggle?triggerHandlers:handlers).get('keydown')?.(event);
+     return event;
+   } };
 }
 test('History focus: successful close returns a focused drawer control to the visible trigger', async () => {
  const selected = session('sess_focus'), u = historyFocusFixture(async () => response(transcript(selected)));
  assert.strictEqual(u.focused(), u.openButton);
  assert.equal((await u.ctx.openSession(selected)).id, selected.id);
  assert.strictEqual(u.focused(), u.toggle);
- assert.deepEqual(u.callsFocus, ['close','show','focus History']);
+ assert.deepEqual(u.callsFocus.filter(v=>v!=='focus History'), ['close','show']);
+ assert.equal(u.callsFocus.filter(v=>v==='focus History').length,1);
  assert.deepEqual(u.calls, [{ url: '/api/buzzy/transcript?sessionId='+selected.id, body: null }]);
  assert.equal(u.storage.get('bz_session_id'), selected.id);
 });
@@ -192,7 +217,8 @@ test('History focus: an already selected conversation closes to the same visible
  const u = historyFocusFixture(async () => response(transcript(old)));
  await u.ctx.openSession(old);
  assert.strictEqual(u.focused(), u.toggle);
- assert.deepEqual(u.callsFocus, ['close','show','focus History']);
+ assert.deepEqual(u.callsFocus.filter(v=>v!=='focus History'), ['close','show']);
+ assert.equal(u.callsFocus.filter(v=>v==='focus History').length,1);
 });
 test('History focus: a control chosen elsewhere during the read keeps focus', async () => {
  const gate = deferred(), u = historyFocusFixture(() => gate.promise);
@@ -229,6 +255,66 @@ test('History focus: an unsent draft guard still focuses the draft, without fetc
  assert.strictEqual(u.focused(), u.input);
  assert.deepEqual(u.callsFocus, ['close','focus draft']);
  assert.deepEqual(u.calls, []);
+});
+test('History drawer lifecycle: the shipped closed drawer is inert and its trigger describes it',()=>{
+ assert.match(html,/<aside id="sessionsDrawer"[^>]*aria-hidden="true"[^>]*\binert(?:[\s>])/);
+ assert.match(html,/<button id="sessionsToggle"[^>]*aria-controls="sessionsDrawer"[^>]*aria-expanded="false"/);
+});
+test('History drawer lifecycle: opening enables controls without changing keyboard focus',()=>{
+ const u=historyFocusFixture(async()=>response({}),{open:false});
+ u.toggle.focus();
+ u.toggle.onclick();
+ assert.equal(u.drawer.inert,false);
+ assert.equal(u.drawer.classList.contains('open'),true);
+ assert.equal(u.toggleAttrs.get('aria-expanded'),'true');
+ assert.equal(u.attrs.get('aria-hidden'),'false');
+ assert.strictEqual(u.focused(),u.toggle);
+ assert.deepEqual(u.callsFocus,['focus History','read History']);
+});
+test('History drawer lifecycle: explicit Close returns drawer focus before hiding and does not fetch',()=>{
+ const u=historyFocusFixture(async()=>{throw Error('no fetch');});
+ u.closer.focus();
+ u.closer.onclick();
+ assert.strictEqual(u.focused(),u.toggle);
+ assert.equal(u.drawer.inert,true);
+ assert.equal(u.drawer.classList.contains('open'),false);
+ assert.equal(u.toggleAttrs.get('aria-expanded'),'false');
+ assert.equal(u.attrs.get('aria-hidden'),'true');
+ assert.deepEqual(u.calls,[]);
+});
+test('History drawer lifecycle: plain Escape closes only the open drawer; composing/handled keys do not',()=>{
+ const u=historyFocusFixture(async()=>{throw Error('no fetch');});
+ for(const props of [{isComposing:true},{keyCode:229},{defaultPrevented:true}]) {
+  const ignored=u.fireDrawerKey('Escape',props);
+  assert.equal(ignored.stopped,undefined);
+  assert.equal(u.drawer.classList.contains('open'),true);
+ }
+ const used=u.fireDrawerKey('Escape');
+ assert.equal(used.defaultPrevented,true);
+ assert.equal(used.stopped,true);
+ assert.equal(u.drawer.classList.contains('open'),false);
+ assert.equal(u.drawer.inert,true);
+ assert.strictEqual(u.focused(),u.toggle);
+ assert.equal(u.fireDrawerKey('Escape').defaultPrevented,undefined);
+ assert.deepEqual(u.calls,[]);
+});
+test('History drawer lifecycle: Escape from the History trigger also dismisses its open drawer',()=>{
+ const u=historyFocusFixture(async()=>{throw Error('no fetch');});
+ u.toggle.focus();
+ assert.equal(u.fireDrawerKey('Escape',{},u.toggle).defaultPrevented,true);
+ assert.equal(u.drawer.inert,true);
+ assert.equal(u.drawer.classList.contains('open'),false);
+ assert.strictEqual(u.focused(),u.toggle);
+ assert.deepEqual(u.callsFocus,['focus History','close']);
+ assert.deepEqual(u.calls,[]);
+});
+test('History drawer lifecycle: dismissal does not move focus deliberately placed outside the drawer',()=>{
+ const u=historyFocusFixture(async()=>{throw Error('no fetch');});
+ u.focusElsewhere();
+ u.closer.onclick();
+ assert.strictEqual(u.focused(),u.elsewhere);
+ assert.equal(u.drawer.inert,true);
+ assert.deepEqual(u.calls,[]);
 });
 test('actual reload initializer and restore select exact session before job-wide history',async()=>{
  const s=session('sess_reload','job_reload','co_reload'),u=ui(async()=>response(transcript(s)),{stored:s.id});await u.ctx.restoreTranscript();

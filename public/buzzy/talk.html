@@ -1374,7 +1374,7 @@
               <span class="vt-icon" aria-hidden="true">&#128266;</span><span class="vt-label">Voice</span>
             </button>
             <button id="newSessionBtn" class="secondary sessions-toggle" type="button" title="Start a clean conversation">New session</button>
-            <button id="sessionsToggle" class="secondary sessions-toggle" type="button">History</button>
+            <button id="sessionsToggle" class="secondary sessions-toggle" type="button" aria-controls="sessionsDrawer" aria-expanded="false">History</button>
           </div>
           <p id="chatCompany" class="muted" style="margin:0.15rem 0 0.6rem;font-size:0.9rem"></p>
 
@@ -1483,7 +1483,7 @@
 
     <!-- Sessions drawer -->
     <div id="sessionsOverlay" class="sessions-overlay hidden" aria-hidden="true"></div>
-    <aside id="sessionsDrawer" aria-label="History" aria-hidden="true">
+    <aside id="sessionsDrawer" aria-label="History" aria-hidden="true" inert>
       <div class="drawer-header">
         <h3>History</h3>
         <button id="sessionsClose" class="drawer-close" type="button">Close</button>
@@ -7698,13 +7698,25 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const drawer = document.getElementById("sessionsDrawer");
       const overlay = document.getElementById("sessionsOverlay");
       overlay.classList.remove("hidden");
+      drawer.inert = false;
       drawer.classList.add("open");
       drawer.setAttribute("aria-hidden", "false");
+      document.getElementById("sessionsToggle")?.setAttribute("aria-expanded", "true");
       loadSessions();
     }
-    function closeSessionsDrawer() {
+    function closeSessionsDrawer(focusOwner) {
       const drawer = document.getElementById("sessionsDrawer");
       const overlay = document.getElementById("sessionsOverlay");
+      document.getElementById("sessionsToggle")?.setAttribute("aria-expanded", "false");
+      // Return owned focus before making the closing drawer inert. A later
+      // History result must not steal focus from another control or cached Talk.
+      if (focusOwner && drawer.contains(document.activeElement)) {
+        const screen = activeTalkEntryMount();
+        if (screen?.contains(focusOwner) && screen.closest("main")?.querySelector("#sessionsDrawer") === drawer) {
+          screen.querySelector("#sessionsToggle")?.focus();
+        }
+      }
+      drawer.inert = true;
       drawer.classList.remove("open");
       drawer.setAttribute("aria-hidden", "true");
       clearTimeout(sessionsCloseTimer);
@@ -7712,6 +7724,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         sessionsCloseTimer = null;
         overlay.classList.add("hidden");
       }, 180);
+    }
+    function dismissSessionsDrawer() {
+      closeSessionsDrawer(document.getElementById("chatInput"));
+    }
+    function dismissSessionsOnEscape(event) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+          !document.getElementById("sessionsDrawer")?.classList.contains("open")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dismissSessionsDrawer();
     }
     // Handle auth/errors with plain-language notes; 401 → sign in.
     function sessionsError(msg) {
@@ -7807,15 +7829,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (changesScope && keepUnsentHistoryDraft(input)) return null;
         var messages = data.messages.map(function (m) { return { role: m.role, content: m.content }; });
         selectChatSession(data.session, messages, data.slots && typeof data.slots === "object" ? data.slots : {}, null);
-        closeSessionsDrawer();
+        closeSessionsDrawer(input);
         showChatScreen();
-        // A selected Open button must not keep keyboard focus offscreen. Only
-        // the mounted Talk may restore focus, and never move it from elsewhere.
-        const screen = activeTalkEntryMount();
-        const drawer = screen?.closest("main")?.querySelector("#sessionsDrawer");
-        if (drawer?.contains(document.activeElement) && screen.contains(input)) {
-          screen.querySelector("#sessionsToggle")?.focus();
-        }
         return data.session;
       }).catch(function () {
         if (chatNavigationCurrent(request)) sessionsError("Couldn't open that session. Your current conversation is unchanged. Try again in a moment.");
@@ -7915,7 +7930,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     document.getElementById("newChatBtn").onclick = () => { startNewChat(); };
     document.getElementById("sessionsToggle").onclick = () => { openSessionsDrawer(); };
     document.getElementById("backToRecent").onclick = goBackToRecent;
-    document.getElementById("sessionsClose").onclick = () => { closeSessionsDrawer(); };
+    document.getElementById("sessionsClose").onclick = dismissSessionsDrawer;
+    document.getElementById("sessionsDrawer").addEventListener("keydown", dismissSessionsOnEscape);
+    document.getElementById("sessionsToggle").addEventListener("keydown", dismissSessionsOnEscape);
     document.getElementById("drawerNewChat").onclick = () => { startNewChat(); };
     document.getElementById("sessionsOverlay").addEventListener("click", function () {
       closeSessionsDrawer();
