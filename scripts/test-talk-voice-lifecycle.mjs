@@ -106,6 +106,10 @@ function speechHarness({ realSend = false, controller = true, wav = {} } = {}) {
   if (realSend && source.includes("    function chatTerminalFrame(")) names.push("chatTerminalFrame", "releaseChatReader");
   if (realSend && source.includes("    function paintChatInputAvailability()")) names.push("paintChatInputAvailability");
   if (source.includes("    function invalidatePaperOperation()")) names.push("invalidatePaperOperation");
+  if (source.includes("    function rememberTalkJobEntry(")) {
+    names.push("activeTalkEntryMount", "rememberTalkJobEntry");
+    c.talkEntryMount = c.document.getElementById("chatScreen");
+  }
   runInNewContext(names.map(fn).join("\n"), c, { filename: "talk-speech-lifecycle.js" });
   const stageStart = source.indexOf("    var stagedPaper = null;");
   const stageEnd = source.indexOf('    document.getElementById("paperToggle").onclick', stageStart);

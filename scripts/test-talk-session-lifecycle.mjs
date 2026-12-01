@@ -31,29 +31,113 @@ function fn(name) {
 }
 function ui(fetcher, options = {}) {
  const storage = new Map([['bz_session_id', options.stored === undefined ? old.id : options.stored]]), nodes = new Map(), calls = [];
+ let address = new URL('/buzzy/talk' + (options.search || ''), 'http://local'), entry = options.entry || null;
+ const history = { get state(){return entry;}, replaceState(state,_title,path){
+  if(path !== undefined) address = new URL(path,address);
+  entry = structuredClone(state);
+ } };
  let company = options.company ?? null;
- const node = id => { if (!nodes.has(id)) nodes.set(id, { textContent: '', value: '', classList: { add(){}, remove(){}, toggle(){} }, focus(){}, disabled: false }); return nodes.get(id); };
+ const node = id => { if (!nodes.has(id)) nodes.set(id, { textContent: '', value: '', classList: { add(){}, remove(){}, toggle(){}, contains(){return false;} }, closest(){return null;}, focus(){}, disabled: false }); return nodes.get(id); };
  const globals = { URLSearchParams, AbortSignal, console, SESSIONS_BASE: '/api/buzzy/sessions',
-  window: { location: { search: options.search || '' }, history: { replaceState(){} } },
-  localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k,v) => storage.set(k,v), removeItem: k => storage.delete(k) },
-  sessionStorage: { getItem: () => null }, document: { getElementById: node, querySelectorAll: () => [] },
+  window: { location: { get search(){return address.search;}, get pathname(){return address.pathname;},
+   get href(){return address.href;}, set href(value){address=new URL(value,address);} }, history }, history,
+  localStorage: { getItem: k => storage.get(k) ?? null, setItem: (k,v) => {
+   if(options.storageBlocked) throw Error('Synthetic storage disabled');
+   storage.set(k,v);
+  }, removeItem: k => storage.delete(k) },
+  sessionStorage: { getItem: () => options.projectContext || null },
+  document: { getElementById: id => ['bzPage','bzPageCache'].includes(id) ? null : node(id), querySelectorAll: () => [] },
   activeCompanyId: () => company, BZCompanies: { activeId: () => company },
   fetch: async (url, init = {}) => { calls.push({ url, body: init.body ? JSON.parse(init.body) : null }); return fetcher(url, init); },
   paperOperation: 0, paperBusy: false, cancelPaperOperation: null, stagedPaper: null, renderPaper() {},
   welcomeMessage: () => 'Welcome', speechRequestCurrent: () => true, bzJobCtx: j => j,
  };
  globals.window.BZCompanies = globals.BZCompanies;
- for (const name of ['speechContextChanged','resetContextMeter','setBackVisible','resetDraftGate','setChatMascot','renderChatMessages','updateChrome','renderSlotChecklist','closeSessionsDrawer','showChatScreen','sessionsError']) globals[name] = () => {};
+ for (const name of ['speechContextChanged','resetContextMeter','setBackVisible','resetDraftGate','setChatMascot','renderChatMessages','updateChrome','renderSlotChecklist','closeSessionsDrawer','showChatScreen','sessionsError','showRecentWork','loadCompanyPaper']) globals[name] = () => {};
  const ctx = vm.createContext(globals);
  const start = html.indexOf('    let chatState ='), end = html.indexOf('    // ── Form tab', start);
  assert.ok(start >= 0 && end > start); vm.runInContext(html.slice(start,end),ctx);
  // New helpers are extracted from shipped source, never reproduced here.
- const names = ['chatContextSnapshot','chatContextCurrent','beginChatNavigation','chatNavigationCurrent','finishChatNavigation','validChatSession','storeChatSession','selectChatSession','showChatFailure','restoreTranscript','newChatNow','ensureChatSession','openSession','startNewChat','clearStagedPaper','invalidatePaperOperation'];
+ const names = ['chatContextSnapshot','chatContextCurrent','beginChatNavigation','chatNavigationCurrent','finishChatNavigation','validChatSession','storeChatSession','selectChatSession','showChatFailure','restoreTranscript','newChatNow','ensureChatSession','openSession','startNewChat','clearStagedPaper','invalidatePaperOperation','goBackToRecent','applyChatCompany'];
  const nav = html.match(/^    (?:var|let|const) chatNavigation = .*;$/m);
  if (nav && !html.slice(start,end).includes(nav[0])) vm.runInContext(nav[0],ctx);
  vm.runInContext(names.map(fn).join('\n'),ctx);
- return { ctx, calls, storage, nodes, state: () => vm.runInContext('chatState',ctx), company: c => company = c, set: values => Object.assign(vm.runInContext('chatState',ctx), values) };
+ const openJob = html.match(/^        openJob: function \(id, provided\) \{[^]*?^        \},/m)?.[0];
+ assert.ok(openJob, "exercise the actual in-place project opener");
+ vm.runInContext('var openTalkJob = ({'+openJob+'}).openJob;',ctx);
+ return { ctx, calls, storage, nodes, entry:()=>entry, state: () => vm.runInContext('chatState',ctx), company: c => company = c, set: values => Object.assign(vm.runInContext('chatState',ctx), values) };
 }
+
+test('pending project restart: direct links retain the job even before a session exists', async () => {
+ const project = 'job_explicit';
+ const first = ui(async()=>response({messages:[{role:'assistant',content:'Project history'}]}),
+   {search:'?job='+project, entry:{bzShell:'fixture'},projectContext:JSON.stringify({jobId:project,title:'Stale local copy'})});
+ await first.ctx.restoreTranscript();
+ assert.equal(first.ctx.window.location.search,'','the shell still uses canonical Talk');
+ assert.equal(first.storage.get('bz_session_id'),undefined,'the URL must override any unrelated session');
+ const reopened = ui(async()=>response({messages:[{role:'assistant',content:'Restored project'}]}),
+   {entry:first.entry(),stored:'sess_other_tab',projectContext:JSON.stringify({jobId:project,title:'Stale local copy'})});
+ assert.equal(reopened.state().jobId,project);
+ assert.equal(reopened.state().jobContext ?? null,null,'do not trust old local project content on reload');
+ assert.equal(first.entry().bzShell,'fixture','keep the shell’s own history state');
+ await reopened.ctx.restoreTranscript();
+ assert.deepEqual(reopened.calls,[{url:'/api/buzzy/transcript?jobId='+project,body:null}]);
+ assert.equal(reopened.storage.get('bz_session_id'),'sess_other_tab','reload must not discard another tab’s pointer');
+ assert.equal(reopened.state().messages[0].content,'Restored project');
+});
+test('pending project restart: choosing a project in place preserves it without a hard navigation', async () => {
+ const selected = 'job_in_place', first = ui(async()=>response({messages:[{role:'assistant',content:'Recent work'}]}));
+ assert.equal(first.ctx.openTalkJob(selected),true);
+ assert.equal(first.ctx.window.location.pathname,'/buzzy/talk');
+ const reopened = ui(async()=>response({messages:[{role:'assistant',content:'Recent work'}]}),{entry:first.entry(),stored:null});
+ await reopened.ctx.restoreTranscript();
+ assert.equal(reopened.state().jobId,selected);
+ assert.deepEqual(reopened.calls,[{url:'/api/buzzy/transcript?jobId='+selected,body:null}]);
+});
+test('pending project restart: an exact saved session takes over from the temporary job pointer', async () => {
+ const project = 'job_exact', selected = session('sess_exact',project), first = ui(
+  async (_url,init)=>response(init.method==='POST'?{session:selected}:transcript(selected)),{search:'?job='+project});
+ assert.equal(first.entry()?.bzTalkPendingJob,project);
+ assert.equal(await first.ctx.ensureChatSession(),selected.id);
+ assert.equal(first.entry().bzTalkPendingJob,undefined);
+ const reopened = ui(async()=>response(transcript(selected)),{stored:selected.id,entry:first.entry()});
+ await reopened.ctx.restoreTranscript();
+ assert.deepEqual(reopened.calls,[{url:'/api/buzzy/transcript?sessionId='+selected.id,body:null}]);
+});
+test('pending project restart: blocked session storage keeps the scoped reload fallback', async () => {
+ const project = 'job_only_history', first = ui(async()=>response({session:session('sess_unstored',project)}),
+  { search:'?job='+project,storageBlocked:true });
+ assert.equal(await first.ctx.ensureChatSession(),'sess_unstored');
+ assert.equal(first.storage.get('bz_session_id'),undefined);
+ const reopened = ui(async()=>response({messages:[{role:'assistant',content:'From server'}]}),{stored:null,entry:first.entry()});
+ await reopened.ctx.restoreTranscript();
+ assert.deepEqual(reopened.calls,[{url:'/api/buzzy/transcript?jobId='+project,body:null}]);
+});
+test('pending project restart: returning to Recent or switching company removes the pending project', () => {
+ for(const kind of ['recent','company']){
+  const u = ui(async()=>response({}),{search:'?job=job_leave'});
+  assert.equal(u.entry()?.bzTalkPendingJob,'job_leave');
+  if(kind==='recent') u.ctx.goBackToRecent();
+  else {u.set({boundCompanyId:'co_old'});u.company('co_new');u.ctx.applyChatCompany({id:'co_new',name:'New'});}
+  assert.equal(u.entry()?.bzTalkPendingJob,undefined);
+  const reopened = ui(async()=>response({}),{entry:u.entry(),stored:null});
+  assert.equal(reopened.state().jobId,null);
+ }
+});
+for(const otherPage of ['/buzzy/library','/buzzy/talk'])test('pending project restart: a late result cannot overwrite '+otherPage+' history', async () => {
+ const gate = deferred(), first = ui(()=>gate.promise,{search:'?job=job_original'});
+ assert.equal(first.entry()?.bzTalkPendingJob,'job_original');
+ const loading=first.ctx.ensureChatSession();
+ first.ctx.window.location.href=otherPage;
+ if(otherPage==='/buzzy/talk'){
+  const original=first.ctx.document.getElementById;
+  first.ctx.document.getElementById=id=>id==='bzPage'?{querySelector:()=>({otherTalk:true})}:original(id);
+ }
+ first.ctx.history.replaceState({bzTalkPendingJob:'not_this_page',marker:'unrelated'},'',otherPage);
+ gate.resolve(response({session:session('sess_late','job_original')}));
+ await loading;
+ assert.deepEqual(first.entry(),{bzTalkPendingJob:'not_this_page',marker:'unrelated'});
+});
 
 test('New chat is fresh and retains current job; repeated clicks share one request', async () => {
  const gate = deferred(), u = ui(() => gate.promise); u.set({ ...old, sessionId: old.id, jobId: old.jobId });
