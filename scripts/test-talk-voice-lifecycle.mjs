@@ -1542,3 +1542,111 @@ test("generated file cards: incomplete or unrecognized entries do not invent a f
   assert.doesNotMatch(h.container.innerHTML, /file-card|<img|<audio|href=/);
   assert.equal(h.requests.length, 0);
 });
+
+// Focus is modeled explicitly (including the browser dropping focus on
+// disabling the composer). The production sender and History drawer run;
+// the synthetic reply only exercises normal UI cleanup.
+function turnFocusFixture(lane="text") {
+  const h=thinkingHarness({lane});
+  const nodes=new Map();
+  for (const id of ["chatInput","chatSend","chatDoIt","sessionsToggle","voiceToggle","body"]) {
+    nodes.set(id,h.node(id));
+  }
+  const listeners=new Set(), restored=[];
+  let active=nodes.get("chatInput");
+  let drawerOpen=false;
+  Object.defineProperty(h.c.document,"activeElement",{get:()=>active});
+  h.c.document.body=nodes.get("body");
+  h.c.document.addEventListener=(type,listener)=>{if(type==="focusin")listeners.add(listener);};
+  h.c.document.removeEventListener=(type,listener)=>{if(type==="focusin")listeners.delete(listener);};
+  const move=id=>{
+    active=nodes.get(id);
+    for(const listener of listeners)listener({target:active});
+  };
+  nodes.get("chatInput").focus=()=>{restored.push("chatInput");move("chatInput");};
+  h.node("sessionsDrawer").classList.add=cls=>{if(cls==="open")drawerOpen=true;};
+  h.node("sessionsDrawer").classList.contains=cls=>cls==="open"&&drawerOpen;
+  Object.assign(h.c,{clearTimeout(){},sessionsCloseTimer:null,loadSessions(){}});
+  runInNewContext(fn("openSessionsDrawer"),h.c);
+  return {...h,nodes,listeners,move,restored,drawerOpen:()=>drawerOpen};
+}
+async function finishFocusedTurn(h,turn,lane="text") {
+  if(lane==="buffered")turn.request.resolve(response({ok:true,reply:"Exact completed reply"}));
+  else {
+    const stream=streamFixture(turn.request);await settle();
+    stream.frame("done",{ok:true,reply:"Exact completed reply"});
+  }
+  await turn.sending;
+  assert.match(h.container.innerHTML,/Exact completed reply/);
+  assert.equal(h.requests.length,1);
+  assert.equal(h.listeners.size,0,"turn-specific focus tracking was removed");
+  assertTurnSettled(h);
+}
+test("Talk turn focus: the completed reply keeps focus in the open History interaction",async()=>{
+  const h=turnFocusFixture(),first=await startThinking(h);
+  h.move("sessionsToggle");
+  h.c.openSessionsDrawer();
+  await finishFocusedTurn(h,first);
+  assert.equal(h.drawerOpen(),true);
+  assert.equal(h.c.document.activeElement,h.nodes.get("sessionsToggle"));
+  assert.deepEqual(h.restored,[]);
+});
+test("Talk turn focus: if History opens with browser body focus, don't focus behind its drawer",async()=>{
+  const h=turnFocusFixture(),first=await startThinking(h);
+  h.move("body");
+  h.c.openSessionsDrawer();
+  await finishFocusedTurn(h,first);
+  assert.equal(h.drawerOpen(),true);
+  assert.equal(h.c.document.activeElement,h.c.document.body);
+  assert.deepEqual(h.restored,[]);
+});
+test("Talk turn focus: another control taking focus remains respected even if it later blurs",async()=>{
+  const h=turnFocusFixture(),first=await startThinking(h);
+  h.move("voiceToggle");
+  h.move("body");
+  await finishFocusedTurn(h,first);
+  assert.equal(h.c.document.activeElement,h.c.document.body);
+  assert.deepEqual(h.restored,[]);
+});
+test("Talk turn focus: preserve a control already focused before the turn",async()=>{
+  const h=turnFocusFixture("buffered");
+  h.move("voiceToggle");
+  const first=await startThinking(h);
+  await finishFocusedTurn(h,first,"buffered");
+  assert.equal(h.c.document.activeElement,h.nodes.get("voiceToggle"));
+  assert.deepEqual(h.restored,[]);
+});
+test("Talk turn focus: restores the composer after implicit blur without another chosen control",async()=>{
+  const h=turnFocusFixture(),first=await startThinking(h);
+  h.move("body");
+  await finishFocusedTurn(h,first);
+  assert.deepEqual(h.restored,["chatInput"]);
+  assert.equal(h.c.document.activeElement,h.nodes.get("chatInput"));
+});
+test("Talk turn focus: a refused turn also cleans up without stealing focus",async()=>{
+  const h=turnFocusFixture(),first=await startThinking(h);
+  h.move("voiceToggle");
+  first.request.resolve(Response.json({ok:false,notSent:true,code:"no_inference_config",error:"Set up inference in Settings."},{status:503}));
+  await first.sending;
+  assertTurnSettled(h);
+  assert.equal(h.listeners.size,0);
+  assert.equal(h.c.document.activeElement,h.nodes.get("voiceToggle"));
+  assert.equal(h.node("chatInput").value,"synthetic question");
+  assert.match(h.node("chatError").textContent,/back in the composer/i);
+});
+
+test("Talk turn focus: repaint cannot convert a previously focused control into composer ownership",async()=>{
+  const h=turnFocusFixture("buffered");
+  h.move("voiceToggle");
+  const render=h.c.renderChatMessages;
+  let entered=false;
+  h.c.renderChatMessages=(...args)=>{
+    render(...args);
+    if(!entered){entered=true;h.move("body");}
+  };
+  const first=await startThinking(h);
+  assert.equal(h.c.document.activeElement,h.c.document.body);
+  await finishFocusedTurn(h,first,"buffered");
+  assert.deepEqual(h.restored,[]);
+  assert.equal(h.c.document.activeElement,h.c.document.body);
+});
