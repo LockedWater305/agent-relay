@@ -18,7 +18,8 @@ const librarySource = readFileSync(new URL("../public/buzzy/library.html", impor
 const libraryRedirect = librarySource.match(/if \(window\.location\.pathname\.replace\([^\n]+\n\s+if \(window\.BeeZillaShell\) window\.BeeZillaShell\.go\("\/buzzy\/talk"\);\n\s+}/)?.[0];
 assert.ok(libraryRedirect, "exercise Library's actual location-sensitive bootstrap guard");
 const talkSource = readFileSync(new URL("../public/buzzy/talk.html", import.meta.url), "utf8");
-const talkParamsStart = talkSource.indexOf("    var expertFromUrl =");
+const pendingJobStart = talkSource.indexOf("    var talkEntryMount =");
+const talkParamsStart = pendingJobStart >= 0 ? pendingJobStart : talkSource.indexOf("    var expertFromUrl =");
 const talkParamsEnd = talkSource.indexOf("    // ── Form tab", talkParamsStart);
 assert.ok(talkParamsStart > 0 && talkParamsEnd > talkParamsStart, "exercise Talk's actual query consumption");
 const storeChatSession = talkSource.match(/^    function storeChatSession\([^]*?^    }/m)?.[0];
@@ -152,6 +153,9 @@ function pageDocument(key, external = false) {
   const main = doc.body.appendChild(doc.createElement("main"));
   main.setAttribute("data-page", key);
   main.id = key.split("?")[0] === TALK ? "chat" : "content";
+  if (main.id === "chat") {
+    main.appendChild(doc.createElement("div")).id = "chatScreen";
+  }
   if (external) {
     const script = doc.body.appendChild(doc.createElement("script"));
     script.setAttribute("src", "/fixture/external.js");
@@ -491,6 +495,7 @@ for (const parameter of ["job", "expert"]) {
     const h = harness(LIBRARY);
     await h.shell.go(TALK + `?${parameter}=fixture`);
     h.assertPage(TALK);
+    assert.equal(h.history.state.bzTalkPendingJob, parameter === "job" ? "fixture" : undefined);
     const chat = h.document.getElementById("chat");
     chat.draft = "keep my context-specific draft";
     await h.shell.go(MEMORY);
@@ -499,6 +504,7 @@ for (const parameter of ["job", "expert"]) {
     h.history.back();
     await h.idle();
     h.assertPage(TALK);
+    assert.equal(h.history.state.bzTalkPendingJob, parameter === "job" ? "fixture" : undefined);
     assert.equal(h.document.getElementById("chat"), chat);
     assert.equal(chat.draft, "keep my context-specific draft");
     assert.equal(h.requests.filter((r) => r.key.startsWith(TALK)).length, 1);

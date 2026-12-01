@@ -2135,8 +2135,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function storeChatSession(id) {
       try {
-        if (id) localStorage.setItem("bz_session_id", id);
-        else localStorage.removeItem("bz_session_id");
+        if (id) {
+          localStorage.setItem("bz_session_id", id);
+          // The precise selector is durable now. Do not restore a job-wide
+          // transcript after the server has given this visit a real session.
+          rememberTalkJobEntry(null);
+        } else localStorage.removeItem("bz_session_id");
       } catch (_) { /* storage-disabled sessions remain usable in this visit */ }
     }
 
@@ -2166,31 +2170,55 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       error.classList.remove("hidden");
     }
 
-    // ── Expert query param ─────────────────────────────────────────────
-    var expertFromUrl = new URLSearchParams(window.location.search).get("expert");
-    if (expertFromUrl) {
-      chatState.expert = expertFromUrl;
-      window.history.replaceState({}, "", "/buzzy/talk");
+    var talkEntryMount = activeTalkEntryMount();
+    function activeTalkEntryMount() {
+      var page = document.getElementById("bzPage");
+      if (page) return page.querySelector("#chatScreen");
+      return document.getElementById("bzPageCache") ? null : document.getElementById("chatScreen");
     }
 
-    // ── Job context from the Jobs card "Chat" button ───────────────────
-    // sessionStorage payload (set by openJobChat) gives the agent the project
-    // context; the ?job= param identifies the job for transcript restore.
-    var jobFromUrl = new URLSearchParams(window.location.search).get("job");
-    if (jobFromUrl) {
-      // A direct job link is an explicit selection, not the last session from
-      // another job. Session-first restoration below must not override it.
-      chatState.sessionId = null;
-      storeChatSession(null);
-      chatState.jobId = jobFromUrl;
+    function rememberTalkJobEntry(jobId, path) {
       try {
-        var jobCtx = JSON.parse(sessionStorage.getItem("bz_open_job") || "null");
-        if (jobCtx && jobCtx.jobId === jobFromUrl) {
-          chatState.jobContext = jobCtx;
-        }
-      } catch (_) {}
-      window.history.replaceState({}, "", "/buzzy/talk");
+        // A cached Talk must not touch another page's history entry. Capture
+        // this document's own node and recognize the initial hard-load case.
+        if (!/^\/buzzy\/talk(?:\.html)?\/?$/.test(window.location.pathname) ||
+            !talkEntryMount || activeTalkEntryMount() !== talkEntryMount) return;
+        var h = window.history, previous = h.state;
+        if (!jobId && !path && !previous?.bzTalkPendingJob) return;
+        var next = { ...previous };
+        if (jobId) next.bzTalkPendingJob = jobId;
+        else delete next.bzTalkPendingJob;
+        if (path) h.replaceState(next, "", path);
+        else h.replaceState(next, "");
+      } catch (_) { /* disabled history does not prevent using Talk */ }
     }
+
+    // Keep the canonical address so the shell reuses the live Talk engine.
+    // Only the pending project ID survives reload in this history entry.
+    // It selects an authenticated GET, never authorizes a conversation/send.
+    var talkUrlParams = new URLSearchParams(window.location.search);
+    var expertFromUrl = talkUrlParams.get("expert");
+    if (expertFromUrl) chatState.expert = expertFromUrl;
+    var jobFromUrl = talkUrlParams.get("job");
+    var jobFromEntry = window.history?.state?.bzTalkPendingJob;
+    var pendingJobId = jobFromUrl ||
+      (typeof jobFromEntry === "string" && jobFromEntry.length <= 256 ? jobFromEntry : null);
+    if (pendingJobId) {
+      // A direct or pending job beats a shared last-session pointer from a
+      // different visit. Reload must not erase another tab's newer pointer.
+      chatState.sessionId = null;
+      chatState.jobId = pendingJobId;
+      if (jobFromUrl) {
+        storeChatSession(null);
+        // Use a matching in-page handoff only for the original open. After a
+        // reload, old local project data is not evidence of current ownership.
+        try {
+          var jobCtx = JSON.parse(sessionStorage.getItem("bz_open_job") || "null");
+          if (jobCtx && jobCtx.jobId === pendingJobId) chatState.jobContext = jobCtx;
+        } catch (_) {}
+      }
+    }
+    if (jobFromUrl || expertFromUrl) rememberTalkJobEntry(pendingJobId, "/buzzy/talk");
 
     // ── Form tab ───────────────────────────────────────────────────────
     var FORM_FIELDS = [
@@ -5265,7 +5293,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // Talk and from the Library gave two different greetings.
           if (!ctx && provided) ctx = bzJobCtx(provided);
           chatState.sessionId = null;
-          try { localStorage.removeItem("bz_session_id"); } catch (_) {}
+          chatState.sessionVerified = false;
+          storeChatSession(null);
           chatState.jobId = id;
           chatState.jobContext = ctx;
           chatState.slots = {};
@@ -5274,7 +5303,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           renderPaper(null);
           resetDraftGate();
           setBackVisible(true);
-          try { history.replaceState(null, "", "/buzzy/talk"); } catch (_) {}
+          rememberTalkJobEntry(id, "/buzzy/talk");
           updateChrome();
           restoreTranscript();
           showRecentWork();
@@ -6282,7 +6311,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       chatState.paper = null;
       renderPaper(null);
       resetDraftGate();
-      try { history.replaceState(null, "", window.location.pathname); } catch (_) {}
+      rememberTalkJobEntry(null, window.location.pathname);
       updateChrome();
       showRecentWork();
     }
@@ -7630,6 +7659,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         chatState.sessionId = null;
         chatState.sessionVerified = false;
         storeChatSession(null);
+        rememberTalkJobEntry(null);
         chatState.jobId = null;
         chatState.jobContext = null;
         chatState.paper = null;
