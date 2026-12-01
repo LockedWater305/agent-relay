@@ -86,6 +86,13 @@
       margin: 0 auto;
       padding: 2rem 1.25rem 4rem;
     }
+    #storageNotice {
+      max-width: 720px;
+      margin: 1rem auto 0;
+      padding: .75rem 1.25rem;
+      border-left: 3px solid var(--bz-yellow);
+      background: var(--bz-panel);
+    }
     h1 {
       font-size: 1.75rem;
       margin: 0 0 0.5rem;
@@ -505,6 +512,7 @@
       <span class="phase" id="phaseLabel">Your jobs</span>
     </nav>
   </header>
+  <p id="storageNotice" role="status" aria-live="polite" hidden></p>
   <main id="app"></main>
   <script src="sow-pdf.js"></script>
   <script src="experts.js"></script>
@@ -580,6 +588,8 @@
 
     const catalog = { currentId: null, hideCompleted: true, jobs: [], userId: null };
     let state = emptyJob();
+    let unsafeToReplace = false;
+    let savedEnvelope = null;
 
     function snapshotCurrent() {
       if (!state.id) return;
@@ -589,19 +599,34 @@
       else catalog.jobs.unshift(copy);
     }
 
+    function storageNotice(message) {
+      const notice = document.getElementById("storageNotice");
+      if (notice.textContent !== message) notice.textContent = message;
+      notice.hidden = !message;
+    }
+
     function saveState() {
       snapshotCurrent();
+      if (unsafeToReplace) {
+        storageNotice("Saved jobs couldn’t be read. They haven’t been replaced. New work in this tab won’t be saved. Copy anything you need before reloading to retry.");
+        return;
+      }
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(catalog));
-      } catch (_) { /* quota, private mode */ }
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...savedEnvelope, ...catalog }));
+        storageNotice("");
+      } catch (_) {
+        storageNotice("Changes are not saved in this browser. Copy your work before closing or reloading this tab.");
+      }
     }
 
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
+        if (raw !== null) {
           const saved = JSON.parse(raw);
-          if (saved && Array.isArray(saved.jobs)) {
+          if (saved && !Array.isArray(saved) && Array.isArray(saved.jobs) &&
+              saved.jobs.every((job) => job && typeof job === "object" && !Array.isArray(job) && job.id)) {
+            savedEnvelope = saved;
             catalog.jobs = saved.jobs;
             catalog.hideCompleted = saved.hideCompleted !== false;
             catalog.userId = saved.userId || catalog.userId;
@@ -613,11 +638,13 @@
             if (!state.screen || state.screen === "intro") state.screen = "jobs";
             return true;
           }
+          throw new Error("Unrecognized saved job list");
         }
         const legacy = localStorage.getItem(LEGACY_KEY);
-        if (legacy) {
+        if (legacy !== null) {
           const old = JSON.parse(legacy);
-          if (old && typeof old === "object") {
+          if (old && typeof old === "object" && !Array.isArray(old) &&
+              ["answers","screen","problem","messages","q","template"].some((k) => Object.hasOwn(old,k))) {
             state = Object.assign(emptyJob("job_legacy"), old);
             state.id = "job_legacy";
             catalog.jobs = [state];
@@ -625,8 +652,13 @@
             state.screen = "jobs";
             return true;
           }
+          throw new Error("Unrecognized previous job format");
         }
-      } catch (_) { /* corrupt */ }
+      } catch (_) {
+        // Unreadable is not the same thing as empty. Normal renders auto-save.
+        // Keep this tab temporary rather than replacing potentially recoverable work.
+        unsafeToReplace = true;
+      }
       state = emptyJob();
       catalog.jobs = [state];
       catalog.currentId = state.id;

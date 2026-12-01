@@ -249,3 +249,90 @@ for (const origin of ["http://127.0.0.1:4747", "https://hosted.example"]) {
     assert.equal(attempts.length, 0, "local demo workflows must not attempt ambient uploads");
   });
 }
+
+// Local storage recovery is part of keeping private demo work local: a failed
+// read must never overwrite the only recoverable copy with a fresh empty job.
+const localKey = "beezilla-jobs-v1", oldKey = "beezilla-dana-v1";
+const origin = "https://hosted.example";
+const savedJob = { id: "saved-example", screen: "jobs", answers: {}, skipped: {}, q:0,
+  problem:"synthetic existing job", messages:[], events:[], board:{Waiting:[],Working:[],"Needs you":[],Done:[]} };
+const goodCatalog = JSON.stringify({currentId:savedJob.id,jobs:[savedJob],userId:"synthetic"});
+
+for (const [description, key, bytes] of [
+  ["truncated JSON", localKey, '{"jobs":[{"id":"synthetic saved job"'],
+  ["unrecognized format", localKey, '{"version":99,"futureJobs":["preserve-me"]}'],
+  ["unrecognized job row", localKey, '{"jobs":[{"futureId":"keep-this-row"}]}'],
+  ["empty existing value", localKey, ""],
+  ["unrecognized legacy data", oldKey, '{"futureSchema":"keep this record"}'],
+  ["malformed legacy JSON", oldKey, '{"answers":{"what_happened":'],
+]) test(`standalone storage: ${description} stays untouched across use and reload`, () => {
+  const storage = new Map([[key, bytes]]), attempts = [];
+  for (let run=0; run<2; run++) {
+    const page = bootStandalone(origin, storage, attempts);
+    assert.equal(storage.get(key), bytes);
+    assert.equal(page.el("storageNotice").hidden, false);
+    assert.match(page.el("storageNotice").textContent, /work in this tab won’t be saved/i);
+    page.click("newjob"); page.template.onclick(); page.click("next");
+    page.el("prob").value = "synthetic temporary work"; page.click("go");
+    assert.match(page.el("app").innerHTML,/synthetic temporary work/);
+    assert.equal(storage.get(key), bytes);
+    assert.equal(storage.size, 1, "do not shadow old work or duplicate personal data under backup keys");
+  }
+  assert.equal(attempts.length,0);
+});
+
+test("standalone storage: transient read failure freezes all writes for that tab; fresh reload recovers", () => {
+  const raw = new Map([[localKey,goodCatalog]]), attempts = [];
+  let once = true;
+  const storage = {
+    get(k) { if (once) { once = false; throw Error("temporary storage read error"); } return raw.get(k); },
+    set(k,v) { raw.set(k,v); },
+  };
+  const page = bootStandalone(origin, storage, attempts);
+  assert.equal(raw.get(localKey),goodCatalog);
+  page.click("newjob"); page.click("cancel");
+  assert.equal(raw.get(localKey),goodCatalog);
+  const recovered = bootStandalone(origin, storage, attempts);
+  assert.match(recovered.el("app").innerHTML,/synthetic existing job/);
+  assert.equal(recovered.el("storageNotice").hidden,true);
+  assert.equal(JSON.parse(raw.get(localKey)).currentId,savedJob.id);
+  assert.equal(attempts.length,0);
+});
+
+test("standalone storage: a failed write is visible and later successful save clears the warning", () => {
+  const raw = new Map([[localKey,goodCatalog]]), attempts = [];
+  let full = true;
+  const storage = { get:k=>raw.get(k),set:(k,v)=>{if(full)throw Error("quota");raw.set(k,v);} };
+  const page = bootStandalone(origin, storage, attempts);
+  assert.equal(page.el("storageNotice").hidden,false);
+  assert.match(page.el("storageNotice").textContent,/not saved/i);
+  assert.equal(raw.get(localKey),goodCatalog);
+  full=false; page.click("newjob");
+  assert.equal(page.el("storageNotice").hidden,true);
+  const saved = JSON.parse(raw.get(localKey));
+  assert.ok(saved.jobs.some(j=>j.id===savedJob.id && j.problem===savedJob.problem));
+  assert.ok(saved.jobs.some(j=>j.id===saved.currentId && j.screen==="pick"));
+  assert.equal(attempts.length,0);
+});
+
+test("standalone storage: a recognized legacy record still migrates normally", () => {
+  const raw = JSON.stringify({...savedJob, id:"old-id"}), storage = new Map([[oldKey,raw]]);
+  const page = bootStandalone(origin, storage, []);
+  assert.equal(page.el("storageNotice").hidden,true);
+  assert.equal(storage.get(oldKey),raw);
+  const migrated=JSON.parse(storage.get(localKey));
+  assert.equal(migrated.currentId,"job_legacy");
+  assert.equal(migrated.jobs[0].problem,savedJob.problem);
+});
+
+
+test("standalone storage: recognized catalogs retain unknown top-level metadata", () => {
+  const input=JSON.parse(goodCatalog);
+  input.futurePreference={localOnly:true, tags:["kept"]};
+  const store=new Map([[localKey,JSON.stringify(input)]]);
+  const page=bootStandalone(origin,store,[]);
+  assert.match(page.el("app").innerHTML,/synthetic existing job/);
+  page.click("newjob");
+  assert.deepEqual(JSON.parse(store.get(localKey)).futurePreference,input.futurePreference);
+  assert.equal(page.el("storageNotice").hidden,true);
+});
