@@ -37,7 +37,7 @@ function ui(fetcher, options = {}) {
   entry = structuredClone(state);
  } };
  let company = options.company ?? null;
- const node = id => { if (!nodes.has(id)) nodes.set(id, { textContent: '', value: '', classList: { add(){}, remove(){}, toggle(){}, contains(){return false;} }, closest(){return null;}, focus(){}, disabled: false }); return nodes.get(id); };
+ const node = id => { if (!nodes.has(id)) nodes.set(id, { textContent: '', value: '', classList: { add(){}, remove(){}, toggle(){}, contains(){return false;} }, closest(){return null;}, contains(){return false;}, focus(){}, disabled: false }); return nodes.get(id); };
  const globals = { URLSearchParams, AbortSignal, console, SESSIONS_BASE: '/api/buzzy/sessions',
   window: { location: { get search(){return address.search;}, get pathname(){return address.pathname;},
    get href(){return address.href;}, set href(value){address=new URL(value,address);} }, history }, history,
@@ -49,6 +49,7 @@ function ui(fetcher, options = {}) {
   document: { getElementById: id => ['bzPage','bzPageCache'].includes(id) ? null : node(id), querySelectorAll: () => [] },
   activeCompanyId: () => company, BZCompanies: { activeId: () => company },
   fetch: async (url, init = {}) => { calls.push({ url, body: init.body ? JSON.parse(init.body) : null }); return fetcher(url, init); },
+  voice: {}, confirmSessionDeletion: options.confirm || (() => true), paintChatInputAvailability() {},
   paperOperation: 0, paperBusy: false, cancelPaperOperation: null, stagedPaper: null, renderPaper() {},
   welcomeMessage: () => 'Welcome', speechRequestCurrent: () => true, bzJobCtx: j => j,
  };
@@ -58,10 +59,11 @@ function ui(fetcher, options = {}) {
  const start = html.indexOf('    let chatState ='), end = html.indexOf('    // ── Form tab', start);
  assert.ok(start >= 0 && end > start); vm.runInContext(html.slice(start,end),ctx);
  // New helpers are extracted from shipped source, never reproduced here.
- const names = ['chatContextSnapshot','chatContextCurrent','beginChatNavigation','chatNavigationCurrent','finishChatNavigation','validChatSession','storeChatSession','selectChatSession','showChatFailure','restoreTranscript','newChatNow','ensureChatSession','openSession','startNewChat','clearStagedPaper','invalidatePaperOperation','goBackToRecent','applyChatCompany'];
+ const names = ['chatContextSnapshot','chatContextCurrent','beginChatNavigation','chatNavigationCurrent','finishChatNavigation','validChatSession','storeChatSession','selectChatSession','showChatFailure','restoreTranscript','newChatNow','ensureChatSession','openSession','sessionDeleteNotice','deleteSession','startNewChat','clearStagedPaper','invalidatePaperOperation','goBackToRecent','applyChatCompany'];
  const nav = html.match(/^    (?:var|let|const) chatNavigation = .*;$/m);
  if (nav && !html.slice(start,end).includes(nav[0])) vm.runInContext(nav[0],ctx);
  vm.runInContext(names.map(fn).join('\n'),ctx);
+ globals.sendChatMessage = { typedOwner: { mounted: () => options.mounted?.() !== false, input: node('chatInput') } };
  const openJob = html.match(/^        openJob: function \(id, provided\) \{[^]*?^        \},/m)?.[0];
  assert.ok(openJob, "exercise the actual in-place project opener");
  vm.runInContext('var openTalkJob = ({'+openJob+'}).openJob;',ctx);
@@ -194,8 +196,9 @@ async function routeHarness(user='owner', queryRows) {
   if(text.includes('FROM buzzy_user_memory'))return [];
   throw Error('Unexpected SQL '+text);
  };
+ if (queryRows) sql.query = queryRows;
  const context=vm.createContext({Buffer,URL,URLSearchParams,Headers,Request,Response,Uint8Array,TextDecoder,crypto:webcrypto});
- const deps={h3:{defineEventHandler:f=>f,getMethod:e=>e.req.method,setResponseHeader(){},setResponseStatus:(e,s)=>e.status=s,getHeader:(e,k)=>e.req.headers.get(k)},'@/lib/auth/verify.server':{getSessionUserFromHeaders:async()=>user?{id:user}:null},'@/lib/db':{getSql:async()=>sql}};
+ const deps={h3:{defineEventHandler:f=>f,getMethod:e=>e.req.method,setResponseHeader(){},setResponseStatus:(e,s)=>e.status=s,getHeader:(e,k)=>e.req.headers.get(k)},'@/lib/auth/verify.server':{getSessionUserFromHeaders:async()=>user?{id:user}:null},'@/lib/db':{getSql:async()=>sql},'./honcho':{honchoAvailable:()=>false}};
  const module=new vm.SourceTextModule(routeSource,{context});await module.link(specifier=>{
  const imports=[...routeSource.matchAll(/import\s*\{([^}]+)\}\s*from\s*["']([^"']+)["']/g)].find(m=>m[2]===specifier);assert.ok(imports,specifier);const names=imports[1].split(',').map(s=>s.trim()).filter(Boolean);
  return new vm.SyntheticModule(names,function(){for(const name of names)this.setExport(name,deps[specifier]?.[name]??(name==='STATEMENT_IDS'||name==='DEEPENING_IDS'?[]:()=>{throw Error('Unexpected dependency '+specifier+'.'+name);}));},{context});});await module.evaluate();
@@ -498,4 +501,139 @@ test('Talk work search: callbacks from a retired field cannot cancel or replace 
  retired.value='unexpected';retired.emit('compositionstart');retired.emit('compositionend');retired.emit('input');retired.emit('keydown',{key:'Escape'});
  h.clock();h.calls[1].finish(searchJobs('New view'));await h.settle();
  assert.deepEqual(h.calls.map(c=>c.url),['/api/buzzy/search?q=old','/api/buzzy/search?q=new']);assert.match(h.results(),/New view/);
+});
+
+test('Talk History deletion asks first, and Cancel changes nothing', async () => {
+  let question;
+  const u = ui(() => { throw Error('must not send'); }, { confirm(q) { question = q; return false; } });
+  await u.ctx.deleteSession({ ...old, title: 'Keep Me' });
+  assert.match(question, /Keep Me/);
+  assert.match(html, /Projects, saved files, and remembered details will stay/);
+  assert.equal(u.state().sessionId, old.id);
+  assert.equal(u.calls.length, 0);
+});
+
+test('Talk protects an unsent draft and an active turn before deletion', async () => {
+  const u = ui(() => { throw Error('must not send'); }, { confirm() { throw Error('must not prompt'); } });
+  u.ctx.document.getElementById('chatInput').value = 'my current draft';
+  await u.ctx.deleteSession(old);
+  assert.equal(u.ctx.document.getElementById('chatInput').value, 'my current draft');
+  u.ctx.document.getElementById('chatInput').value = '';
+  u.ctx.chatNavigation.turn = {};
+  await u.ctx.deleteSession(old);
+  assert.equal(u.calls.length, 0);
+  assert.match(u.ctx.document.getElementById('sessionsNotice').textContent, /Finish any reply/);
+});
+
+test('Talk clears its active pointer only after the exact DELETE receipt and ignores a duplicate', async () => {
+  const held = deferred();
+  const u = ui(async (_url, init) => {
+    assert.equal(init.method, 'DELETE');
+    return held.promise;
+  });
+  const first = u.ctx.deleteSession(old);
+  await Promise.resolve();
+  await u.ctx.deleteSession(old);
+  assert.equal(u.calls.length, 1);
+  assert.equal(u.storage.get('bz_session_id'), old.id);
+  held.resolve(response({ ok: true, deletedSessionId: old.id }));
+  await first;
+  assert.equal(u.state().sessionId, null);
+  assert.equal(u.state().sessionVerified, false);
+  assert.equal(u.storage.has('bz_session_id'), false);
+  assert.match(u.ctx.document.getElementById('sessionsNotice').textContent, /deleted/);
+});
+
+test('Deleting the active Talk session does not erase another tab’s stored selection', async () => {
+  const held = deferred();
+  const u = ui(async () => held.promise);
+  const request = u.ctx.deleteSession(old);
+  await Promise.resolve();
+  u.storage.set('bz_session_id', 'sess_other_tab');
+  held.resolve(response({ ok: true, deletedSessionId: old.id }));
+  await request;
+  assert.equal(u.state().sessionId, null);
+  assert.equal(u.storage.get('bz_session_id'), 'sess_other_tab');
+});
+
+test('Talk retains selected conversation and draft on inconclusive deletion', async () => {
+  const other = session('sess_other');
+  const u = ui(async () => response({ ok: true, deletedSessionId: 'unexpected_receipt' }));
+  u.ctx.document.getElementById('chatInput').value = 'keep this';
+  await u.ctx.deleteSession(other);
+  assert.equal(u.storage.get('bz_session_id'), old.id);
+  assert.equal(u.ctx.document.getElementById('chatInput').value, 'keep this');
+  assert.match(u.ctx.document.getElementById('sessionsNotice').textContent, /verify deletion/);
+});
+
+test('History cannot open a session while its deletion is pending', async () => {
+  const held = deferred(), other = session('sess_other');
+  const u = ui(async (_url, init) => init.method === 'DELETE' ? held.promise : response(transcript(other)));
+  const removing = u.ctx.deleteSession(other);
+  await Promise.resolve();
+  assert.equal(await u.ctx.openSession(other), null);
+  assert.equal(u.calls.length, 1);
+  held.resolve(response({ ok: true, deletedSessionId: other.id }));
+  await removing;
+  assert.equal(u.state().sessionId, old.id);
+});
+
+test('Owned Talk DELETE works through the route and real desktop schema without touching retained work', async (t) => {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const pg = new PGlite();
+  t.after(() => pg.close());
+  const migrations = ['0016_buzzy_chat','0017_buzzy_sessions','0019_buzzy_jobs','0020_buzzy_companies','0048_buzzy_assets','0052_buzzy_project_deliverables'];
+  for (const name of migrations) await pg.exec(fs.readFileSync(resolve(ROOT,'migrations',name+'.sql'),'utf8'));
+  await pg.exec(`
+    INSERT INTO buzzy_jobs (id,user_id,title) VALUES ('job_one','owner','Retain this project');
+    INSERT INTO buzzy_sessions (id,user_id,job_id) VALUES ('sess_delete','owner','job_one'),('sess_keep','owner','job_one'),('sess_foreign','other','job_one');
+    INSERT INTO buzzy_chat_messages (user_id,job_id,session_id,role,content) VALUES
+      ('owner','job_one','sess_delete','user','Delete this'),
+      ('owner','job_one','sess_keep','user','Same project other conversation'),
+      ('other','job_one','sess_foreign','user','Foreign account'),
+      ('other','job_one','sess_delete','user','Legacy wrong owner'),
+      ('owner','job_one',NULL,'user','Retain legacy null-session message');
+    INSERT INTO buzzy_turn_log (user_id,session_id,job_id) VALUES ('owner','sess_delete','job_one'),('owner','sess_keep','job_one'),('other','sess_foreign','job_one'),('other','sess_delete','job_one');
+    INSERT INTO buzzy_user_memory (user_id,job_id,key,value) VALUES ('owner','job_one','fact','Retain this memory');
+    INSERT INTO buzzy_assets (user_id,sha256,filename,rel_path,bytes,body,job_id,session_id)
+      VALUES ('owner','fixture-hash','keep.txt','keep.txt',1,'X'::bytea,'job_one','sess_delete');
+  `);
+  await pg.exec(fs.readFileSync(resolve(ROOT,'migrations','0058_buzzy_talk_history_delete.sql'),'utf8'));
+  const query = async (sql, params) => (await pg.query(sql, params)).rows;
+  const api = await routeHarness('owner', query);
+  const anonymous = await routeHarness(null, async () => { throw Error('must not query'); });
+  const target = '/api/buzzy/sessions/sess_delete';
+  assert.equal((await anonymous.request(target,{ method:'DELETE' })).status,401);
+  assert.equal((await api.request(target,{ method:'DELETE', headers:{ 'sec-fetch-site':'cross-site' } })).status,403);
+  assert.equal((await api.request('/api/buzzy/sessions/sess_foreign',{ method:'DELETE' })).status,404);
+  assert.equal((await api.get('sess_delete')).status,200);
+  const memoryBefore = await api.request('/api/buzzy/memory');
+  assert.equal(memoryBefore.status,200);
+  assert.ok(memoryBefore.data.messages.some(m => m.content==='Delete this'));
+  const deleted = await api.request(target,{ method:'DELETE', headers:{ 'sec-fetch-site':'same-origin' } });
+  assert.equal(deleted.status,200);
+  assert.deepEqual(plain(deleted.data),{ ok:true, deletedSessionId:'sess_delete' });
+  assert.equal((await api.get('sess_delete')).status,404);
+  assert.equal((await api.request(target,{ method:'DELETE' })).status,404);
+  assert.equal((await api.request(target+'/log')).status,404);
+  assert.equal((await api.get('sess_keep')).status,200);
+  const fallback = await api.request('/api/buzzy/transcript?jobId=job_one');
+  assert.equal(fallback.status,200);
+  assert.ok(!fallback.data.messages.some(m => m.content==='Delete this'));
+  assert.ok(fallback.data.messages.some(m => m.content==='Same project other conversation'));
+  const memoryAfter = await api.request('/api/buzzy/memory');
+  assert.equal(memoryAfter.status,200);
+  assert.ok(!memoryAfter.data.messages.some(m => m.content==='Delete this'));
+  assert.ok(memoryAfter.data.messages.some(m => m.content==='Same project other conversation'));
+  assert.ok(memoryAfter.data.facts.some(f => f.value==='Retain this memory'));
+  assert.deepEqual((await query('SELECT content FROM buzzy_chat_messages ORDER BY id')).map(x=>x.content),
+    ['Same project other conversation','Foreign account','Legacy wrong owner','Retain legacy null-session message']);
+  assert.deepEqual((await query('SELECT session_id FROM buzzy_turn_log ORDER BY id')).map(x=>x.session_id),
+    ['sess_keep','sess_foreign','sess_delete']);
+  assert.equal((await query('SELECT title FROM buzzy_jobs'))[0].title,'Retain this project');
+  assert.equal((await query('SELECT value FROM buzzy_user_memory'))[0].value,'Retain this memory');
+  assert.equal((await query('SELECT filename FROM buzzy_assets'))[0].filename,'keep.txt');
+  await assert.rejects(pg.exec("INSERT INTO buzzy_chat_messages (user_id,job_id,session_id,role,content) VALUES ('owner','job_one','sess_delete','assistant','stale write')"),{code:'23503'});
+  await assert.rejects(pg.exec("INSERT INTO buzzy_turn_log (user_id,session_id,job_id) VALUES ('owner','sess_delete','job_one')"),{code:'23503'});
+  await pg.exec("INSERT INTO buzzy_chat_messages (user_id,job_id,session_id,role,content) VALUES ('owner','job_one','sess_keep','assistant','allowed')");
 });

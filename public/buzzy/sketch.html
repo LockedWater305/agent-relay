@@ -10,7 +10,10 @@
           --bz-text:#f2f2f2; --bz-muted:#8d8d8d; --bz-good:#6ee7a8; --bz-bad:#ff6b6b; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bz-bg); color:var(--bz-text); height:100vh; display:flex; flex-direction:column;
-         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; overflow:hidden; }
+         font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; overflow-y:auto; }
+  /* Keep the drawing surface usable in shorter windows. Let the document
+     scroll natively rather than intercepting the wheel over the canvas. */
+  header, footer { flex-shrink:0; }
   header { padding: 0.7rem 1rem 0.4rem; border-bottom: 1px solid var(--bz-line); }
   #bzNav { display:flex; flex-wrap:wrap; gap:0.9rem; padding-bottom:0.5rem; }
   #bzNav a { color:var(--bz-muted); text-decoration:none; font-size:0.84rem; }
@@ -25,7 +28,7 @@
   button.on { background:var(--bz-yellow); color:#111; border-color:var(--bz-yellow); font-weight:600; }
   button.primary { background:var(--bz-yellow); color:#111; font-weight:600; border-color:var(--bz-yellow); }
   button:disabled { opacity:0.5; cursor:default; }
-  #stage { position:relative; flex:1; overflow:hidden; background:#141414; }
+  #stage { position:relative; flex:1; min-height:420px; overflow:hidden; background:#141414; }
   /* nav.js moves body's children into #bzPage on the first soft hop, so #stage stops
      being a flex item of body and `flex:1` resolves against an auto-height block:
      the canvas collapsed to its content height (~83px) while a hard load looked fine.

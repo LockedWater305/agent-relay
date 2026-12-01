@@ -20,6 +20,7 @@
  *   GET  /api/buzzy/sessions        — list user's sessions (?companyId= scopes)
  *   POST /api/buzzy/sessions        — create a session
  *   PATCH /api/buzzy/sessions/:id   — rename session title
+ *   DELETE /api/buzzy/sessions/:id  — delete the owner’s transcript and turn history
  *   POST /api/buzzy/sessions/:id/summary — generate AI summary
  *   POST /api/buzzy/papers          — read a dropped or pasted paper into proposed lines
  *   GET  /api/buzzy/papers          — latest paper on the active company (?companyId, ?jobId)
@@ -3006,7 +3007,7 @@ export default defineEventHandler(async (event) => {
     `;
     const sessionRows = await sql`
       SELECT s.id, s.title, s.job_id, s.company_id, c.name AS company_name, s.updated_at,
-        (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
+        (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id AND m.user_id = s.user_id) AS message_count,
         COALESCE(s.summary, '') AS snippet
       FROM buzzy_sessions s
       LEFT JOIN buzzy_companies c ON c.id = s.company_id AND c.user_id = s.user_id
@@ -4860,9 +4861,9 @@ export default defineEventHandler(async (event) => {
     const rows = companyFilter
       ? await sql`
           SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.created_at, s.updated_at,
-            (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
+            (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id AND m.user_id = s.user_id) AS message_count,
             (SELECT left(m.content, 220) FROM buzzy_chat_messages m
-              WHERE m.session_id = s.id AND m.role = 'user'
+              WHERE m.session_id = s.id AND m.user_id = s.user_id AND m.role = 'user'
               ORDER BY m.created_at ASC LIMIT 1) AS preview
           FROM buzzy_sessions s
           WHERE s.user_id = ${user.id} AND s.company_id = ${companyFilter}
@@ -4871,9 +4872,9 @@ export default defineEventHandler(async (event) => {
         `
       : await sql`
           SELECT s.id, s.job_id, s.title, s.summary, s.company_id, s.created_at, s.updated_at,
-            (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id) AS message_count,
+            (SELECT count(*) FROM buzzy_chat_messages m WHERE m.session_id = s.id AND m.user_id = s.user_id) AS message_count,
             (SELECT left(m.content, 220) FROM buzzy_chat_messages m
-              WHERE m.session_id = s.id AND m.role = 'user'
+              WHERE m.session_id = s.id AND m.user_id = s.user_id AND m.role = 'user'
               ORDER BY m.created_at ASC LIMIT 1) AS preview
           FROM buzzy_sessions s
           WHERE s.user_id = ${user.id}
@@ -4999,6 +5000,33 @@ export default defineEventHandler(async (event) => {
         createdAt: s.created_at, updatedAt: s.updated_at, messageCount: 0,
       },
     };
+  }
+
+  // A single owner-scoped DELETE keeps the transcript and turn-log cascades atomic.
+  const sessionMatch = path.match(/^\/api\/buzzy\/sessions\/([A-Za-z0-9_-]{1,200})$/);
+  if (method === "DELETE" && sessionMatch) {
+    setResponseHeader(event, "cache-control", "no-store");
+    const headers = headersFromEvent(event);
+    const site = headers.get("sec-fetch-site");
+    if (site && site !== "same-origin" && site !== "none") {
+      setResponseStatus(event, 403);
+      return { ok: false, error: "Delete conversations from their BeeZilla History page.", code: "bad_origin" };
+    }
+    const user = await getSessionUserFromHeaders(headers, { authoritative: true });
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const sql = await getSql();
+    const deleted = await sql`
+      DELETE FROM buzzy_sessions WHERE id = ${sessionMatch[1]} AND user_id = ${user.id}
+      RETURNING id
+    `;
+    if (!deleted.length) {
+      setResponseStatus(event, 404);
+      return { ok: false, error: "Conversation not found", code: "not_found" };
+    }
+    return { ok: true, deletedSessionId: deleted[0].id };
   }
 
   // ── PATCH /api/buzzy/sessions/:id — rename (ownership enforced) ──────
