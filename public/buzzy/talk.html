@@ -7809,6 +7809,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         selectChatSession(data.session, messages, data.slots && typeof data.slots === "object" ? data.slots : {}, null);
         closeSessionsDrawer();
         showChatScreen();
+        // A selected Open button must not keep keyboard focus offscreen. Only
+        // the mounted Talk may restore focus, and never move it from elsewhere.
+        const screen = activeTalkEntryMount();
+        const drawer = screen?.closest("main")?.querySelector("#sessionsDrawer");
+        if (drawer?.contains(document.activeElement) && screen.contains(input)) {
+          screen.querySelector("#sessionsToggle")?.focus();
+        }
         return data.session;
       }).catch(function () {
         if (chatNavigationCurrent(request)) sessionsError("Couldn't open that session. Your current conversation is unchanged. Try again in a moment.");

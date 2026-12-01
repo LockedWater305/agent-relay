@@ -156,6 +156,80 @@ test('history uses owner-resolved metadata, not card metadata, and persists relo
  const resolved=session('sess_selected','job_selected','co_selected'),u=ui(async()=>response(transcript(resolved)),{company:'co_selected'});u.set({jobId:old.jobId});
  await u.ctx.openSession({...resolved,jobId:'stale-card-job',companyId:'stale-card-company'});assert.equal(u.state().jobId,resolved.jobId);assert.equal(u.state().boundCompanyId,resolved.companyId);assert.equal(u.storage.get('bz_session_id'),resolved.id);assert.deepEqual(plain(u.state().messages),transcript(resolved).messages);
 });
+// Focus is observed through the actual History resolution; the synthetic
+// drawer and mounted Talk mirror the cold view or the shell's hidden cache.
+function historyFocusFixture(fetcher) {
+ const u = ui(fetcher), find = u.ctx.document.getElementById;
+ const input = find('chatInput'), openButton = {}, elsewhere = {}, calls = [];
+ let active = openButton, mounted = true;
+ const toggle = { focus() { active = toggle; calls.push('focus History'); } };
+ const drawer = { contains: element => element === openButton };
+ const main = { querySelector: id => id === '#sessionsDrawer' ? drawer : null };
+ const screen = {
+   closest: sel => sel === 'main' ? main : null,
+   contains: node => node === input,
+   querySelector: id => id === '#sessionsToggle' ? toggle : null,
+ };
+ u.ctx.document.getElementById = id => id === 'chatScreen' ? screen :
+   id === 'bzPageCache' && !mounted ? {} : find(id);
+ Object.defineProperty(u.ctx.document, 'activeElement', { get: () => active });
+ u.ctx.closeSessionsDrawer = () => calls.push('close');
+ u.ctx.showChatScreen = () => calls.push('show');
+ input.focus = () => { active = input; calls.push('focus draft'); };
+ return { ...u, callsFocus: calls, focused: () => active, focusElsewhere() { active = elsewhere; },
+   hideTalk() { mounted = false; }, toggle, input, openButton, elsewhere };
+}
+test('History focus: successful close returns a focused drawer control to the visible trigger', async () => {
+ const selected = session('sess_focus'), u = historyFocusFixture(async () => response(transcript(selected)));
+ assert.strictEqual(u.focused(), u.openButton);
+ assert.equal((await u.ctx.openSession(selected)).id, selected.id);
+ assert.strictEqual(u.focused(), u.toggle);
+ assert.deepEqual(u.callsFocus, ['close','show','focus History']);
+ assert.deepEqual(u.calls, [{ url: '/api/buzzy/transcript?sessionId='+selected.id, body: null }]);
+ assert.equal(u.storage.get('bz_session_id'), selected.id);
+});
+test('History focus: an already selected conversation closes to the same visible trigger', async () => {
+ const u = historyFocusFixture(async () => response(transcript(old)));
+ await u.ctx.openSession(old);
+ assert.strictEqual(u.focused(), u.toggle);
+ assert.deepEqual(u.callsFocus, ['close','show','focus History']);
+});
+test('History focus: a control chosen elsewhere during the read keeps focus', async () => {
+ const gate = deferred(), u = historyFocusFixture(() => gate.promise);
+ const selected = session('sess_focus_elsewhere');
+ const opening = u.ctx.openSession(selected);
+ u.focusElsewhere();
+ gate.resolve(response(transcript(selected)));
+ await opening;
+ assert.equal(u.state().sessionId, selected.id);
+ assert.strictEqual(u.focused(), u.elsewhere);
+ assert.deepEqual(u.callsFocus, ['close','show']);
+});
+test('History focus: a cached Talk reply does not take visible focus', async () => {
+ const gate = deferred(), u = historyFocusFixture(() => gate.promise);
+ const selected = session('sess_background');
+ const opening = u.ctx.openSession(selected);
+ u.hideTalk();
+ gate.resolve(response(transcript(selected)));
+ await opening;
+ assert.deepEqual(u.callsFocus, ['close','show']);
+});
+test('History focus: an unowned or failed read does not run the success handoff', async () => {
+ const selected = session('sess_refused_focus'), u = historyFocusFixture(async () => response({},404));
+ assert.equal(await u.ctx.openSession(selected), null);
+ assert.equal(u.storage.get('bz_session_id'),old.id);
+ assert.strictEqual(u.focused(), u.openButton);
+ assert.deepEqual(u.callsFocus, []);
+});
+test('History focus: an unsent draft guard still focuses the draft, without fetching the other session', async () => {
+ const selected = session('sess_guard_focus'), u = historyFocusFixture(async () => { throw Error('No fetch'); });
+ u.input.value = 'Unsent fixture draft';
+ assert.equal(await u.ctx.openSession(selected), null);
+ assert.equal(u.storage.get('bz_session_id'),old.id);
+ assert.strictEqual(u.focused(), u.input);
+ assert.deepEqual(u.callsFocus, ['close','focus draft']);
+ assert.deepEqual(u.calls, []);
+});
 test('actual reload initializer and restore select exact session before job-wide history',async()=>{
  const s=session('sess_reload','job_reload','co_reload'),u=ui(async()=>response(transcript(s)),{stored:s.id});await u.ctx.restoreTranscript();
  assert.ok(u.calls[0].url.includes('sessionId='+s.id));assert.equal(u.state().sessionId,s.id);assert.equal(u.state().jobId,s.jobId);assert.equal(u.state().boundCompanyId,s.companyId);
