@@ -216,6 +216,7 @@
   </header>
   <main id="app"></main>
 
+  <script src="/buzzy/remember-details.js"></script>
   <script>
     const QUESTIONS = [
       { id: "what_happened", prompt: "What happened out there — which parts of the fence got damaged?" },
@@ -230,6 +231,7 @@
 
     const STORAGE_KEY = "beezilla-jobs-v1";
     const LEGACY_KEY = "beezilla-dana-v1";
+    const rememberedDetails = window.BZRememberDetails;
 
     function jobTitle(j) {
       if (j.problem) return j.problem.slice(0, 72);
@@ -301,39 +303,6 @@
     let forgetNotice = "";
     let forgetting = false;
 
-    // Re-read storage at click time: this page may be older than another tab's
-    // edits. Touch only the named job's interview fields, never its transcript
-    // or work products, and never replace unreadable records.
-    function clearDeviceFacts(jobId) {
-      const reset = (job) => { job.answers = {}; job.skipped = {}; job.q = 0; };
-      let found = false;
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw !== null) {
-        const fresh = JSON.parse(raw);
-        if (!fresh || !Array.isArray(fresh.jobs)) throw new Error("Invalid local job list");
-        const job = fresh.jobs.find((j) => j && j.id === jobId);
-        if (job) {
-          reset(job);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
-          found = true;
-        }
-      }
-      // The old single-job record is imported under this fixed ID. It can
-      // coexist with the newer list; otherwise its answers could resurface.
-      if (jobId === "job_legacy") {
-        const rawLegacy = localStorage.getItem(LEGACY_KEY);
-        if (rawLegacy !== null) {
-          const legacy = JSON.parse(rawLegacy);
-          if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) throw new Error("Invalid old job");
-          reset(legacy);
-          localStorage.setItem(LEGACY_KEY, JSON.stringify(legacy));
-          found = true;
-        }
-      }
-      reset(state);
-      return found;
-    }
-
     async function forgetRememberedDetails() {
       if (forgetting || !state.id) return;
       const jobId = state.id;
@@ -342,7 +311,7 @@
       goRemember();
       let device;
       try {
-        device = clearDeviceFacts(jobId)
+        device = rememberedDetails.clear(state)
           ? "Cleared this job’s interview answers in this browser."
           : "No saved interview answers for this job were found in this browser.";
       } catch (_) {
@@ -375,6 +344,7 @@
     }
 
     function goRemember() {
+      try { rememberedDetails.refresh(state); } catch (_) {}
       const stm = Object.keys(state.answers || {}).length
         ? "<ul>" + QUESTIONS.map((q) => "<li>" + q.prompt.split("—")[0] + ": " + escapeHtml(state.answers[q.id] || "—") + "</li>").join("") + "</ul>"
         : "<p class='muted'>No interview answers are saved for this job in this browser.</p>";
