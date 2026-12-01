@@ -1,0 +1,63 @@
+{
+  "electron": "45.3.2",
+  "chromium": "156.0.8078.100",
+  "platform": "linux",
+  "notice": "Not saved: another editor changed this board. Save your version as a separate project.",
+  "protectedDocuments": 3,
+  "externalRendererRequests": 0,
+  "api": [
+    {
+      "path": "/api/buzzy/art",
+      "bound": true,
+      "status": 200,
+      "bodyBytes": 368
+    },
+    {
+      "path": "/api/buzzy/art",
+      "bound": true,
+      "status": 409,
+      "bodyBytes": 368
+    },
+    {
+      "path": "/api/buzzy/jobs",
+      "bound": true,
+      "status": 200,
+      "bodyBytes": 0
+    },
+    {
+      "path": "/api/buzzy/art",
+      "bound": true,
+      "status": 200,
+      "bodyBytes": 320
+    },
+    {
+      "path": "/api/buzzy/art",
+      "bound": true,
+      "status": 200,
+      "bodyBytes": 291
+    },
+    {
+      "path": "/api/buzzy/art",
+      "bound": true,
+      "status": 200,
+      "bodyBytes": 146498
+    }
+  ],
+  "scope": "real unpacked app server, shipped runtime auth/CSP and PGlite; two independent sandboxed Linux Electron renderer windows, owner inputs DOM-dispatched, not two product windows/installer/Windows signing",
+  "largeAfterRuntimeRestart": {
+    "allPoints": 6000,
+    "unicodeNoteIntact": true,
+    "chosenDeletionPersisted": true
+  },
+  "sourceBlobSha256": "e9cd69045542e881e87e2fe98441d4f71f989793c8811f831c5527d9993608ac",
+  "policyManifestMatches": true,
+  "realAuthAndJobCreation": true,
+  "realRuntimeRestart": true,
+  "originalSurvivors": [
+    "common",
+    "kept-by-A"
+  ],
+  "forkSurvivors": [
+    "kept-by-B"
+  ]
+}
