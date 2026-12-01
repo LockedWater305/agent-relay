@@ -5410,6 +5410,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       el.innerHTML = parts.join(" · ");
     }
 
+    // Only this application refusal, before a turn could run, gets the
+    // not-sent recovery path. Ordinary reply JSON cannot set this marker.
+    function TalkStoppedProjectRefusal(code) {
+      this.ok = false;
+      this.code = code;
+      this.error = code === "job_paused"
+        ? "This project is paused. Resume it before sending here."
+        : "This project is cancelled. Start or open a different project to continue.";
+    }
+
+    function stoppedTalkProject(response, body) {
+      if (response.status !== 409 || !body || body.ok !== false ||
+          (body.code !== "job_paused" && body.code !== "job_cancelled")) return null;
+      var mime = (response.headers?.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      return mime === "application/json" ? new TalkStoppedProjectRefusal(body.code) : null;
+    }
+
     function chatTerminalFrame(payload) {
       return payload && typeof payload === "object" && !Array.isArray(payload) &&
         typeof payload.ok === "boolean" && (typeof payload.reply === "string" ||
@@ -5447,6 +5464,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (!res.ok || !res.body || isJson) {
           return res.json().catch(function () { return { error: "Voice turn failed." }; })
             .then(function (j) {
+              var stopped = stoppedTalkProject(res, j);
+              if (stopped) return stopped;
               if (isJson && res.status === 503 && j && j.ok === false && j.notSent === true &&
                   (j.code === "no_inference_config" || j.code === "managed_expired")) return j;
               // A same-attempt stored reply is text JSON, not a new speech turn.
@@ -5566,6 +5585,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           var isJson = ctype.split(";")[0].trim().toLowerCase() === "application/json";
           return res.json().catch(function () { return { error: "The turn failed." }; })
             .then(function (j) {
+              var stopped = stoppedTalkProject(res, j);
+              if (stopped) return stopped;
               if (isJson && res.status === 503 && j && j.ok === false && j.notSent === true &&
                   (j.code === "no_inference_config" || j.code === "managed_expired")) return j;
               if (isJson && res.status === 200 && j && j.ok === true && j.reconciled === true && typeof j.reply === "string") {
@@ -6994,11 +7015,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             resp = await postOnce(); // bounded: exactly one retry, same attemptId
           }
           data = await resp.json();
+          data = stoppedTalkProject(resp, data) || data;
           metrics.turnMs = Math.round(performance.now() - sendStarted);
         }
 
-        const knownUnsent = data && data.ok === false && data.notSent === true &&
-          (data.code === "no_inference_config" || data.code === "managed_expired");
+        const knownUnsent = data instanceof TalkStoppedProjectRefusal ||
+          (data && data.ok === false && data.notSent === true &&
+            (data.code === "no_inference_config" || data.code === "managed_expired"));
         const replayed = data && data.ok === true && data.reconciled === true;
         noTurnRan = knownUnsent || replayed;
         if (!chatContextCurrent(conversation) ||
