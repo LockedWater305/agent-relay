@@ -171,7 +171,7 @@ test('malformed original metadata appends its warning without suppressing an exi
 // late-body controls while leaving the established speech suite untouched.
 function talkTurn(){
  const fixture=read('scripts/test-talk-voice-lifecycle.mjs'),a=fixture.indexOf('function fn(name) {'),z=fixture.indexOf('\nfor (const sender of senders) {');assert.ok(a>0&&z>a);
- const ctx=vm.createContext({source:read('public/buzzy/talk.html'),assert,runInNewContext:vm.runInNewContext,AbortController,TextDecoder,Headers,console});
+ const ctx=vm.createContext({source:read('public/buzzy/talk.html'),assert,runInNewContext:vm.runInNewContext,AbortController,AbortSignal,TextDecoder,Headers,btoa,console});
  vm.runInContext(fixture.slice(a,z),ctx);const h=ctx.speechHarness({realSend:true});h.c.voice.mic=false;h.c.chatState.jobId='job_file';return h;
 }
 async function settle(){for(let i=0;i<30;i++)await Promise.resolve();}

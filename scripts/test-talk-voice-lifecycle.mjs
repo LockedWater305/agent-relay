@@ -1143,7 +1143,9 @@ function thinkingHarness({ lane = "buffered" } = {}) {
   h.c.setInterval = callback => { const id = nextInterval++; intervals.set(id, callback); return id; };
   h.c.clearInterval = id => intervals.delete(id);
   h.c.shouldOfferWork = () => false;
-  runInNewContext(fn("renderChatMessages"), h.c);
+  const renderer = ["renderMediaCard", "renderFileCard", "renderChatMessages"];
+  if (source.includes("    function renderTurnFiles(")) renderer.push("renderTurnFiles");
+  runInNewContext(renderer.map(fn).join("\n"), h.c);
   if (lane !== "buffered") h.c.ReadableStream = function () {};
   h.c.voice.mic = lane === "voice";
   return { ...h, container, thinking, streaming, intervals };
@@ -1462,3 +1464,79 @@ for (const lane of ["text", "voice"]) {
     assert.equal(h.requests.length, 1);
   });
 }
+
+// These frames use the exact image/artifacts envelope emitted by chatLoop.
+// No generator, document fetch, or image/audio request is run by the harness.
+for (const lane of ["text", "voice"]) test("generated file cards: " + lane + " shows a finished image in its own reply", async () => {
+  const h = thinkingHarness({ lane }), turn = await startThinking(h), stream = streamFixture(turn.request);
+  await settle();
+  stream.frame("done", {
+    ok: true, reply: "The image is ready.",
+    image: { url: "/api/buzzy/assets/19", name: "Quiet coastline.png", type: "image/png", bytes: 8192 },
+    artifacts: [{ kind: "image", url: "/api/buzzy/assets/19", name: "Quiet coastline.png", contentType: "image/png", bytes: 8192 }],
+  });
+  await turn.sending;
+  const html = h.container.innerHTML;
+  assert.match(html, /The image is ready/);
+  assert.match(html, /<img class="media-img" src="\/api\/buzzy\/assets\/19" alt="Quiet coastline\.png"/);
+  assert.match(html, /href="\/api\/buzzy\/assets\/19" download="Quiet coastline\.png"/);
+  assert.equal(h.requests.length, 1, "link presentation never re-runs the turn");
+  assertTurnSettled(h);
+});
+
+test("generated file cards: duplicate modern and legacy descriptors render once without losing approval or audio", async () => {
+  const h = thinkingHarness(), turn = await startThinking(h);
+  const url = "/api/buzzy/jobs/job_abc/document?original=" + "a".repeat(64);
+  turn.request.resolve(response({
+    ok: true, reply: "Here are the files.",
+    document: { filename: "Budget.xlsx", downloadUrl: url, bytes: 1024, approvalRequired: true, libraryUrl: "/buzzy/library?job=job_abc" },
+    audio: { name: "Music.mp3", url: "/api/buzzy/assets/21", type: "audio/mpeg", bytes: 2048 },
+    artifacts: [
+      { kind: "document", url, name: "Budget.xlsx", bytes: 1024 },
+      { kind: "audio", url: "/api/buzzy/assets/21", name: "Music.mp3", bytes: 2048 },
+      { kind: "image", url: "/api/buzzy/assets/22", name: "First.png", bytes: 1024 },
+      { kind: "image", url: "/api/buzzy/assets/22", name: "Repeated.png", bytes: 1024 },
+      { kind: "image", url: "/api/buzzy/assets/23", name: "Second.png", bytes: 1024 },
+    ],
+  }));
+  await turn.sending;
+  const html = h.container.innerHTML;
+  assert.equal((html.match(/href="\/api\/buzzy\/jobs\/job_abc\/document/g) || []).length, 1);
+  assert.match(html, /Download original/);
+  assert.match(html, /requires saved draft approval/);
+  assert.match(html, /Open in Library/);
+  assert.equal((html.match(/<audio class="media-audio"/g) || []).length, 1);
+  assert.equal((html.match(/<img class="media-img"/g) || []).length, 2);
+  assert.doesNotMatch(html, /Repeated\.png/);
+});
+
+test("generated file cards: artifact-only canonical files and pinned originals preserve the correct link and label", () => {
+  const h = thinkingHarness();
+  const original = "/api/buzzy/jobs/job_slide/document?original=" + "f".repeat(64);
+  h.c.chatState.messages.push({role:"assistant",content:"Saved work.",artifacts:[
+    {kind:"document",url:"/api/buzzy/documents/doc_outline?format=md",name:"Field notes & outline.md"},
+    {kind:"presentation",url:original,name:"Slides.pptx",bytes:4096},
+  ]});
+  h.c.renderChatMessages();
+  const html=h.container.innerHTML;
+  assert.match(html, /Field notes &amp; outline\.md/);
+  assert.match(html, /href="\/api\/buzzy\/documents\/doc_outline\?format=md" download/);
+  assert.ok(html.includes('href="'+original+'" download'));
+  assert.match(html, /Original file · download requires saved draft approval/);
+  assert.match(html, /Download original/);
+});
+
+test("generated file cards: incomplete or unrecognized entries do not invent a file or make a third-party request", () => {
+  const h = thinkingHarness();
+  h.c.chatState.messages.push({role:"assistant",content:"A reference only.",artifacts:[
+    null, {kind:"image"}, {kind:"image",url:"https://example.invalid/picture.png",name:"External"},
+    {kind:"audio",url:"/api/buzzy/assets/42/more",name:"Not a saved asset"},
+    {kind:"document",url:"/api/buzzy/documents/doc_one?format=html",name:"Unsupported format"},
+    {kind:"presentation",url:"/api/buzzy/jobs/job_one/document",name:"No original pin"},
+    {kind:"other",url:"/api/buzzy/assets/17",name:"Unknown type"},
+  ]});
+  h.c.renderChatMessages();
+  assert.match(h.container.innerHTML, /A reference only/);
+  assert.doesNotMatch(h.container.innerHTML, /file-card|<img|<audio|href=/);
+  assert.equal(h.requests.length, 0);
+});
