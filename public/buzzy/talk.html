@@ -1447,7 +1447,7 @@
           </div>
           <div id="draftBanner" class="draft-ready-banner hidden">
             <p>A draft is ready for you to review.</p>
-            <p class="muted">Nothing leaves the company until you approve this exact version. Download stays on this page.</p>
+            <p class="muted">Approval applies to this draft version and does not send it. Downloading saves a separate copy.</p>
             <p id="draftWarning" class="draft-warning hidden" role="alert"></p>
             <textarea id="draftBody" rows="8" aria-label="Draft"></textarea>
             <div id="moneyCheck" class="money-check hidden" aria-label="Before you approve"></div>
@@ -1455,7 +1455,7 @@
             <p class="muted" id="draftMeta">Version 1 · not approved</p>
             <div class="row">
               <button type="button" id="approveDraft">Approve this version</button>
-              <button type="button" id="draftSend">Send</button>
+              <button type="button" id="draftSend">Finish options</button>
             </div>
             <div class="row row-tools">
               <button type="button" id="downloadDraft" class="secondary">Download .md</button>
@@ -1467,9 +1467,9 @@
             </div>
             <p id="draftSendNote" class="muted" role="status"></p>
             <div id="outwardConfirm" class="outward-confirm">
-              <p>Sending, filing, paying, or publishing is a separate step.</p>
-              <button type="button" id="confirmOutward" disabled>Confirm send</button>
-              <p id="outwardNote" class="muted"></p>
+              <p>This step moves the job to completed work. It does not email or publish the draft.</p>
+              <button type="button" id="confirmOutward" disabled>Mark job done</button>
+              <p id="outwardNote" class="muted" role="status"></p>
             </div>
           </div>
           <!-- History of work sits below the chat, in every state, so the
@@ -5830,7 +5830,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         meta.textContent = "Version " + (chatState.draftVersion || 1) + (approved ? " · approved" : " · not approved");
       }
       var confirmBtn = view.getElementById("confirmOutward");
-      if (confirmBtn) confirmBtn.disabled = !approved;
+      if (confirmBtn) confirmBtn.disabled = !approved || !!draftFinishRequest || chatState.outwardConfirmed;
       if (!approved) chatState.outwardConfirmed = false;
     }
 
@@ -5902,13 +5902,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         var onote = document.getElementById("outwardNote");
         if (onote) onote.textContent = "";
         var note = document.getElementById("draftSendNote");
-        if (note) note.textContent = "That change clears the approval. Nothing can leave until you approve this version.";
+        if (note) note.textContent = "That change clears the approval. Approve this version before marking the job done.";
       }
       renderMoneyCheck();
     }
 
     var draftApprovalRequest = null;
     var draftApprovalEpoch = 0;
+    var draftFinishRequest = null;
 
     function invalidateDraftApproval() {
       if (draftApprovalRequest) {
@@ -5919,6 +5920,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       draftApprovalEpoch += 1;
       draftApprovalRequest = null;
+      draftFinishRequest = null;
     }
 
     async function onApproveDraft() {
@@ -5977,7 +5979,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         var finalCheck = renderMoneyCheck();
         if (chatState.moneyBlocks || (finalCheck && finalCheck.blocksApproval)) return;
         chatState.approvedText = text;
-        if (note) note.textContent = "Version " + chatState.draftVersion + " is approved. Sending still needs the confirm below.";
+        if (note) note.textContent = "Version " + chatState.draftVersion + " is approved. Mark the job done below when you’re finished.";
       } catch (err) {
         if (current() && note) note.textContent = "Approval was not confirmed. Your draft is still here; retry when connected.";
       } finally {
@@ -5993,32 +5995,55 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var note = document.getElementById("draftSendNote");
       if (!note) return;
       if (chatState.moneyBlocks || !approvalMatches()) {
-        note.textContent = "Nothing left the company. Approve this version before it can leave.";
+        note.textContent = "Approve this version before marking the job done. This does not send your draft.";
         return;
       }
-      note.textContent = "Use Confirm send. Nothing left the company from this button.";
+      note.textContent = "Use Mark job done below. This moves the job to completed work without sending the draft.";
     }
 
-    function onConfirmOutward() {
+    async function onConfirmOutward() {
+      var note = document.getElementById("outwardNote");
       if (chatState.moneyBlocks || !approvalMatches()) {
         paintDraftGate();
-        var onote = document.getElementById("outwardNote");
-        if (onote && chatState.moneyBlocks) onote.textContent = "Nothing left the company.";
+        if (note) note.textContent = "Approve the current draft version before marking this job done.";
         return;
       }
-      chatState.outwardConfirmed = true;
-      // Persist completion so the job reaches "Done" (Discovering → Draft ready
-      // → Approved → Done) durably, not just in this page.
-      if (chatState.jobId) {
-        fetch("/api/buzzy/jobs/" + encodeURIComponent(chatState.jobId), {
+      if (!chatState.jobId) {
+        if (note) note.textContent = "This draft has no saved job to mark done.";
+        return;
+      }
+      if (draftFinishRequest || chatState.outwardConfirmed) return;
+      var request = { epoch: draftApprovalEpoch, jobId: chatState.jobId, sessionId: chatState.sessionId,
+        version: chatState.draftVersion, text: chatState.approvedText, body: draftBodyEl() };
+      draftFinishRequest = request;
+      paintDraftGate();
+      if (note) note.textContent = "Marking this job done…";
+      function current() {
+        return draftFinishRequest === request && draftApprovalEpoch === request.epoch &&
+          chatState.jobId === request.jobId && chatState.sessionId === request.sessionId &&
+          chatState.draftVersion === request.version && chatState.approvedText === request.text &&
+          draftBodyEl() === request.body && approvalMatches();
+      }
+      try {
+        const res = await fetch("/api/buzzy/jobs/" + encodeURIComponent(request.jobId), {
           method: "PATCH",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status: "Done" }),
-        }).catch(function () { /* offline or signed out */ });
+        });
+        const receipt = res.ok ? await res.json() : null;
+        if (!current()) return;
+        if (receipt?.job?.id !== request.jobId || receipt.job.status !== "Done") throw new Error("Missing done acknowledgment");
+        chatState.outwardConfirmed = true;
+        if (note) note.textContent = "Job marked Done. This did not send or publish the draft.";
+      } catch (_) {
+        if (current() && note) note.textContent = "Could not confirm that this job was marked Done. Check Work before retrying. This button does not send the draft.";
+      } finally {
+        if (draftFinishRequest === request) {
+          draftFinishRequest = null;
+          paintDraftGate();
+        }
       }
-      var onote = document.getElementById("outwardNote");
-      if (onote) onote.textContent = "Confirmed for version " + chatState.draftVersion + ". Nothing was emailed or published.";
     }
 
     function onDownloadDraft() {

@@ -81,3 +81,114 @@ for(const failure of ['connect','BEGIN','callback','COMMIT','callback+rollback']
 test('adapter nested work shares single pinned transaction commit and release',async()=>{const h=await poolFixture('none');const out=await h.sql.transaction(async tx=>tx.transaction(async joined=>{assert.equal(joined,tx);return (await joined`SELECT ${7}`)[0].value}));assert.equal(out,7);assert.equal(h.calls.filter(x=>x[0]==='connect').length,1);assert.equal(h.calls.filter(x=>x[1]==='BEGIN').length,1);assert.equal(h.calls.filter(x=>x[1]==='COMMIT').length,1);assert.equal(h.calls.filter(x=>x[0]==='release').length,1)});
 for(const fails of [false,true])test('adapter escaped pool handle rejects after '+(fails?'error':'success'),async()=>{const h=await poolFixture('none');let escaped,nested;try{await h.sql.transaction(async tx=>{escaped=tx;await tx.transaction(async n=>nested=n);if(fails)throw h.original})}catch(e){assert.equal(e,h.original)}const before=h.calls.length;for(const handle of [escaped,nested]){await assert.rejects(handle`SELECT ${1}`,/scope is closed/);await assert.rejects(handle.query('SELECT 1'),/scope is closed/);await assert.rejects(handle.transaction(async()=>{}),/scope is closed/)}assert.equal(h.calls.length,before)});
 for(const fails of [false,true])test('SQL escaped PGlite handle rejects after '+(fails?'error':'success'),async t=>{const h=await backend(t);let escaped,nested;const original=Error('callback failed');try{await h.sql.transaction(async tx=>{escaped=tx;await tx.transaction(async n=>nested=n);if(fails)throw original})}catch(e){assert.equal(e,original)}const before=await h.snapshot();for(const handle of [escaped,nested]){await assert.rejects(handle`SELECT ${1}`,/scope is closed/);await assert.rejects(handle.query('SELECT 1'),/scope is closed/);await assert.rejects(handle.transaction(async()=>{}),/scope is closed/)}assert.deepEqual(await h.snapshot(),before)});
+
+// Ordinary product actions only. The actual renderer functions run with inert
+// HTTP receipts and an in-memory download; no stored profile, provider or send.
+function completionUi() {
+  const page=read('public/buzzy/talk.html');
+  const section=(start,end)=>{
+    const a=page.indexOf(start),b=page.indexOf(end,a+start.length);
+    assert.ok(a>0&&b>a,`completion fixture anchor ${start}`);
+    return page.slice(a,b);
+  };
+  const symbols=section('    function draftBodyEl(', '    function briefLinesForCheck(')+
+    section('    function paintDraftGate(', '    function resetDraftGate(')+
+    section('    var draftApprovalRequest = null;', '    function mdToWordHtml(');
+  const body={value:'Synthetic draft'},requests=[],downloads=[],timers=[],revoked=[];
+  const nodes=Object.fromEntries(['draftSendNote','outwardNote','draftMeta','confirmOutward'].map(id=>[id,{textContent:'',disabled:false}]));
+  nodes.draftBody=body;
+  const state={jobId:'job_fixture',sessionId:'session_fixture',draftVersion:3,approvedText:body.value,moneyBlocks:false,outwardConfirmed:false};
+  const vmContext=vm.createContext({chatState:state,Blob,encodeURIComponent,
+    document:{getElementById:id=>nodes[id],createElement:tag=>{assert.equal(tag,'a');return {click(){downloads.push({kind:'anchor',href:this.href,filename:this.download});}};}},
+    URL:{createObjectURL:blob=>{downloads.push({kind:'blob',blob});return 'blob:fixture';},revokeObjectURL:url=>revoked.push(url)},
+    setTimeout:fn=>timers.push(fn),
+    fetch:(url,options)=>new Promise((respond,fail)=>requests.push({url,options,respond,fail})),
+  });
+  vm.runInContext(symbols,vmContext);
+  return {state,body,nodes,requests,downloads,revoked,timers,go:()=>vmContext.onConfirmOutward(),help:()=>vmContext.onDraftSend(),reset:()=>vmContext.invalidateDraftApproval(),download:()=>vmContext.onDownloadDraft()};
+}
+const doneReceipt=(id='job_fixture',status='Done')=>({ok:true,status:200,json:async()=>({job:{id,status}})});
+
+test('Draft completion copy names Done and does not promise messaging or that a file stays on the page',()=>{
+  const html=read('public/buzzy/talk.html');
+  const draft=html.slice(html.indexOf('<div id="draftBanner"'),html.indexOf('<!-- History of work sits'));
+  assert.match(draft,/id="confirmOutward"[^>]*>Mark job done</);
+  assert.match(draft,/Approval applies to this draft version and does not send it\./);
+  assert.match(draft,/Downloading saves a separate copy\./);
+  assert.match(draft,/completed work.*does not email or publish/i);
+  assert.doesNotMatch(draft,/Confirm send|Nothing leaves the company|Download stays on this page/);
+});
+
+test('Draft completion sends only one status PATCH and shows Done only after its receipt',async()=>{
+  const h=completionUi();h.help();assert.match(h.nodes.draftSendNote.textContent,/Mark job done/i);assert.equal(h.requests.length,0);
+  const before=h.go();const duplicate=h.go();
+  assert.equal(h.requests.length,1);
+  assert.equal(h.state.outwardConfirmed,false);
+  assert.match(h.nodes.outwardNote.textContent,/Marking this job done/i);
+  assert.equal(h.nodes.confirmOutward.disabled,true);
+  const [{url,options}]=h.requests;
+  assert.equal(url,'/api/buzzy/jobs/job_fixture');
+  assert.equal(options.method,'PATCH');assert.equal(options.credentials,'same-origin');
+  assert.deepEqual(JSON.parse(options.body),{status:'Done'});
+  h.requests[0].respond(doneReceipt());await Promise.all([before,duplicate]);
+  assert.equal(h.state.outwardConfirmed,true);
+  assert.match(h.nodes.outwardNote.textContent,/Job marked Done.*did not send or publish/i);
+  assert.equal(h.nodes.confirmOutward.disabled,true);
+  await h.go();assert.equal(h.requests.length,1);
+});
+
+test('Draft completion HTTP, missing/mismatched and transport receipts report uncertainty and allow an explicit retry',async()=>{
+  for(const disposition of ['http','absent','wrong status','wrong job','transport']){
+    const h=completionUi(),pending=h.go();
+    if(disposition==='transport')h.requests[0].fail(Error('fixture offline'));
+    else if(disposition==='http')h.requests[0].respond({ok:false,status:500,json:async()=>({})});
+    else if(disposition==='absent')h.requests[0].respond({ok:true,status:200,json:async()=>({})});
+    else if(disposition==='wrong status')h.requests[0].respond(doneReceipt('job_fixture','Approved'));
+    else h.requests[0].respond(doneReceipt('different-fixture'));
+    await pending;
+    assert.equal(h.state.outwardConfirmed,false,disposition);
+    assert.match(h.nodes.outwardNote.textContent,/could not confirm.*Check Work before retrying/i);
+    assert.doesNotMatch(h.nodes.outwardNote.textContent,/^Job marked Done/);
+    assert.equal(h.nodes.confirmOutward.disabled,false);
+    assert.equal(h.requests.length,1,'no automatic retry');
+    const retry=h.go();h.requests[1].respond(doneReceipt());await retry;
+    assert.equal(h.state.outwardConfirmed,true);
+  }
+});
+
+test('Draft completion never marks an edited, unapproved or missing draft Done',async()=>{
+ for(const variant of ['edited','missing','blocked']){
+   const h=completionUi();
+   if(variant==='edited')h.body.value='Edited after approval';
+   if(variant==='missing')h.state.jobId=null;
+   if(variant==='blocked')h.state.moneyBlocks=true;
+   await h.go();
+   assert.equal(h.requests.length,0);
+   assert.equal(h.state.outwardConfirmed,false);
+   assert.match(h.nodes.outwardNote.textContent,variant==='missing'?/no saved job/i:/approve/i);
+ }
+});
+
+test('Draft completion late receipt cannot label a newer draft or another Work item',async()=>{
+ for(const kind of ['edit','navigation','version','invalidated']){
+   const h=completionUi(), pending=h.go();
+   if(kind==='edit')h.body.value='Edited since click';
+   if(kind==='navigation'){h.state.jobId='new-fixture-job';h.state.sessionId='next-session';}
+   if(kind==='version')h.state.draftVersion=4;
+   if(kind==='invalidated')h.reset();
+   h.nodes.outwardNote.textContent='New review status.';
+   h.requests[0].respond(doneReceipt());await pending;
+   assert.equal(h.state.outwardConfirmed,false);
+   assert.equal(h.nodes.outwardNote.textContent,'New review status.');
+ }
+});
+
+test('Draft completion separate Download .md makes a Blob copy without a job write or approval',async()=>{
+ const h=completionUi();h.state.approvedText=null;h.download();
+ assert.equal(h.requests.length,0);
+ assert.equal(h.state.outwardConfirmed,false);
+ assert.equal(h.downloads[0].blob.type,'text/markdown');
+ assert.equal(await h.downloads[0].blob.text(),'Synthetic draft');
+ assert.deepEqual(h.downloads[1],{kind:'anchor',href:'blob:fixture',filename:'draft-v3.md'});
+ assert.equal(h.timers.length,1);h.timers[0]();assert.deepEqual(h.revoked,['blob:fixture']);
+});
