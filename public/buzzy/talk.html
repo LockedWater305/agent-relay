@@ -3104,6 +3104,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         cancelSlotEdit();
       });
       input.addEventListener("keydown", function (e) {
+        // Enter/Escape while an IME is active belong to the candidate UI.
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
           saveSlotEdit(slotId, input.value.trim());
@@ -7339,6 +7341,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       chatNavigation.composerRevision = (chatNavigation.composerRevision || 0) + 1;
     });
     document.getElementById("chatInput").addEventListener("keydown", (e) => {
+      // Enter/Escape while an IME is active belong to the candidate UI.
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         sendChatMessage();

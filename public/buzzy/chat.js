@@ -118,7 +118,7 @@
     var invalidJob = Object.prototype.hasOwnProperty.call(opts, "jobId") &&
       (typeof opts.jobId !== "string" || !opts.jobId.trim());
     var jobId = typeof opts.jobId === "string" && opts.jobId ? opts.jobId : null;
-    var route = pageKey();
+    var route = pageKey(), composerRevision = 0;
     var retired = false, hidden = false, turn = null, observer = null;
     var owner = { destroy: destroy };
     host.bzChatOwner = owner;
@@ -179,7 +179,7 @@
       if (!text || turn || !mounted() || hidden || pageKey() !== route) return;
       if (invalidJob) { stage.textContent = "Could not identify this project. Reopen it before sending."; return; }
       // Claim ownership BEFORE the first await. Enter and click share this turn.
-      var op = { controller: new AbortController(), reader: null };
+      var op = { controller: new AbortController(), reader: null, draftRevision: composerRevision };
       turn = op;
       input.disabled = true;
       sendBtn.disabled = true;
@@ -206,7 +206,7 @@
         var selectedJob = requestedJob || session.jobId;
         // Keep the question until selection succeeds; a refused resolver does not
         // consume it or create a misleading sent bubble. Never auto-retry a turn.
-        if (input.value === draft) input.value = "";
+        if (input.value === draft && composerRevision === op.draftRevision) input.value = "";
         sent = bubble("bzc-u", text);
         live = bubble("bzc-a", "");
         stage.textContent = "Working…";
@@ -229,7 +229,10 @@
               (res.status === 400 && data.code === "bad_chat_scope") ||
               (res.status === 404 && data.code === "chat_scope_unavailable") ||
               (res.status === 409 && data.code === "chat_scope_mismatch") ||
-              (res.status === 401 && data.code === "signed_out"));
+              (res.status === 401 && data.code === "signed_out") ||
+              (res.status === 503 && ctype.split(";")[0].trim().toLowerCase() === "application/json" &&
+                data.ok === false && data.notSent === true &&
+                (data.code === "no_inference_config" || data.code === "managed_expired")));
             throw refusal;
           }
         } else {
@@ -281,7 +284,7 @@
       } catch (e) {
         if (!current(op)) return;
         if (live && e.notSent) {
-          if (!input.value || input.value === draft) {
+          if (composerRevision === op.draftRevision && (!input.value || input.value === draft)) {
             input.value = draft;
             if (sent && sent.parentNode === log) log.removeChild(sent);
             if (live.parentNode === log) log.removeChild(live);
@@ -303,8 +306,14 @@
       }
     }
 
+    input.addEventListener("input", function () { composerRevision++; });
     sendBtn.addEventListener("click", send);
-    input.addEventListener("keydown", function (e) { if (e.key === "Enter") send(); });
+    input.addEventListener("keydown", function (e) {
+      // Enter confirms the IME candidate, not a turn. 229 covers finalization
+      // keydowns where the browser has already cleared isComposing.
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter") send();
+    });
 
     return {
       root: root,
