@@ -1110,9 +1110,15 @@ function thinkingHarness({ lane = "buffered" } = {}) {
         // Only the four fixed indicator IDs need child-node lookup here.
         for (const match of String(value).matchAll(/id="([^"]+)"/g)) {
           const child = domElement(); child.id = match[1]; el.appendChild(child);
+          if (child.id === "bzStageBar") { const fill = domElement(); fill.tagName = "I"; child.appendChild(fill); }
         }
       },
     });
+    el.querySelector = selector => {
+      function find(node,predicate){for(const ch of node.children){if(predicate(ch))return ch;const found=find(ch,predicate);if(found)return found;}return null;}
+      if(selector==="#bzStageBar > i"){const bar=find(el,ch=>ch.id==="bzStageBar");return bar?.children[0]||null;}
+      return selector[0]==="#" ? find(el,ch=>ch.id===selector.slice(1)):null;
+    };
     el.querySelectorAll = () => [];
     all.push(el); return el;
   }
@@ -1122,6 +1128,7 @@ function thinkingHarness({ lane = "buffered" } = {}) {
   const thinking = () => all.filter(el => el.id === "thinkingIndicator" && connected(el));
   const streaming = () => all.filter(el => /(?:^|\s)streaming(?:\s|$)/.test(el.className || "") && connected(el));
   h.c.document.createElement = domElement;
+  h.c.document.querySelector = s => container.querySelector(s);
   h.c.document.getElementById = id => id === "chatMessages" ? container : busyIds.has(id)
     ? all.find(el => el.id === id && connected(el)) || null : h.node(id);
   h.c.document.querySelectorAll = selector => {
@@ -1359,4 +1366,48 @@ test("desktop Talk logs track settings and microphone failure type without devic
       assert.ok(logs.includes("voice: recording at 48000 Hz"));
     }
   }
+});
+
+// Never run an actual tool or attach audio. Deliver the stages the production
+// router already streams over its ordinary text and speech responses.
+for(const lane of ["text","voice"]){
+ test("turn progress: "+lane+" renders the stage in the active turn; a stage without an ETA clears the old animation",async()=>{
+  const h=thinkingHarness({lane}),first=await startThinking(h),s=streamFixture(first.request);await settle();
+  const label=first.indicator.querySelector("#bzStageLabel"),fill=first.indicator.querySelector("#bzStageBar > i");
+  s.frame("stage",{phase:"art",label:"Drawing your image",etaMs:20000});await settle();
+  assert.equal(label.textContent,"Drawing your image");assert.equal(fill.style.width,"6%");assert.equal(h.intervals.size,2);
+  s.frame("stage",{phase:"saving",label:"Saving the file"});await settle();
+  assert.equal(label.textContent,"Saving the file");assert.equal(fill.style.width,"0%");assert.equal(h.intervals.size,1);
+  s.frame("done",{ok:true,reply:"Finished"});await settle();s.reads.at(-1).resolve({done:true});await first.sending;
+  assertTurnSettled(h);assert.equal(h.c.window.__bzStage,undefined);
+ });
+ test("turn progress: completed "+lane+" stage leaves no ETA timer running after EOF",async()=>{
+  const h=thinkingHarness({lane}),first=await startThinking(h),s=streamFixture(first.request);await settle();
+  s.frame("stage",{label:"Composing audio",etaMs:30000});await settle();assert.equal(h.intervals.size,2);
+  s.frame("done",{ok:true,reply:"Finished"});await settle();s.reads.at(-1).resolve({done:true});await first.sending;
+  assertTurnSettled(h);assert.equal(h.c.window.__bzStageTimer,null);
+ });
+}
+test("turn progress: typed tools show only announced running/done/failed states; malformed events leave the label alone",async()=>{
+ const h=thinkingHarness({lane:"text"}),first=await startThinking(h),s=streamFixture(first.request);await settle();
+ const label=first.indicator.querySelector("#bzStageLabel");
+ s.frame("tool",{state:"running",name:"read_context"});await settle();assert.match(label.textContent,/read context/i);
+ s.frame("tool",{state:"not-a-state",name:"ignored"});await settle();assert.match(label.textContent,/read context/i);
+ s.frame("stage",null);await settle();assert.match(label.textContent,/read context/i);
+ s.frame("tool",{state:"failed",name:"read_context"});await settle();assert.match(label.textContent,/failed/i);
+ s.frame("tool",{state:"done",name:"read_context"});await settle();assert.match(label.textContent,/complete/i);
+ s.frame("done",{ok:true,reply:"No further action"});await settle();s.reads.at(-1).resolve({done:true});await first.sending;
+ assertTurnSettled(h);
+});
+test("turn progress: old callback and old ETA tick cannot label or animate a newer turn",async()=>{
+ const h=thinkingHarness({lane:"voice"}),first=await startThinking(h),s=streamFixture(first.request);await settle();
+ const old=h.c.window.__bzStage;s.frame("stage",{label:"First step",etaMs:1234});await settle();
+ const oldTimer=[...h.intervals.values()].at(-1),selecting=h.c.startNewChat();h.requests.at(-1).resolve(response({error:"synthetic failed selection"},false));await selecting;
+ const next=await startThinking(h,"next question"),current=streamFixture(next.request);await settle();
+ current.frame("stage",{label:"New work",etaMs:1500});await settle();
+ const label=next.indicator.querySelector("#bzStageLabel"),fill=next.indicator.querySelector("#bzStageBar > i");
+ const before=fill.style.width;old({label:"Obsolete",etaMs:1000});oldTimer();
+ assert.equal(label.textContent,"New work");assert.equal(fill.style.width,before);assert.equal(h.intervals.size,2);
+ s.reads.at(-1).resolve({done:true});await first.sending;assert.equal(label.textContent,"New work");assert.equal(h.intervals.size,2);
+ current.frame("done",{ok:true,reply:"Latest only"});await settle();current.reads.at(-1).resolve({done:true});await next.sending;assertTurnSettled(h);
 });
