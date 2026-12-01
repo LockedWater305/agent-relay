@@ -12,7 +12,7 @@ import {
   closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync,
   realpathSync, renameSync, rmSync, writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { verifyTrustedBundle, type TrustAnchor, type TrustVerdict } from "./trust";
 
 export interface CachedRecipe {
@@ -35,6 +35,10 @@ function sha256(bytes: Uint8Array): string {
 
 function safeName(s: string): string {
   return s.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+}
+
+function bundleName(id: string, version: string, digest: string): string {
+  return `${safeName(id)}@${safeName(version)}.${digest.slice(0, 12)}.bezz`;
 }
 
 class InvalidCachePath extends Error {}
@@ -116,7 +120,7 @@ export function putRecipe(
     const m = verdict.manifest;
     const dir = checkedCacheDir(dataDir, true);
     const digest = sha256(bytes);
-    const name = `${safeName(m.id)}@${safeName(m.version)}.${digest.slice(0, 12)}.bezz`;
+    const name = bundleName(m.id, m.version, digest);
     const file = join(dir, name);
     writeCacheFile(dir, name, bytes);
 
@@ -129,7 +133,7 @@ export function putRecipe(
       cachedAt: new Date().toISOString(),
       file,
     };
-    const index = listRecipeFiles(dir).filter((f) => f.file !== file);
+    const index = listRecipeFiles(dir).filter((f) => basename(f.file) !== name);
     index.push(entry);
     writeCacheFile(dir, "index.json", JSON.stringify(index, null, 2) + "\n");
     return { ok: true, verdict, cached: entry };
@@ -194,14 +198,23 @@ export function listRecipes(
   }
 
   for (const entry of listRecipeFiles(dir)) {
-    if (!existsSync(entry.file)) continue;
-    if (!isCacheFile(dir, entry.file)) {
+    // Older indexes store absolute paths. A backup restored under another
+    // data root may still carry the old name. Look only inside this cache.
+    const relocated = dirname(resolve(entry.file)) !== resolve(dir);
+    const indexedName = basename(entry.file);
+    const file = relocated ? join(dir, indexedName) : entry.file;
+    if (relocated && indexedName !== bundleName(entry.id, entry.version, entry.sha256)) {
       rejected.push({ file: entry.file, reason: "INVALID_CACHE_PATH" });
-      continue; // in particular, never unlink a path supplied by a corrupt index
+      continue;
+    }
+    if (!existsSync(file)) continue;
+    if (!isCacheFile(dir, file)) {
+      rejected.push({ file, reason: "INVALID_CACHE_PATH" });
+      continue;
     }
     let bytes: Uint8Array;
     try {
-      bytes = readFileSync(entry.file);
+      bytes = readFileSync(file);
     } catch {
       continue; // another process may have removed it since the stat
     }
@@ -209,14 +222,20 @@ export function listRecipes(
     if (verdict.ok && verdict.manifest) {
       // Display and select the signed identity, not editable index metadata.
       const manifest = verdict.manifest;
+      const digest = sha256(bytes);
+      if (relocated && (digest !== entry.sha256 || indexedName !== bundleName(manifest.id, manifest.version, digest))) {
+        rejected.push({ file, reason: "CACHE_IDENTITY_CHANGED" });
+        continue;
+      }
       valid.push({
-        ...entry, id: manifest.id, version: manifest.version, keyId: manifest.author.key_id,
-        title: manifest.listing?.title ?? manifest.id, sha256: sha256(bytes),
+        ...entry, file, id: manifest.id, version: manifest.version, keyId: manifest.author.key_id,
+        title: manifest.listing?.title ?? manifest.id, sha256: digest,
       });
     } else {
-      rejected.push({ file: entry.file, reason: String(verdict.reason), detail: verdict.detail });
+      rejected.push({ file, reason: String(verdict.reason), detail: verdict.detail });
+      if (relocated) continue;
       try {
-        rmSync(entry.file, { force: true });
+        rmSync(file, { force: true });
       } catch {
         /* leave it; it is already refused */
       }
