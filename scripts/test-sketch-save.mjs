@@ -1052,3 +1052,39 @@ test('ink ownership: changing to Brush while dragging a reference does not start
   await p.save();const expected=plain(imageBoard);expected.images[1].x+=20;expected.images[1].y+=12;
   assert.deepEqual(f.data().board,expected);
 });
+test('mark history: undo while the pen is down cannot resurrect the stroke on release',async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount();pickInk(p,'pen');
+ ink(p,'pointerdown',6,5,9);ink(p,'pointermove',6,19,22);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,freshInkBoard());
+ ink(p,'pointermove',6,40,54);ink(p,'pointerup',6,40,54);await f.timers(1200);
+ assert.deepEqual(f.data().board,freshInkBoard());
+ p.el('redo').click();await p.save();
+ assert.deepEqual(f.data().board.strokes.map(s=>s.points),[[{x:5,y:9},{x:19,y:22}]]);
+});
+test('mark history: Clear includes a held stroke but Undo can deliberately restore it',async t=>{
+ const f=await fixture(t,savedBoard),p=await f.mount();pickInk(p,'pen');
+ ink(p,'pointerdown',5,50,60);ink(p,'pointermove',5,71,82);p.el('clear').click();
+ ink(p,'pointermove',5,99,100);ink(p,'pointerup',5,99,100);await p.save();
+ assert.deepEqual(f.data().board.strokes,[]);
+ p.el('undo').click();await p.save();const marks=f.data().board.strokes;
+ assert.deepEqual(marks.slice(0,-1),savedBoard.strokes);
+ assert.deepEqual(marks.at(-1).points,[{x:50,y:60},{x:71,y:82}]);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,savedBoard);
+});
+test('mark history: a reference that landed before pen-up has its own independent undo step',async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount(),pending=metadataImageIO(f);
+ metadataDrop(p,'arriving.png',100,20);pickInk(p,'pen');
+ ink(p,'pointerdown',3,8,9);ink(p,'pointermove',3,15,18);pending[0].onerror();await f.timers(1200);
+ const withImage=plain(f.data().board);assert.equal(withImage.images.length,1);assert.deepEqual(withImage.strokes,[]);
+ ink(p,'pointerup',3,15,18);await p.save();const both=plain(f.data().board);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,withImage,'Undo the gesture just completed; keep the earlier reference');
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,freshInkBoard());
+ p.el('redo').click();await p.save();assert.deepEqual(f.data().board,withImage);
+ p.el('redo').click();await p.save();assert.deepEqual(f.data().board,both);
+});
+test('mark history: redo while drawing a fresh mark cannot revive the old branch',async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount();await p.draw();p.el('undo').click();await p.save();
+ pickInk(p,'pen');ink(p,'pointerdown',9,90,30);ink(p,'pointermove',9,100,40);
+ p.el('redo').click();ink(p,'pointerup',9,100,40);await p.save();
+ assert.deepEqual(f.data().board.strokes.map(s=>[s.tool,s.points]),[['pen',[{x:90,y:30},{x:100,y:40}]]]);
+});
