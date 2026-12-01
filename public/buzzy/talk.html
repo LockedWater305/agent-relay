@@ -2466,7 +2466,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function renderMediaCard(a) {
-      var esc = function (v) { return String(v == null ? "" : v).replace(/</g, "&lt;").replace(/"/g, "&quot;"); };
+      var esc = function (v) { return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); };
       var name = esc(a.name || "file");
       var size = a.bytes ? " · " + Math.max(1, Math.round(a.bytes / 1024)) + " KB" : "";
       var url = esc(a.url);
@@ -2643,6 +2643,36 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       "</div>";
     }
 
+    function renderTurnFiles(m) {
+      var files = "", seen = new Set();
+      // Keep the original-file approval label, Library link and audio player
+      // provided by these richer legacy descriptors.
+      if (typeof m.document?.downloadUrl === "string" && m.document.downloadUrl) {
+        files += renderFileCard(m.document);
+        seen.add(m.document.downloadUrl);
+      }
+      if (typeof m.asset?.url === "string" && m.asset.url && !seen.has(m.asset.url)) {
+        files += renderMediaCard(m.asset);
+        seen.add(m.asset.url);
+      }
+      for (var file of Array.isArray(m.artifacts) ? m.artifacts : []) {
+        if (!file || typeof file.url !== "string" || seen.has(file.url)) continue;
+        var name = typeof file.name === "string" && file.name.trim() ? file.name : "File";
+        var bytes = Number.isFinite(file.bytes) && file.bytes > 0 ? file.bytes : null;
+        // Only activate the authenticated storage and export routes the
+        // server uses for real deliverables, never a link from reply prose.
+        if ((file.kind === "image" || file.kind === "audio") && /^\/api\/buzzy\/assets\/\d+$/.test(file.url)) {
+          files += renderMediaCard({ url: file.url, name: name, bytes: bytes, type: file.kind + "/" });
+        } else if (file.kind === "document" || file.kind === "sheet" || file.kind === "presentation") {
+          var original = /^\/api\/buzzy\/jobs\/[A-Za-z0-9_-]+\/document\?original=[a-f0-9]{64}$/.test(file.url);
+          if (!original && !/^\/api\/buzzy\/documents\/doc_[A-Za-z0-9_-]+\?format=(?:md|pdf|docx|csv)$/.test(file.url)) continue;
+          files += renderFileCard({ downloadUrl: file.url, filename: name, bytes: bytes, approvalRequired: original });
+        } else continue;
+        seen.add(file.url);
+      }
+      return files;
+    }
+
     function renderChatMessages() {
       const owner = arguments[0];
       const container = owner ? owner.messages : document.getElementById("chatMessages");
@@ -2667,12 +2697,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           ? '<div class="bz-what" role="status">Online lookup skipped because Local Only is on.</div>' : "";
         if (m.notSent === true) notice += '<div class="bz-what" role="status">Not sent for a chat reply.</div>';
         var bubble = notice + '<div class="' + cls + '">' + escaped + "</div>";
-        if (m.document && m.document.downloadUrl) {
-          bubble += renderFileCard(m.document);
-        }
-        if (m.asset && m.asset.url) {
-          bubble += renderMediaCard(m.asset);
-        }
+        bubble += renderTurnFiles(m);
         if (m.timings) bubble += renderWhatHappened(m);
         return bubble;
       }).join("");

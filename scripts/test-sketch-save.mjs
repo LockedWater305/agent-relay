@@ -1155,3 +1155,43 @@ test('fetch budget: a small pending board may still use keepalive on pagehide',a
  f.event('pagehide');await drain();assert.equal(calls.length,1);assert.ok(calls[0].bytes<65536);assert.equal(calls[0].keepalive,true);
  assert.equal(f.data().board.strokes.length,1);
 });
+
+// A mobile tab can be backgrounded before pointerup; an OS may never send a
+// later pagehide. Exercise visibilitychange, not a synthetic pagehide substitute.
+function unloadWarnings(f) {
+ let count=0; f.event('beforeunload',{preventDefault(){count++;}});return count;
+}
+test('interrupted gesture: hidden mid-pen flushes the last real sample once without needing pagehide',async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount();p.tools.find(x=>x.getAttribute('data-tool')==='pen').click();
+ const canvas=p.el('board');canvas.dispatch('pointerdown',{pointerId:19,clientX:11,clientY:14});canvas.dispatch('pointermove',{pointerId:19,clientX:71,clientY:32});
+ const warned=unloadWarnings(f);
+ f.hide();await drain();assert.deepEqual(f.data().board.strokes.map(s=>s.points),[[{x:11,y:14},{x:71,y:32}]]);
+ assert.equal(warned,1,'an active unsaved mark is not a clean page');
+ assert.equal(unloadWarnings(f),0);f.show();canvas.dispatch('pointerup',{pointerId:19});await p.save();assert.equal(f.posts().length,1);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board.strokes,[]);
+});
+for(const mode of ['move','resize'])test('interrupted gesture: hidden image '+mode+' keeps its exact preview and one undo entry',async t=>{
+ const initial=identityBoard(identityImages()),f=await fixture(t,initial),p=await f.mount();imageStart(p,1,mode);
+ assert.equal(unloadWarnings(f),0,'selection alone is not dirty');f.event('pointermove',{clientX:441,clientY:119});
+ const warned=unloadWarnings(f);
+ f.hide();await drain();const expected=structuredClone(initial);
+ if(mode==='move'){expected.images[1].x+=41;expected.images[1].y+=19;}else{expected.images[1].w+=41;expected.images[1].h+=19;}
+ assert.deepEqual(f.data().board,expected);assert.equal(warned,1,'changed uncommitted geometry is not a clean page');assert.equal(unloadWarnings(f),0);
+ f.show();f.event('pointerup');await p.save();assert.equal(f.posts().length,1);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,initial);
+});
+test('interrupted gesture: returned image geometry is clean and hiding it does not write',async t=>{
+ const initial=identityBoard(identityImages()),f=await fixture(t,initial),p=await f.mount();imageStart(p,0,'move');
+ f.event('pointermove',{clientX:411,clientY:101});f.event('pointermove',{clientX:400,clientY:100});
+ assert.equal(unloadWarnings(f),0);f.hide();await drain();assert.equal(f.posts().length,0);
+});
+
+for(const timing of ['already rejected','still pending'])test('interrupted gesture: visible again retries one failed hidden write which was '+timing,async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount(),gate=f.defer();let tried=false;
+ f.transport=async(req,next)=>{if(req.method==='POST'&&!tried){tried=true;await gate.promise;throw Error('hidden request interrupted');}return next();};
+ await p.draw();f.hide();await drain();assert.ok(tried);
+ if(timing==='already rejected'){gate.resolve();await drain();f.show();}else {f.show();gate.resolve();await drain();}
+ await f.timers(1200);assert.equal(f.data().board.strokes.length,1,'foreground retry must persist the retained draft');
+ assert.equal(f.uiRequests.filter(x=>x.method==='POST').length,2);
+ await f.timers(1200);assert.equal(f.uiRequests.filter(x=>x.method==='POST').length,2,'no retry loop');
+});
