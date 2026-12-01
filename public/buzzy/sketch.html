@@ -182,7 +182,16 @@
     function snapshotJson() {
       // Selection belongs to this exact ordered snapshot, not a reused live
       // array index or a legacy ID that another entry may share.
-      return JSON.stringify({ strokes: strokes, images: images, selectedImage: images.indexOf(selected) });
+      return JSON.stringify({ strokes: strokes, images: committedImages(), selectedImage: images.indexOf(selected) });
+    }
+    function committedImages() {
+      // Geometry updates live for the preview. Until that pointer is settled,
+      // other undo entries and autosaves must see the last committed geometry.
+      if (!drag || !drag.changed) return images;
+      return images.map(function (im) {
+        if (im !== drag.image) return im;
+        return Object.assign({}, im, drag.mode === "move" ? { x: drag.ox, y: drag.oy } : { w: drag.ow, h: drag.oh });
+      });
     }
     function snapshot() {
       undoStack.push(snapshotJson());
@@ -628,8 +637,14 @@
     });
     function finishImageDrag(e) {
       if (!drag || (e && e.pointerId !== drag.pointerId)) return;
-      if (drag.changed && images.indexOf(drag.image) >= 0 && hydrated && ownsPage()) changed();
+      var im = drag.image;
+      var didChange = drag.changed && images.indexOf(im) >= 0 && hydrated && ownsPage() &&
+        (drag.mode === "move" ? im.x !== drag.ox || im.y !== drag.oy : im.w !== drag.ow || im.h !== drag.oh);
+      // One history entry per committed gesture, including an explicit Save or
+      // document drain. An excursion back to the origin leaves Redo untouched.
+      if (didChange) snapshot();
       drag = null;
+      if (didChange) changed();
     }
     window.addEventListener("pointerup", finishImageDrag);
     window.addEventListener("pointercancel", finishImageDrag);
@@ -809,7 +824,7 @@
       // Images are data-only records, just like strokes. Retain their existing
       // IDs/metadata exactly; legacy absent or duplicate IDs are not rewritten.
       // Live selection/drag use the entry itself, never first-match ID lookup.
-      return { version: 1, strokes: strokes, images: images };
+      return { version: 1, strokes: strokes, images: committedImages() };
     }
 
     $("save").addEventListener("click", function () {
