@@ -128,12 +128,18 @@
       return !retired && host.bzChatOwner === owner && root.parentNode === host && root.isConnected;
     }
     function current(op) { return mounted() && !hidden && pageKey() === route && turn === op; }
+    function closeReader(op) {
+      var reader = op.reader;
+      op.reader = null;
+      if (!reader) return;
+      try { Promise.resolve(reader.cancel()).catch(function () {}); } catch (_) {}
+    }
     function cancel() {
       var old = turn;
       turn = null;
       if (old) {
         old.controller.abort();
-        if (old.reader) Promise.resolve(old.reader.cancel()).catch(function () {});
+        closeReader(old);
       }
       if (mounted()) {
         input.disabled = false;
@@ -247,14 +253,15 @@
             if (!lines.length) return;
             var p;
             try { p = JSON.parse(lines.join("\n")); } catch (_) { return; }
-            if (!p || typeof p !== "object") return;
+            if (!p || typeof p !== "object" || Array.isArray(p)) return;
             if (ev === "text") { liveText += p.t || ""; live.textContent = liveText; log.scrollTop = log.scrollHeight; }
             else if (ev === "stage") { stage.textContent = p.label || p.phase || "Working…"; }
             else if (ev === "tool") { stage.textContent = p.state === "running" ? "Working — " + String(p.name || "a tool").replace(/_/g, " ") + "…" : "Writing the reply…"; }
-            else if (ev === "done") finalData = p;
+            else if (ev === "done" && ((typeof p.reply === "string" && (p.ok === undefined || typeof p.ok === "boolean")) ||
+                (p.ok === false && typeof p.error === "string"))) return p;
             else if (ev === "error") throw new Error(errorMessage(p, "The turn failed."));
           }
-          while (true) {
+          while (!finalData) {
             var r = await op.reader.read();
             if (!current(op)) return;
             if (r.done) break;
@@ -267,7 +274,11 @@
               buf += chunk.replace(/\r\n?/g, "\n");
             }
             var i;
-            while ((i = buf.indexOf("\n\n")) !== -1) { frame(buf.slice(0, i)); buf = buf.slice(i + 2); }
+            while ((i = buf.indexOf("\n\n")) !== -1) {
+              finalData = frame(buf.slice(0, i));
+              if (finalData) break; // First complete result wins; EOF is only transport cleanup.
+              buf = buf.slice(i + 2);
+            }
           }
           if (!finalData) throw new Error("The turn ended without a reply.");
           data = finalData;
@@ -305,7 +316,7 @@
         } else if (live) { stage.textContent = ""; live.textContent = "That turn failed: " + e.message; }
         else stage.textContent = "Conversation not opened: " + e.message + " Your question is kept; try again.";
       } finally {
-        if (op.reader) Promise.resolve(op.reader.cancel()).catch(function () {});
+        closeReader(op);
         if (turn === op) {
           turn = null;
           if (mounted()) { input.disabled = false; sendBtn.disabled = false; }

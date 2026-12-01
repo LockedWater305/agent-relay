@@ -68,6 +68,10 @@ A conflicting editor keeps its draft on screen. **Save my version as a separate 
 
 Direct legacy callers that omit `baseVersion` still use the old unguarded API. To receive concurrency protection, read the board, include its validator on every write, and act on HTTP 409 `board_conflict` rather than retrying blindly. A 409 `conflict` without `board_conflict` means the requested database write was not confirmed, not permission to overwrite.
 
+### Large drawings and closing the page
+
+Explicit saves and foreground autosaves are ordinary requests. They do not spend the browser's [shared 64-KiB keepalive body budget](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch). This preserves long strokes and multibyte notes without clipping, compressing or dropping them. On page hide/exit, a small save can use keepalive if its serialized UTF-8 request body fits; larger saves remain ordinary requests. Browsers can still interrupt a pending request on abrupt tab or process exit. For an important board, wait for **Saved to project** before closing it.
+
 ## Phases
 
 | Phase | Scope | State |

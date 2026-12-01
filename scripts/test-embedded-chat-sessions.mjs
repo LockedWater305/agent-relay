@@ -198,13 +198,13 @@ for(const data of [{reply:'wrong session',sessionId:'sess_a'}, {reply:'wrong job
 function stream(){let c,cancelled=0;const body=new ReadableStream({start(controller){c=controller;},cancel(){cancelled++;}});return {response:new Response(body,{headers:{'content-type':'text/event-stream'}}),frame:(event,data)=>{try{c.enqueue(new TextEncoder().encode('event: '+event+'\ndata: '+JSON.stringify(data)+'\n\n'));}catch{}},close:()=>{try{c.close();}catch{}},cancelled:()=>cancelled};}
 for(const [line,ends] of eventEndings)for(const bytewise of [false,true]){
  test('SSE framing: embedded '+line+(bytewise?' byte-by-byte':' in one chunk')+' paints non-ASCII text before the final reply',async()=>{
-  let c;const body=new ReadableStream({start(x){c=x;}});
+  let c,cancelled=false;const body=new ReadableStream({start(x){c=x;},cancel(){cancelled=true;}});
   const u=ui(async url=>url.endsWith('sessions')?response(selected()):new Response(body,{headers:{'content-type':'text/event-stream'}}));
   u.page.send('question');await tick();
   await writeEventBytes(b=>c.enqueue(b),eventWire('text',{t:'東京 🐝'},ends),bytewise);
   await tick();assert.equal(u.page.texts().at(-1),'東京 🐝');
-  await writeEventBytes(b=>c.enqueue(b),eventWire('done',{ok:true,reply:'Finished 🐝',sessionId:'sess_b',jobId:'job_b'},ends),bytewise);
-  c.close();await tick();assert.equal(u.page.texts().at(-1),'Finished 🐝');
+  await writeEventBytes(b=>{if(!cancelled)c.enqueue(b);},eventWire('done',{ok:true,reply:'Finished 🐝',sessionId:'sess_b',jobId:'job_b'},ends),bytewise);
+  if(!cancelled)c.close();await tick();assert.equal(u.page.texts().at(-1),'Finished 🐝');
   assert.equal(u.page.button.disabled,false);assert.equal(u.calls.length,2);assert.equal(u.storage.get('bz_session_id'),'sess_a');
  });
 }
@@ -461,4 +461,42 @@ test('identical visible text edited during a pending resolver is still a newer d
  u.page.input.value='question';u.page.input.emit('input');
  gate.resolve(response(selected()));await tick();
  assert.equal(u.page.input.value,'question');assert.deepEqual(u.page.texts(),['question','ok']);assert.equal(u.calls.length,2);
+});
+
+for (const tail of ['never closes','read rejects','trailing frames','cancel rejects','cancel never settles']) {
+ test('terminal result: embedded completes exactly once when the transport '+tail,async()=>{
+  const wire=new TextEncoder().encode('event: done\ndata: {"ok":true,"reply":"Already saved","sessionId":"sess_b","jobId":"job_b"}\n\n'+
+    (tail==='trailing frames'?'event: done\ndata: {"reply":"Do not substitute"}\n\nevent: error\ndata: {"error":"trailing failure"}\n\n':''));
+  const block=deferred();let reads=0,cancels=0;
+  const u=ui(async url=>url.endsWith('sessions')?response(selected()):{
+   ok:true,headers:new Headers({'content-type':'text/event-stream'}),body:{getReader:()=>({
+    read:()=>++reads===1?Promise.resolve({done:false,value:wire}):block.promise,
+    cancel:()=>{cancels++;return tail==='cancel rejects'?Promise.reject(new Error('already closed')):
+     tail==='cancel never settles'?new Promise(()=>{}):Promise.resolve();},
+   })},
+  });
+  u.page.send('question');await tick();
+  if(tail==='read rejects'&&reads>1){block.reject(new Error('transport stopped after done'));await tick();}
+  assert.deepEqual(u.page.texts(),['question','Already saved']);
+  assert.equal(u.page.button.disabled,false);
+  assert.equal(reads,1);assert.equal(cancels,1);assert.equal(u.calls.length,2);
+  assert.equal(u.storage.get('bz_session_id'),'sess_a');
+ });
+}
+test('terminal result: embedded rejects a mismatched completed reply before adopting its project',async()=>{
+ const s=stream(),u=ui(async url=>url.endsWith('sessions')?response(selected()):s.response);
+ u.page.send('question');await tick();
+ s.frame('done',{ok:true,reply:'wrong scope',sessionId:'sess_a',jobId:'job_a'});await tick();
+ assert.match(u.page.texts().at(-1),/did not match this conversation/);
+ assert.equal(u.page.button.disabled,false);assert.equal(s.cancelled(),1);assert.equal(u.calls.length,2);
+ assert.equal(u.storage.get('bz_session_id'),'sess_a');
+});
+test('terminal result: embedded ignores malformed success, then accepts the valid reply',async()=>{
+ const s=stream(),u=ui(async url=>url.endsWith('sessions')?response(selected()):s.response);
+ u.page.send('question');await tick();
+ s.frame('done',{ok:true,reply:42});await tick();
+ assert.equal(u.page.button.disabled,true);assert.equal(s.cancelled(),0);
+ s.frame('done',{reply:'compatible final',sessionId:'sess_b',jobId:'job_b'});await tick();
+ assert.deepEqual(u.page.texts(),['question','compatible final']);
+ assert.equal(u.page.button.disabled,false);assert.equal(s.cancelled(),1);assert.equal(u.calls.length,2);
 });

@@ -103,6 +103,7 @@ function speechHarness({ realSend = false, controller = true, wav = {} } = {}) {
     "asrQueryString", "submitHeard", "sendHeardTurn", "sendForTranscription", "stopListening", "releaseMic", "toggleMic",
     "initVoice", "goBackToRecent", "newChatNow", "openSession", "startNewChat", "applyChatCompany", "paintVoice"];
   if (realSend) names.push("sendChatMessage", "ensureChatSession", "readThisBody", "submitPaper", "streamTextTurn", "streamVoiceTurn", "loadCompanyPaper", "loadContext", "postPaperLine", "saveSlotEdit", "submitMedia", "bytesToBase64", "readDroppedFile", "checkAuthAndEnableInput");
+  if (realSend && source.includes("    function chatTerminalFrame(")) names.push("chatTerminalFrame", "releaseChatReader");
   if (realSend && source.includes("    function paintChatInputAvailability()")) names.push("paintChatInputAvailability");
   if (source.includes("    function invalidatePaperOperation()")) names.push("invalidatePaperOperation");
   runInNewContext(names.map(fn).join("\n"), c, { filename: "talk-speech-lifecycle.js" });
@@ -1411,3 +1412,49 @@ test("turn progress: old callback and old ETA tick cannot label or animate a new
  s.reads.at(-1).resolve({done:true});await first.sending;assert.equal(label.textContent,"New work");assert.equal(h.intervals.size,2);
  current.frame("done",{ok:true,reply:"Latest only"});await settle();current.reads.at(-1).resolve({done:true});await next.sending;assertTurnSettled(h);
 });
+
+// A terminal frame is sent after chatLoop has completed and persisted the turn.
+// The voice server may still write metrics; neither a stall nor a disconnect
+// in the transport tail should turn that completed chat into a retriable error.
+for (const lane of ["text", "voice"]) {
+  for (const tail of ["never closes", "read rejects", "trailing frames"]) {
+    test("terminal result: " + lane + " completes exactly once when the transport " + tail, async () => {
+      const h = thinkingHarness({ lane }), sent = await startThinking(h);
+      const s = streamFixture(sent.request); await settle();
+      s.frame("text", { t: "partial" }); await settle();
+      let observed = false;
+      sent.sending.then(() => { observed = true; });
+      const value = eventWire("done", { ok: true, reply: "Already saved", artifacts: [] }, ["\n", "\n", "\n"]) +
+        (tail === "trailing frames"
+          ? eventWire("done", { ok: true, reply: "Do not substitute" }, ["\n", "\n", "\n"]) +
+            eventWire("error", { error: "trailing synthetic failure" }, ["\n", "\n", "\n"])
+          : "");
+      s.reads.at(-1).resolve({ done: false, value: new TextEncoder().encode(value) });
+      await settle();
+      if (tail === "read rejects" && !observed) {
+        s.reads.at(-1).reject(Object.assign(new Error("transport stopped after done"), { name: "AbortError" }));
+        await settle();
+      }
+      assert.equal(observed, true, "the caller settled without EOF");
+      await sent.sending;
+      assertTurnSettled(h);
+      assert.equal(s.reads.length, 2, "no read after the terminal frame");
+      assert.equal(s.cancelled, 1, "reader released once");
+      assert.deepEqual(h.c.chatState.messages.map(m => m.content), ["synthetic question", "Already saved"]);
+      assert.equal(h.requests.length, 1);
+    });
+  }
+  test("terminal result: " + lane + " ignores a malformed final and completes on a real final", async () => {
+    const h = thinkingHarness({ lane }), sent = await startThinking(h);
+    const s = streamFixture(sent.request); await settle();
+    s.frame("done", { ok: true, reply: { invalid: true } }); await settle();
+    assert.equal(h.node("chatSend").disabled, true);
+    assert.equal(s.cancelled, 0);
+    s.frame("done", { ok: false, reply: "", error: "synthetic completed refusal" }); await settle();
+    assert.equal(h.node("chatSend").disabled, false, "valid explicit failure also ends this turn");
+    await sent.sending;
+    assertTurnSettled(h);
+    assert.equal(h.node("chatError").textContent, "synthetic completed refusal");
+    assert.equal(h.requests.length, 1);
+  });
+}

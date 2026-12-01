@@ -84,7 +84,7 @@ export async function fixture(t,board=savedBoard){
  f.h=h;f.uiRequests=[];
  f.defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});holds.push(resolve);return {promise,resolve,reject};};
  function prepareDocument(){
- h.context.crypto=globalThis.crypto;
+ h.context.crypto=globalThis.crypto;h.context.TextEncoder=TextEncoder;
  const create=h.document.createElement.bind(h.document);
  h.document.createElement=function(tag){
   const el=create(tag);el.disabled=false;el.classList={add(){},remove(){},toggle(){}};
@@ -1123,4 +1123,35 @@ test('a lost save ACK cannot authorize overwriting another editor who subsequent
  const writes=f.posts().length;await p.draw();await f.timers(1200);await p.save();assert.equal(f.posts().length,writes,'no repeated contested writes');
  assert.equal(await f.h.shell.go('/buzzy/memory'),false,'remain on the recoverable unsaved copy');
  assert.equal(p.stage.isConnected,true);
+});
+
+// WHATWG Fetch, HTTP-network-or-cache fetch: keepalive request bodies plus
+// other inflight keepalive bytes in the fetch group may not exceed 64 KiB.
+// Real browser socket behavior is not simulated; enforce that specific budget.
+function fetchGroupBudget(f,inflight=0) {
+ const original=f.h.context.fetch,observed=[];
+ f.h.context.fetch=(url,init={})=>{
+   if(url==='/api/buzzy/art'&&init.method==='POST'){
+     const bytes=Buffer.byteLength(init.body,'utf8');observed.push({bytes,keepalive:init.keepalive===true});
+     if(init.keepalive&&bytes+inflight>65536)return Promise.reject(new TypeError('fetch-group keepalive budget exceeded'));
+   }
+   return original(url,init);
+ };return observed;
+}
+const unicodeBoard=()=>({version:1,images:[],strokes:[{id:'label',tool:'text',color:'#fff',x1:10,y1:20,text:'界'.repeat(26000)}]});
+test('fetch budget: a foreground save works even when another keepalive exhausted the group',async t=>{
+ const f=await fixture(t,freshInkBoard()),calls=fetchGroupBudget(f,65536),p=await f.mount();
+ await p.draw();await p.save();assert.match(p.el('savedFlag').textContent,/Saved to project/);
+ assert.equal(calls.length,1);assert.equal(calls[0].keepalive,false);assert.equal(f.data().board.strokes.length,1);
+});
+for(const event of ['explicit save','pagehide'])test('fetch budget: '+event+' never sends a multibyte board above 64 KiB as keepalive',async t=>{
+ const initial=unicodeBoard(),f=await fixture(t,initial),calls=fetchGroupBudget(f),p=await f.mount();await p.draw();
+ if(event==='explicit save')await p.save();else {f.event('pagehide');await drain();}
+ assert.equal(calls.length,1);assert.ok(calls[0].bytes>65536);assert.equal(calls[0].keepalive,false);
+ assert.equal(f.data().board.strokes[0].text,initial.strokes[0].text);assert.equal(f.data().board.strokes.length,2);
+});
+test('fetch budget: a small pending board may still use keepalive on pagehide',async t=>{
+ const f=await fixture(t,freshInkBoard()),calls=fetchGroupBudget(f),p=await f.mount();await p.draw();
+ f.event('pagehide');await drain();assert.equal(calls.length,1);assert.ok(calls[0].bytes<65536);assert.equal(calls[0].keepalive,true);
+ assert.equal(f.data().board.strokes.length,1);
 });

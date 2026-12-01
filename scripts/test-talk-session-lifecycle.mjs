@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Talk selection lifecycle: actual UI functions and Nitro session handlers,
- * synthetic DOM/auth/SQL only. No sockets, providers, credentials or user data.
+ * synthetic DOM/auth, with disposable desktop Postgres for the transcript window.
+ * No sockets, providers, credentials or user data.
  * Run: npm run test:talk-sessions (Node 22.13+ with VM modules enabled).
  * BZ_TALK_ROOT points to an exact source baseline for expected-red proof.
  */
@@ -93,9 +94,10 @@ test('job URL clears unrelated stored session during actual initialization',()=>
  const u=ui(()=>{throw Error('not requested');},{search:'?job=job_from_url'});assert.equal(u.state().jobId,'job_from_url');assert.equal(u.state().sessionId,null);assert.equal(u.storage.get('bz_session_id'),undefined);
 });
 
-async function routeHarness(user='owner') {
+async function routeHarness(user='owner', queryRows) {
  const reads=[], sessions=new Map([['sess_owned',{id:'sess_owned',user_id:'owner',job_id:'job_owned',company_id:'co_owned123'}],['sess_foreign',{id:'sess_foreign',user_id:'other',job_id:'job_foreign',company_id:null}]]);
  const sql=async(strings,...values)=>{const text=strings.join('?');reads.push({text,values});
+  if(queryRows)return queryRows(strings.reduce((q,part,i)=>q+(i?'$'+i:'')+part,''),values);
   if(text.includes("interval '12 hours'")){
    const parameter=field=>{const m=new RegExp('\\b'+field+' (?:=|IS NOT DISTINCT FROM) \\?').exec(text);return m?values[(text.slice(0,m.index).match(/\?/g)||[]).length]:undefined;};
    return [...sessions.values()].filter(s=>s.user_id===parameter('user_id')&&(text.includes('company_id IS NULL')?s.company_id===null:s.company_id===parameter('company_id'))&&(!/\bjob_id = \?/.test(text)||s.job_id===parameter('job_id'))).slice(0,1);
@@ -123,6 +125,87 @@ for(const id of ['sess_foreign','sess_absent'])test('actual transcript endpoint 
  const h=await routeHarness(),r=await h.get(id);assert.equal(r.status,404);assert.equal(h.reads.some(q=>q.text.includes('FROM buzzy_chat_messages')),false);
 });
 test('actual transcript endpoint rejects signed-out access before SQL',async()=>{const h=await routeHarness(null),r=await h.get('sess_owned');assert.equal(r.status,401);assert.equal(h.reads.length,0);});
+
+// Exercise the real owner-scoped GET and Talk's cold/history readers against
+// the desktop's Postgres engine and actual schema, not a sorted fixture result.
+test('recent transcript: real desktop Postgres restores the newest window', async (t) => {
+ const { PGlite } = await import('@electric-sql/pglite');
+ const pg = new PGlite();
+ t.after(() => pg.close());
+ for (const migration of ['0016_buzzy_chat', '0017_buzzy_sessions', '0019_buzzy_jobs', '0020_buzzy_companies']) {
+  await pg.exec(fs.readFileSync(resolve(ROOT, 'migrations', migration + '.sql'), 'utf8'));
+ }
+ await pg.exec(`
+  INSERT INTO buzzy_sessions (id, user_id, job_id, company_id) VALUES
+    ('sess_active','owner','job_active','co_owned123'),
+    ('sess_empty','owner','job_active','co_owned123'),
+    ('sess_other','owner','job_active','co_owned123'),
+    ('sess_ties','owner','job_ties','co_owned123'),
+    ('sess_foreign','other','job_active','co_owned123');
+  INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, created_at)
+    SELECT 'owner','job_active','sess_active',
+      CASE WHEN n % 2 = 0 THEN 'assistant' ELSE 'user' END,
+      'message ' || n, '2026-11-01Z'::timestamptz + n * interval '1 minute'
+    FROM generate_series(1, 54) n ORDER BY n DESC;
+  INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, created_at)
+    SELECT 'owner','legacy_job',NULL,'assistant',
+      'legacy ' || n, '2026-11-01Z'::timestamptz + n * interval '1 minute'
+    FROM generate_series(1, 53) n ORDER BY n DESC;
+  INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, created_at)
+    SELECT 'owner','job_ties','sess_ties','assistant', 'tied ' || n, '2026-11-01Z'::timestamptz
+    FROM generate_series(1, 55) n ORDER BY n;
+  INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, created_at) VALUES
+    ('owner','job_active','sess_other','assistant','other session only','2026-11-02Z'),
+    ('other','job_active','sess_active','assistant','another owner only','2026-11-02Z'),
+    ('other','legacy_job',NULL,'assistant','another owner legacy only','2026-11-02Z');
+ `);
+ const count = async () => (await pg.query('SELECT count(*) AS n FROM buzzy_chat_messages')).rows[0].n;
+ const before = await count();
+ const route = await routeHarness('owner', async (query, params) => {
+  assert.match(query, /^\s*SELECT\b/i, 'restoring never writes or re-sends');
+  return (await pg.query(query, params)).rows;
+ });
+ const expected = (first, label) => Array.from({ length: 50 }, (_, i) => label + (first + i));
+ const values = messages => Array.from(messages, m => m.content);
+
+ await t.test('cold Talk startup shows the latest finished reply in conversational order', async () => {
+  const u = ui(route.fetch, { stored: 'sess_active', company: 'co_owned123' });
+  await u.ctx.restoreTranscript();
+  assert.deepEqual(u.calls, [{ url: '/api/buzzy/transcript?sessionId=sess_active', body: null }]);
+  assert.equal(u.state().sessionVerified, true);
+  assert.deepEqual(values(u.state().messages), expected(5, 'message '));
+  assert.equal(u.state().messages.at(-1).role, 'assistant');
+ });
+ await t.test('History opens that same window and ignores a simultaneous legacy job filter', async () => {
+  const u = ui(route.fetch, { company: 'co_owned123' });
+  await u.ctx.openSession(session('sess_active'));
+  assert.deepEqual(values(u.state().messages), expected(5, 'message '));
+  const r = await route.request('/api/buzzy/transcript?sessionId=sess_active&jobId=legacy_job');
+  assert.equal(r.status, 200);
+  assert.deepEqual(values(r.data.messages), expected(5, 'message '));
+ });
+ await t.test('jobs opened without a session restore the latest owned legacy messages', async () => {
+  const u = ui(route.fetch, { search: '?job=legacy_job' });
+  await u.ctx.restoreTranscript();
+  assert.deepEqual(u.calls, [{ url: '/api/buzzy/transcript?jobId=legacy_job', body: null }]);
+  assert.deepEqual(values(u.state().messages), expected(4, 'legacy '));
+ });
+ await t.test('identical timestamps select and display the correct 50 by insertion order', async () => {
+  const r = await route.get('sess_ties');
+  assert.equal(r.status, 200);
+  assert.deepEqual(values(r.data.messages), expected(6, 'tied '));
+ });
+ await t.test('short, empty and unauthorized sessions keep their exact existing scope', async () => {
+  const short = await route.get('sess_other'), empty = await route.get('sess_empty');
+  assert.deepEqual(values(short.data.messages), ['other session only']);
+  assert.deepEqual(values(empty.data.messages), []);
+  const readStart = route.reads.length, unauthorized = await route.get('sess_foreign');
+  assert.equal(unauthorized.status, 404);
+  assert.equal(route.reads.slice(readStart).some(q => q.text.includes('FROM buzzy_chat_messages')), false);
+  assert.equal(await count(), before, 'no transcript mutations');
+ });
+});
+
 for(const status of [401,500])test('failed New chat '+status+' retains transcript and reload pointer',async()=>{
  const u=ui(async()=>response({error:'failed'},status));u.set({messages:[{role:'user',content:'keep current'}],jobId:old.jobId});const before=plain(u.state());await u.ctx.startNewChat();assert.deepEqual(plain(u.state()),before);assert.equal(u.storage.get('bz_session_id'),old.id);
 });

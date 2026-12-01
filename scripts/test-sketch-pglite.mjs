@@ -169,3 +169,32 @@ test('real PGlite two concurrent writes: only one can commit after both readers 
  assert.equal((await update(44,kept.boardVersion)).status,200);
  assert.equal((await update(45,'invalid')).status,400);
 });
+
+test('real PGlite large foreground: a 6000-point board survives the Fetch budget and disk reopen without thinning',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'bz-sketch-large-'));
+ let store;t.after(async()=>{try{if(store)await store.close();}finally{await rm(dir,{recursive:true,force:true});}});
+ store=await openStore(dir);
+ const points=Array.from({length:6000},(_,i)=>({x:(i%597)+.25,y:((i*29)%396)+.125}));
+ const seed={version:1,images:[],strokes:[{id:'kept-long-pen',tool:'pen',color:'#26325d',width:3,points},
+   {id:'kept-note',tool:'text',x1:5,y1:18,text:'共同のスケッチ • plan de la scène'}]};
+ await store.sql`INSERT INTO buzzy_jobs(id,user_id,data) VALUES('job_board','owner',${JSON.stringify({board:seed})}::jsonb)`;
+ const f=await fixture(t,seed),pending=[],writes=[];
+ f.transport=req=>{const op=store.request(req.url,req.method,req.body);pending.push(op);return op;};
+ async function settled(){await drain();while(pending.length){await Promise.all(pending.splice(0));await drain();}}
+ const original=f.h.context.fetch;
+ f.h.context.fetch=(url,init={})=>{
+   if(url==='/api/buzzy/art'&&init.method==='POST'){
+     const bytes=Buffer.byteLength(init.body,'utf8');writes.push({bytes,keepalive:init.keepalive===true});
+     // Isolate the normative Fetch bound; this is not a Chromium transport.
+     if(init.keepalive&&bytes>65536)return Promise.reject(new TypeError('keepalive budget exceeded'));
+   }
+   return original(url,init);
+ };
+ const p=await f.mount();await settled();await p.draw();await p.save();await settled();
+ assert.equal(writes.length,1);assert.ok(writes[0].bytes>65536);
+ assert.match(p.el('savedFlag').textContent,/Saved to project/);assert.equal(writes[0].keepalive,false);
+ await store.close();store=null;store=await openStore(dir);
+ const reopened=(await (await store.request(query())).json()).board;
+ assert.equal(reopened.strokes.length,3);assert.equal(reopened.strokes[0].points.length,6000);
+ assert.deepEqual(reopened.strokes.slice(0,2),seed.strokes);assert.equal(reopened.strokes[2].tool,'rect');
+});

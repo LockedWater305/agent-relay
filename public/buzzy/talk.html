@@ -5356,6 +5356,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       el.innerHTML = parts.join(" · ");
     }
 
+    function chatTerminalFrame(payload) {
+      return payload && typeof payload === "object" && !Array.isArray(payload) &&
+        typeof payload.ok === "boolean" && (typeof payload.reply === "string" ||
+          (payload.ok === false && typeof payload.error === "string"));
+    }
+
+    function releaseChatReader(reader) {
+      if (!reader) return;
+      // The server has already completed the turn when it emits done. A
+      // transport/metrics tail must not delay the reply or change its outcome.
+      try { Promise.resolve(reader.cancel()).catch(function () {}); } catch (_) {}
+    }
+
     /**
      * One spoken turn. Same body as the text lane plus voice:true, consumed as
      * Server-Sent Events:
@@ -5366,6 +5379,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      */
     function streamVoiceTurn(sendBody, metrics, sendStarted, myTurn, owner, publishStage) {
       var conversation = chatContextSnapshot();
+      var reader = null;
       var liveBubble = null;
       var liveText = "";
       return fetch(CHAT_BASE, {
@@ -5388,10 +5402,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               throw new Error((j && j.error) || "Voice turn failed.");
             });
         }
-        var reader = res.body.getReader();
+        reader = res.body.getReader();
         var dec = new TextDecoder();
         var buf = "", lastWasCR = false;
-        var finalData = null;
 
         function handleFrame(frame) {
           var ev = "message";
@@ -5442,7 +5455,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               }
             }
           } else if (ev === "done") {
-            finalData = payload;
+            if (chatTerminalFrame(payload)) return payload;
           } else if (ev === "error") {
             throw new Error(payload.error || "Voice turn failed.");
           }
@@ -5450,16 +5463,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         function pump() {
           return reader.read().then(function (r) {
-            if (!chatContextCurrent(conversation)) {
-              reader.cancel().catch(function () {});
-              if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
-              return null;
-            }
-            if (r.done) {
-              if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
-              if (!finalData) throw new Error("The voice turn ended without a reply.");
-              return finalData;
-            }
+            if (!chatContextCurrent(conversation)) return null;
+            if (r.done) throw new Error("The voice turn ended without a reply.");
             var chunk = dec.decode(r.value, { stream: true });
             if (chunk) {
               // SSE accepts CR, LF or CRLF. A split CRLF is one newline, even if
@@ -5472,15 +5477,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             while ((idx = buf.indexOf("\n\n")) !== -1) {
               var frame = buf.slice(0, idx);
               buf = buf.slice(idx + 2);
-              handleFrame(frame);
+              var terminal = handleFrame(frame);
+              if (terminal) return terminal;
             }
             return pump();
           });
         }
         return pump();
       }).finally(function () {
-        // Errors can bypass the EOF path. Remove this stream's own partial
-        // bubble, never a later turn's in-progress UI.
+        releaseChatReader(reader);
+        // Remove this stream's own partial bubble on all exit paths,
+        // never a later turn's in-progress UI.
         if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
       });
     }
@@ -5490,6 +5497,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // no audio.
     function streamTextTurn(sendBody, metrics, sendStarted, owner, publishStage) {
       var conversation = chatContextSnapshot();
+      var reader = null;
       var liveBubble = null;
       var liveText = "";
       return fetch(CHAT_BASE, {
@@ -5512,10 +5520,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               throw new Error((j && j.error) || "The turn failed.");
             });
         }
-        var reader = res.body.getReader();
+        reader = res.body.getReader();
         var dec = new TextDecoder();
         var buf = "", lastWasCR = false;
-        var finalData = null;
 
         function handleFrame(frame) {
           var ev = "message";
@@ -5548,7 +5555,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             }
             liveBubble.textContent = liveText;
           } else if (ev === "done") {
-            finalData = payload;
+            if (chatTerminalFrame(payload)) return payload;
           } else if (ev === "error") {
             throw new Error(payload.error || "The turn failed.");
           }
@@ -5556,16 +5563,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         function pump() {
           return reader.read().then(function (r) {
-            if (!chatContextCurrent(conversation)) {
-              reader.cancel().catch(function () {});
-              if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
-              return null;
-            }
-            if (r.done) {
-              if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
-              if (!finalData) throw new Error("The turn ended without a reply.");
-              return finalData;
-            }
+            if (!chatContextCurrent(conversation)) return null;
+            if (r.done) throw new Error("The turn ended without a reply.");
             var chunk = dec.decode(r.value, { stream: true });
             if (chunk) {
               // SSE accepts CR, LF or CRLF. A split CRLF is one newline, even if
@@ -5578,15 +5577,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             while ((idx = buf.indexOf("\n\n")) !== -1) {
               var frame = buf.slice(0, idx);
               buf = buf.slice(idx + 2);
-              handleFrame(frame);
+              var terminal = handleFrame(frame);
+              if (terminal) return terminal;
             }
             return pump();
           });
         }
         return pump();
       }).finally(function () {
-        // Errors can bypass the EOF path. Remove this stream's own partial
-        // bubble, never a later turn's in-progress UI.
+        releaseChatReader(reader);
+        // Remove this stream's own partial bubble on all exit paths,
+        // never a later turn's in-progress UI.
         if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
       });
     }
