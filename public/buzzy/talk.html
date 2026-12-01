@@ -6359,7 +6359,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // ── Work search across all of the user's companies ─────────────────
-    var rwSearchQuery = "";
+    var rwSearchQuery = "", rwSearchTimer = null, rwViewEpoch = 0;
+
+    function currentWorkPanel() {
+      var page = document.getElementById("bzPage");
+      // Never populate a matching ID in the shell's hidden page cache.
+      return page ? page.querySelector("#recentBelow") :
+        !document.getElementById("bzPageCache") && document.getElementById("recentBelow");
+    }
+
+    function claimWorkPanel(container) {
+      clearTimeout(rwSearchTimer);
+      rwSearchTimer = null;
+      var epoch = ++rwViewEpoch, company = activeCompanyId() || null;
+      var path = window.location.pathname, shellEpoch = window.BeeZillaShell?.navigationEpoch || 0;
+      return function current() {
+        return epoch === rwViewEpoch && container === currentWorkPanel() &&
+          (activeCompanyId() || null) === company && window.location.pathname === path &&
+          (window.BeeZillaShell?.navigationEpoch || 0) === shellEpoch;
+      };
+    }
 
     function workSearchBoxHtml() {
       return '<div class="rw-search"><input id="rwSearch" type="search" ' +
@@ -6370,43 +6389,73 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function bindWorkSearchBox(container) {
       var el = container.querySelector("#rwSearch");
       if (!el) return;
-      var t = null;
-      el.addEventListener("input", function () {
-        var q = el.value.trim();
-        clearTimeout(t);
-        t = setTimeout(function () {
-          rwSearchQuery = q;
-          if (q.length >= 2) { renderWorkSearch(q); }
-          else if (!q) { rwSearchQuery = ""; showRecentWork(); }
+      var composing = false;
+      function queueSearch() {
+        if (el !== container.querySelector("#rwSearch") || container !== currentWorkPanel()) return;
+        var current = claimWorkPanel(container), q = el.value.trim();
+        rwSearchQuery = q;
+        // Once the query changes, old rows must not remain clickable during the debounce.
+        var results = container.querySelector("#rwSearchResults"), status = container.querySelector("#rwSearchStatus");
+        if (results) results.innerHTML = "";
+        if (status) status.textContent = q.length === 1 ? "Type at least two characters to search." : "Searching…";
+        if (q.length === 1) return;
+        rwSearchTimer = setTimeout(function () {
+          if (!current() || el !== container.querySelector("#rwSearch")) return;
+          if (q) renderWorkSearch(q); else showRecentWork();
         }, 300);
+      }
+      el.addEventListener("compositionstart", function () {
+        if (el !== container.querySelector("#rwSearch") || container !== currentWorkPanel()) return;
+        composing = true;
+        claimWorkPanel(container);
       });
-      // Esc clears the search and returns to recent work.
+      el.addEventListener("compositionend", function () { composing = false; queueSearch(); });
+      el.addEventListener("input", function (e) { if (!composing && !e.isComposing) queueSearch(); });
       el.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") { el.value = ""; rwSearchQuery = ""; showRecentWork(); }
+        if (e.key !== "Escape" || composing || e.isComposing || e.keyCode === 229 ||
+            el !== container.querySelector("#rwSearch") || container !== currentWorkPanel()) return;
+        el.value = ""; rwSearchQuery = ""; showRecentWork();
       });
     }
 
     function renderWorkSearch(q) {
-      var container = document.getElementById("recentBelow");
-      container.innerHTML = '<div class="recent-work">' +
-        '<div class="rw-head-row">' +
-        '<h3 class="rw-head">Search</h3>' +
-        workSearchBoxHtml() +
-        '</div>' +
-        '<p class="muted rw-lead" id="rwSearchStatus">Searching…</p>' +
-        '<div id="rwSearchResults"></div>' +
-        '</div>';
-      bindWorkSearchBox(container);
-      var input = container.querySelector("#rwSearch");
-      if (input) { input.focus(); }
+      var container = currentWorkPanel();
+      if (!container) return;
+      var current = claimWorkPanel(container);
+      // Keep the search field while typing. Replacing/focusing it after every
+      // debounce loses the insertion point and can steal focus back from chat.
+      if (!container.querySelector("#rwSearchStatus")) {
+        var prev = container.querySelector("#rwSearch"), restoreFocus = prev && document.activeElement === prev;
+        var raw = prev && prev.value, selStart = prev && prev.selectionStart, selEnd = prev && prev.selectionEnd;
+        container.innerHTML = '<div class="recent-work">' +
+          '<div class="rw-head-row">' +
+          '<h3 class="rw-head">Search</h3>' +
+          workSearchBoxHtml() +
+          '</div>' +
+          '<p class="muted rw-lead" id="rwSearchStatus">Searching…</p>' +
+          '<div id="rwSearchResults"></div>' +
+          '</div>';
+        bindWorkSearchBox(container);
+        var input = container.querySelector("#rwSearch");
+        if (input && raw != null && raw.trim() === q) input.value = raw;
+        if (input && restoreFocus) {
+          input.focus();
+          if (typeof selStart === "number" && typeof selEnd === "number") input.setSelectionRange(selStart, selEnd);
+        }
+      } else {
+        container.querySelector("#rwSearchStatus").textContent = "Searching…";
+        container.querySelector("#rwSearchResults").innerHTML = "";
+      }
       fetch("/api/buzzy/search?q=" + encodeURIComponent(q), { credentials: "same-origin" })
         .then(function (r) {
+          if (!current()) return null;
           if (r.status === 401) { window.location.href = "/buzzy/landing"; return null; }
           return r.ok ? r.json() : null;
         })
         .then(function (d) {
+          if (!current()) return;
           var status = container.querySelector("#rwSearchStatus");
-          if (!status) return; // re-rendered by a newer query
+          if (!status) return;
           if (!d || d.ok === false) { status.textContent = "Couldn't search right now. Try again in a moment."; return; }
           var jobs = d.jobs || [];
           var sessions = d.sessions || [];
@@ -6468,6 +6517,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           });
         })
         .catch(function () {
+          if (!current()) return;
           var s = container.querySelector("#rwSearchStatus");
           if (s) s.textContent = "Couldn't search right now. Try again in a moment.";
         });
@@ -6476,14 +6526,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function showRecentWork() {
       var co = activeCompanyId();
       if (rwSearchQuery && rwSearchQuery.length >= 2) { renderWorkSearch(rwSearchQuery); return; }
-      var container = document.getElementById("recentBelow");
+      var container = currentWorkPanel();
       if (!container) return;
+      var current = claimWorkPanel(container);
       container.innerHTML = '<p class="muted" style="padding:0.5rem 0">Loading your recent work…</p>';
       var jobsP = fetch("/api/buzzy/jobs" + (co ? "?companyId=" + encodeURIComponent(co) : ""), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
       var sessP = fetch(SESSIONS_BASE + (co ? "?companyId=" + encodeURIComponent(co) : ""), { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
       Promise.all([jobsP, sessP]).then(function (res) {
+        if (!current()) return;
         var jobs = (res[0] && res[0].jobs) || [];
         var sessions = (res[1] && res[1].sessions) || [];
         var items = [];
