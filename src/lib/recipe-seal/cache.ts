@@ -12,7 +12,7 @@ import {
   closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync,
   realpathSync, renameSync, rmSync, writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve, win32 } from "node:path";
 import { verifyTrustedBundle, type TrustAnchor, type TrustVerdict } from "./trust";
 
 export interface CachedRecipe {
@@ -39,6 +39,11 @@ function safeName(s: string): string {
 
 function bundleName(id: string, version: string, digest: string): string {
   return `${safeName(id)}@${safeName(version)}.${digest.slice(0, 12)}.bezz`;
+}
+
+// Indexes in backups can have either host OS's path syntax.
+function archivedBundleName(file: string): string {
+  return win32.basename(posix.basename(file));
 }
 
 class InvalidCachePath extends Error {}
@@ -133,7 +138,7 @@ export function putRecipe(
       cachedAt: new Date().toISOString(),
       file,
     };
-    const index = listRecipeFiles(dir).filter((f) => basename(f.file) !== name);
+    const index = listRecipeFiles(dir).filter((f) => archivedBundleName(f.file) !== name);
     index.push(entry);
     writeCacheFile(dir, "index.json", JSON.stringify(index, null, 2) + "\n");
     return { ok: true, verdict, cached: entry };
@@ -201,7 +206,7 @@ export function listRecipes(
     // Older indexes store absolute paths. A backup restored under another
     // data root may still carry the old name. Look only inside this cache.
     const relocated = dirname(resolve(entry.file)) !== resolve(dir);
-    const indexedName = basename(entry.file);
+    const indexedName = archivedBundleName(entry.file);
     const file = relocated ? join(dir, indexedName) : entry.file;
     if (relocated && indexedName !== bundleName(entry.id, entry.version, entry.sha256)) {
       rejected.push({ file: entry.file, reason: "INVALID_CACHE_PATH" });
