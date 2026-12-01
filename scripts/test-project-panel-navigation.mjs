@@ -25,23 +25,30 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-const ids = ["title", "meta", "sources", "deliverables", "activity", "conversation"];
-function projectData(job) {
+const sections = ["sources", "deliverables", "activity", "conversation"];
+const ids = ["title", "meta", "projectRetry", ...sections];
+const loadFailure = "The project details didn't load. Try again, or return to Talk.";
+const timeoutFailure = "The project took too long to respond. Try again, or return to Talk.";
+assert.match(project, /<button\b[^>]*\bid="projectRetry"[^>]*\bhidden\b[^>]*>Retry project<\/button>/);
+function projectData(job, label = job) {
   return {
-    project: { id: job, title: job + " title", status: "Deliverable ready", updatedAt: "2026-11-18T00:00:00Z" },
-    sources: [{ label: job + " source", kind: "brief" }],
-    deliverables: [{ name: job + " file", kind: "text", type: "text/plain", bytes: 5, url: "/file/" + job }],
-    turns: [{ surface: job + " turn", created_at: "2026-11-18T00:00:00Z" }],
-    messages: [{ content: job + " message", role: "user", created_at: "2026-11-18T00:00:00Z" }],
+    project: { id: job, title: label + " title", status: "Deliverable ready", updatedAt: "2026-11-18T00:00:00Z" },
+    sources: [{ label: label + " source", kind: "brief" }],
+    deliverables: [{ name: label + " file", kind: "text", type: "text/plain", bytes: 5, url: "/file/" + job }],
+    turns: [{ surface: label + " turn", created_at: "2026-11-18T00:00:00Z" }],
+    messages: [{ content: label + " message", role: "user", created_at: "2026-11-18T00:00:00Z" }],
   };
 }
 
 function projectHarness(desktop) {
   const origin = desktop ? "http://127.0.0.1:3210" : "https://hosted.example.invalid";
   let url = new URL("/buzzy/project?job=first", origin), controls = {};
-  const requests = [], redirects = [], events = new Map();
+  const requests = [], redirects = [], events = new Map(), timers = new Map();
+  let nextTimer = 0;
   const context = vm.createContext({
-    URLSearchParams, Date, Promise,
+    URLSearchParams, Date, Promise, AbortController,
+    setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { timers.delete(id); },
     document: { getElementById(id) { return controls[id] || null; } },
     location: {
       get href() { return url.href; },
@@ -52,9 +59,12 @@ function projectHarness(desktop) {
     fetch(href, options) {
       const response = deferred();
       const request = {
-        href, options, ...response,
-        success(job) { response.resolve({ status: 200, json: async () => projectData(job) }); },
-        unauthorized() { response.resolve({ status: 401, json: async () => { throw new Error("unexpected JSON read"); } }); },
+        href, options, reject: response.reject, jsonReads: 0,
+        respond(status, body) {
+          response.resolve({ status, ok: status >= 200 && status < 300, json: () => { request.jsonReads++; return body(); } });
+        },
+        success(job, label) { request.respond(200, async () => projectData(job, label)); },
+        unauthorized() { request.respond(401, async () => { throw new Error("unexpected JSON read"); }); },
       };
       requests.push(request);
       return response.promise;
@@ -69,12 +79,19 @@ function projectHarness(desktop) {
   function mount(job, page = "project") {
     Object.values(controls).forEach((node) => { node.isConnected = false; });
     url = new URL("/buzzy/" + page + (job ? "?job=" + job : ""), origin);
-    controls = Object.fromEntries(ids.map((id) => [id, { id, isConnected: true, textContent: "initial " + id, innerHTML: "initial " + id }]));
+    controls = Object.fromEntries(ids.map((id) => [id, { id, isConnected: true, hidden: id === "projectRetry", textContent: "initial " + id, innerHTML: "initial " + id }]));
     if (page === "project") vm.runInContext(projectHandler, context, { filename: "project.html:project-loader", timeout: 1000 });
     return controls;
   }
   return {
-    context, requests, redirects, mount,
+    context, requests, redirects, timers, mount,
+    expireOnlyDeadline() {
+      assert.equal(timers.size, 1);
+      const [[id, timer]] = timers;
+      assert.equal(timer.ms, 15000);
+      timers.delete(id);
+      timer.fn();
+    },
     visit(href) { url = new URL(href, origin); },
     emit(type) { for (const fn of events.get(type) || []) fn({ type }); },
     async flush() { for (let i = 0; i < 30; i++) await Promise.resolve(); },
@@ -82,15 +99,23 @@ function projectHarness(desktop) {
 }
 
 function snapshot(controls) {
-  return Object.fromEntries(ids.map((id) => [id, [controls[id].textContent, controls[id].innerHTML]]));
+  return Object.fromEntries(ids.map((id) => [id, [controls[id].textContent, controls[id].innerHTML, controls[id].hidden]]));
 }
 
-function assertProject(controls, job) {
-  assert.equal(controls.title.textContent, job + " title");
+function assertProject(controls, job, label = job) {
+  assert.equal(controls.projectRetry.hidden, true);
+  assert.equal(controls.title.textContent, label + " title");
   assert.ok(controls.meta.innerHTML.startsWith(job + " · updated "));
   for (const [id, value] of [["sources", "source"], ["deliverables", "file"], ["activity", "turn"], ["conversation", "message"]]) {
-    assert.ok(controls[id].innerHTML.includes(job + " " + value), id + " belongs to " + job);
+    assert.ok(controls[id].innerHTML.includes(label + " " + value), id + " belongs to " + job);
   }
+}
+
+function assertRecoverable(controls, message) {
+  assert.equal(controls.title.textContent, "Could not load project");
+  assert.equal(controls.meta.textContent, message);
+  assert.equal(controls.projectRetry.hidden, false);
+  for (const id of sections) assert.equal(controls[id].innerHTML, '<p class="empty-note">Project details couldn&#39;t be loaded.</p>');
 }
 
 for (const desktop of [false, true]) {
@@ -114,7 +139,7 @@ for (const desktop of [false, true]) {
   test(mode + ": a response whose JSON resolves after navigation cannot overwrite the new page", async () => {
     const h = projectHarness(desktop), body = deferred();
     h.mount("A");
-    h.requests[0].resolve({ status: 200, json: () => body.promise });
+    h.requests[0].respond(200, () => body.promise);
     await h.flush();
     const b = h.mount("B");
     h.requests[1].success("B");
@@ -129,10 +154,11 @@ for (const desktop of [false, true]) {
     h.mount("A");
     h.mount("B");
     const newest = h.mount("A");
-    h.requests[2].success("A-new");
+    h.requests[2].success("A", "A-new");
     await h.flush();
+    assertProject(newest, "A", "A-new");
     const settled = snapshot(newest);
-    h.requests[0].success("A-old");
+    h.requests[0].success("A", "A-old");
     h.requests[1].success("B");
     await h.flush();
     assert.deepEqual(snapshot(newest), settled, "same URL does not grant ownership to old controls");
@@ -155,10 +181,16 @@ for (const desktop of [false, true]) {
     h.requests[0].unauthorized();
     await h.flush();
     assert.deepEqual(h.redirects, []);
-    assert.equal(a.title.textContent, "Could not load project");
+    assertRecoverable(a, loadFailure);
+    a.projectRetry.onclick();
+    assert.equal(h.requests.length, 1, "an obsolete address cannot retry");
     h.visit("/buzzy/project?job=A"); // Back retains the still-mounted owner.
     h.emit("popstate");
-    assert.equal(a.meta.textContent, "signed_out", "failure remains visible rather than an endless loading state");
+    a.projectRetry.onclick();
+    assert.equal(h.requests[1].href, "/api/buzzy/projects/A");
+    h.requests[1].success("A");
+    await h.flush();
+    assertProject(a, "A");
   });
 
   test(mode + ": the still-mounted Project may finish while a destination is pending, then survive Back", async () => {
@@ -182,17 +214,49 @@ for (const desktop of [false, true]) {
     assert.equal(h.requests[0].options.credentials, "same-origin");
   });
 
-  test(mode + ": active 401 and read errors keep the existing behavior", async () => {
+  test(mode + ": active 401 redirects, while a transport error offers a single working retry", async () => {
     const h = projectHarness(desktop), a = h.mount("A");
     h.requests[0].unauthorized();
     await h.flush();
     assert.deepEqual(h.redirects, ["/buzzy/landing"]);
-    assert.equal(a.meta.textContent, "signed_out");
+    assert.equal(h.requests[0].jsonReads, 0);
+    assert.equal(h.requests[0].options.signal.aborted, true);
+    assert.equal(a.projectRetry.hidden, true);
+    assert.equal(h.timers.size, 0);
     const b = h.mount("B");
     h.requests[1].reject(new Error("fixture read failed"));
     await h.flush();
-    assert.equal(b.title.textContent, "Could not load project");
-    assert.equal(b.meta.textContent, "fixture read failed");
+    assertRecoverable(b, loadFailure);
+    assert.equal(h.timers.size, 0);
+    b.projectRetry.onclick();
+    b.projectRetry.onclick();
+    assert.equal(h.requests.length, 3, "repeated clicks start only one new attempt");
+    assert.equal(h.requests[2].href, "/api/buzzy/projects/B");
+    assert.equal(b.projectRetry.hidden, true);
+    assert.equal(b.meta.textContent, "Loading project details…");
+    h.requests[2].success("B");
+    await h.flush();
+    assertProject(b, "B");
+    assert.equal(h.timers.size, 0);
+  });
+
+  test(mode + ": a stalled JSON body expires; its late result cannot overwrite a successful retry", async () => {
+    const h = projectHarness(desktop), body = deferred(), a = h.mount("A");
+    h.requests[0].respond(200, () => body.promise);
+    await h.flush();
+    assert.equal(h.requests[0].jsonReads, 1);
+    h.expireOnlyDeadline();
+    await h.flush();
+    assert.equal(h.requests[0].options.signal.aborted, true);
+    assertRecoverable(a, timeoutFailure);
+    a.projectRetry.onclick();
+    h.requests[1].success("A", "Retry");
+    await h.flush();
+    assertProject(a, "A", "Retry");
+    body.resolve(projectData("A", "Expired"));
+    await h.flush();
+    assertProject(a, "A", "Retry");
+    assert.equal(h.timers.size, 0);
   });
 
   test(mode + ": an old read error cannot repaint disconnected controls", async () => {

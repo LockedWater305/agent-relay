@@ -52,12 +52,17 @@ function setup() {
 test("generated manifest covers the actual shipped hard-load and shell script bytes", async () => {
   assert.equal(manifest.pages.length, 17);
   assert.equal(manifest.scriptHashes.length, 41);
-  assert.equal(manifest.scriptPaths.length, 9);
-  assert.ok(manifest.scriptPaths.includes("/buzzy/library-vault.js"), "only the exact packaged Library helper is added");
+  assert.deepEqual(manifest.scriptPaths, [
+    "/buzzy/avatar.js", "/buzzy/chat.js", "/buzzy/companies.js", "/buzzy/library-vault.js",
+    "/buzzy/money-check.js", "/buzzy/nav.js", "/buzzy/promise-check.js", "/buzzy/remember-details.js",
+    "/buzzy/sow-pdf.js", "/buzzy/wallet-chip.js",
+  ], "a packaged script grant must match the explicitly reviewed inventory, not just its size");
   assert.ok(!manifest.scriptPaths.includes("/buzzy/common.js"), "unused JS does not receive script authority");
   let inlineCount = 0;
+  const rememberHelperPages = [];
   for (const name of CSP_PAGE_NAMES) {
     const scripts = pageScripts(readFileSync(join(ROOT, "public/buzzy", `${name}.html`)), name);
+    if (scripts.some((script) => script.src === "/buzzy/remember-details.js")) rememberHelperPages.push(name);
     for (const script of scripts) {
       if (script.src) assert.ok(manifest.scriptPaths.includes(script.src));
       else { inlineCount++; assert.ok(manifest.scriptHashes.includes(sha256(script.textContent)), `${name} initial`); }
@@ -66,6 +71,7 @@ test("generated manifest covers the actual shipped hard-load and shell script by
       assert.ok(manifest.scriptHashes.includes(sha256(source)), `${name} shell batch`);
     }
   }
+  assert.deepEqual(rememberHelperPages.sort(), ["library", "remember", "talk"], "only these pages declare the Remember helper");
   assert.equal(inlineCount, 32);
   assert.deepEqual(loadCspManifest(fixture), manifest);
   assert.deepEqual(await buildCspManifest(fixture), manifest, "manifest generation is deterministic");

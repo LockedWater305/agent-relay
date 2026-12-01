@@ -355,9 +355,39 @@
         if (pendingSave) pendingSave.then(retryVisible); else retryVisible();
       }
     });
+    // The shell may push the destination before a failed fetch falls back to a
+    // full reload. Native beforeunload can keep this page alive at that wrong URL.
+    // Keep only an in-memory receipt for *this* blocked departure. A later explicit
+    // Save/Save Copy may repair its own address; background work never claims a route.
+    var blockedExit = null;
+    function rememberBlockedExit() {
+      var shell = window.BeeZillaShell, key = shell && shell.currentKey;
+      if (!shell || typeof key !== "string" || !Number.isSafeInteger(shell.navigationEpoch)) return;
+      var from;
+      try { from = new URL(key, location.href); } catch (_) { return; }
+      if (from.origin !== location.origin || !/^\/buzzy\/sketch(?:\.html)?\/?$/.test(from.pathname) ||
+          !/^\/buzzy\//.test(location.pathname) || from.href === location.href ||
+          from.searchParams.get("job") !== jobId) return;
+      blockedExit = { epoch: shell.navigationEpoch, key: key, destination: location.href, job: jobId };
+      setStatus(saveConflict ? "This board stayed open. Choose Save my version as a separate project to keep your edits." :
+        "This board stayed open. Choose Save to keep your changes here.");
+    }
+    function resumeBlockedExitForSave() {
+      var link = blockedExit, shell = window.BeeZillaShell;
+      if (!link) return;
+      if (!ownsPage() || !hydrated || pageHidden || leaving || desktopLease || window.__bzDesktopDocumentLease ||
+          !shell || shell.currentKey !== link.key || shell.navigationEpoch !== link.epoch ||
+          jobId !== link.job || location.href !== link.destination) { blockedExit = null; return; }
+      if (shell.busy) return;
+      try {
+        history.replaceState(Object.assign({}, history.state, { bzShell: link.key }), "", link.key);
+        blockedExit = null;
+      } catch (_) { setStatus("Use Back to return to this board before saving."); }
+    }
     window.addEventListener("beforeunload", function (event) {
       if (ownsPage() && hydrated && (draft || changedImageDrag() || revision !== savedRevision || pendingSave)) {
         event.preventDefault(); event.returnValue = "";
+        rememberBlockedExit();
       }
     });
     function resumeLoad() {
@@ -911,6 +941,7 @@
     }
 
     $("save").addEventListener("click", function () {
+      resumeBlockedExitForSave();
       if (!currentPage() || leaving) return;
       if (!hydrated) { load(); return; }
       finishStroke(); finishImageDrag();
@@ -921,6 +952,7 @@
     });
 
     $("saveCopy").addEventListener("click", async function () {
+      if (saveConflict) resumeBlockedExitForSave();
       if (!saveConflict || copyBusy || !editable()) return;
       finishStroke(); finishImageDrag();
       var copiedRevision = revision, snapshotText = JSON.stringify(boardJson()), sourceId = jobId, triedWrite = false;

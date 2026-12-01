@@ -37,7 +37,9 @@ import {
   parseRelayReplyComment,
 } from "./github-ingest";
 import {
+  DEV_USER_ID,
   checkOperatorCapability,
+  getSessionUserFromHeaders,
   resolveOperatorContext,
   type OperatorContext,
 } from "./auth/verify.server";
@@ -50,7 +52,9 @@ import { canAccessBoardByOwner } from "./board-tenancy";
 import { summarizeTickets } from "./ticket-summary";
 import { renderDocsHtmlPage, wantsHtmlDocs } from "./docs-html";
 import { DEFAULT_PROJECT_ID } from "./seed";
-import { validateModelPrefsPatch } from "./buzzy/modelPrefs";
+import { readLocalOnlyPreference, validateModelPrefsPatch } from "./buzzy/modelPrefs";
+import { LOCAL_OWNER_ID, localToken } from "./local-owner";
+import { isLocalRuntime } from "./runtime";
 import {
   CLOSED_AUTHORITY,
   lanesEnforceEnvEnabled as lanesEnforceEnvEnabledShared,
@@ -2705,12 +2709,44 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
       if (!ctx.user?.id) {
         return err(401, "Sign in required", "signed_out");
       }
-      if (req.method === "GET") {
-        const prefs = await boardOps.getOperatorPrefs(ctx.user.id);
-        return json({ ok: true, ...prefs });
+      const operatorId = ctx.user.id;
+      const local = isLocalRuntime();
+      // The desktop's operator UI can use the generic dev subject, but Buzzy
+      // reads its privacy policy for the verified device owner. Only this
+      // field uses the device subject; do not copy earlier fallback values.
+      const launchToken = local ? localToken() : null;
+      const deviceUser = launchToken ? await getSessionUserFromHeaders(req.headers) : null;
+      const deviceOwnerId = deviceUser?.id === LOCAL_OWNER_ID && launchToken === localToken() &&
+        (operatorId === deviceUser.id || (!ctx.authRequired && operatorId === DEV_USER_ID))
+        ? deviceUser.id
+        : null;
+      async function preferencesResponse(
+        row: Awaited<ReturnType<typeof boardOps.getOperatorPrefs>>,
+        expectedLocalOnly?: boolean,
+      ) {
+        if (!local) return json({ ok: true, ...row });
+        const prefs = { ...row.prefs };
+        delete prefs.localOnly;
+        if (deviceOwnerId) {
+          try {
+            prefs.localOnly = await readLocalOnlyPreference(await getSql(), deviceOwnerId);
+          } catch {
+            // An unverified policy must not read as off or echo a fallback.
+            if (expectedLocalOnly !== undefined) {
+              return err(503, "Unable to verify the saved Local Only setting", "model_policy_unavailable");
+            }
+          }
+        }
+        if (expectedLocalOnly !== undefined && prefs.localOnly !== expectedLocalOnly) {
+          return err(409, "The saved Local Only setting did not match this change", "model_policy_changed");
+        }
+        return json({ ok: true, ...row, prefs });
       }
-      const theme = str(body.theme) ?? null;
-      const prefsPatch =
+      if (req.method === "GET") {
+        return preferencesResponse(await boardOps.getOperatorPrefs(operatorId));
+      }
+      const theme = str(body.theme) || null;
+      let prefsPatch =
         body.prefs && typeof body.prefs === "object" && !Array.isArray(body.prefs)
           ? (body.prefs as Record<string, unknown>)
           : undefined;
@@ -2727,11 +2763,23 @@ export async function handleAgentApiRequest(req: Request): Promise<Response> {
           return err(400, valid.error, "invalid_preference");
         }
       }
-      const saved = await boardOps.setOperatorPrefs(ctx.user.id, {
-        theme: theme === null || theme === "" ? null : theme,
+      const localOnly = local ? prefsPatch?.localOnly : undefined;
+      if (typeof localOnly === "boolean") {
+        if (!deviceOwnerId) return err(401, "BeeZilla device session required", "signed_out");
+        if (deviceOwnerId !== operatorId) {
+          await boardOps.setOperatorPrefs(deviceOwnerId, { prefs: { localOnly } });
+          prefsPatch = { ...prefsPatch };
+          delete prefsPatch.localOnly;
+          if (!("theme" in body) && !Object.keys(prefsPatch).length) {
+            return preferencesResponse(await boardOps.getOperatorPrefs(operatorId), localOnly);
+          }
+        }
+      }
+      const saved = await boardOps.setOperatorPrefs(operatorId, {
+        theme: typeof localOnly === "boolean" && !("theme" in body) ? undefined : theme,
         prefs: prefsPatch,
       });
-      return json({ ok: true, ...saved });
+      return preferencesResponse(saved, typeof localOnly === "boolean" ? localOnly : undefined);
     }
 
     // GET /  — catalog
