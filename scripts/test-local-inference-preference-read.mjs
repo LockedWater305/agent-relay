@@ -178,3 +178,163 @@ test("ambiguous endpoint authorities cannot satisfy the saved local-only prefere
     assert.equal(actual.requests.length, 0, endpoint);
   }
 });
+
+// Exercise the shipped preferences branch and the same strict reader used by
+// chat/ASR. Only disposable in-memory records and verification outcomes; no
+// sockets, microphone, operating-system profile, or external provider.
+const agentSource = await readFile(resolve(root, "src/lib/agent-api.server.ts"), "utf8");
+const prefsStart = agentSource.indexOf("// GET|POST /me/prefs");
+const prefsEnd = agentSource.indexOf("// GET /  — catalog", prefsStart);
+assert.ok(prefsStart >= 0 && prefsEnd > prefsStart, "test the shipped preference route");
+const prefsBranch = ts.transpileModule(
+  "globalThis.handlePrefs = async (req, body) => { const parts = ['me', 'prefs'];\n" +
+  agentSource.slice(prefsStart, prefsEnd) + "\n};",
+  { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+).outputText;
+
+const runtimeOwner = "fixture-device", previewOperator = "fixture-preview", hostedOwner = "fixture-hosted";
+async function routeFixture(options = {}) {
+  const rows = new Map();
+  const writes = [], reads = [], verifies = [];
+  const state = {
+    local: true, launch: "synthetic-launch", owner: runtimeOwner,
+    operator: previewOperator, authRequired: false, ...options,
+  };
+  const row = id => structuredClone(rows.get(id) ?? { userId: id, theme: null, prefs: {} });
+  const seed = (id, theme, prefs) => rows.set(id, { userId: id, theme, prefs });
+  const response = (data, status = 200) => Response.json(data, { status });
+  const sql = async (strings, id) => {
+    assert.match(strings.join("?"), /select prefs from ar_operator_prefs/);
+    reads.push(id);
+    if (state.policyUnreadable) throw new Error("synthetic policy unavailable");
+    return rows.has(id) ? [{ prefs: row(id).prefs }] : [];
+  };
+  const ctx = vm.createContext({
+    LOCAL_OWNER_ID: runtimeOwner, DEV_USER_ID: previewOperator,
+    localToken: () => state.launch,
+    isLocalRuntime: () => state.local,
+    getSessionUserFromHeaders: async headers => {
+      verifies.push(headers);
+      return state.owner ? { id: state.owner } : null;
+    },
+    requireOperatorCap: async (_req, cap) => {
+      assert.equal(cap, "read");
+      return state.denied ? response({ ok: false, code: "forbidden" }, 403) : null;
+    },
+    loadOperatorContext: async () => ({
+      user: state.operator ? { id: state.operator } : null,
+      authRequired: state.authRequired,
+    }),
+    boardOps: {
+      getOperatorPrefs: async id => row(id),
+      setOperatorPrefs: async (id, patch) => {
+        writes.push(id);
+        const prior = row(id);
+        seed(id, patch.theme === undefined ? prior.theme : patch.theme, { ...prior.prefs, ...patch.prefs });
+        if (id === runtimeOwner && state.readBackMismatch) rows.get(id).prefs.localOnly = false;
+        return row(id);
+      },
+    },
+    str: value => typeof value === "string" || typeof value === "number" ? String(value) : undefined,
+    getSql: async () => sql,
+    json: response,
+    err: (status, error, code) => response({ ok: false, error, code }, status),
+  });
+  const model = new vm.SourceTextModule(sources.get("modelPrefs"), { context: ctx });
+  await model.link(() => assert.fail("privacy reader fixture must not import dependencies"));
+  await model.evaluate();
+  Object.assign(ctx, model.namespace);
+  vm.runInContext(prefsBranch, ctx);
+  async function request(body) {
+    const req = new Request("http://localhost/api/agent/me/prefs", { method: body === undefined ? "GET" : "POST" });
+    const res = await ctx.handlePrefs(req, body ?? {});
+    if (verifies.length && state.local && state.launch && !state.denied && state.operator) {
+      assert.equal(verifies.at(-1), req.headers, "device owner came from this request");
+    }
+    return { status: res.status, data: await res.json() };
+  }
+  return { state, row, seed, writes, reads, verifies, request };
+}
+
+test("desktop reads actual Local Only and writes only the verified device policy, without migrating a fallback", async () => {
+  const f = await routeFixture();
+  f.seed(previewOperator, "old-theme", { density: "compact", localOnly: true });
+  f.seed(runtimeOwner, "native-theme", { provider: "unchanged" });
+  const before = await f.request();
+  assert.equal(before.status, 200);
+  assert.deepEqual(before.data, { ok: true, userId: previewOperator, theme: "old-theme", prefs: { density: "compact", localOnly: false } });
+  assert.deepEqual(f.writes, []);
+  const enable = await f.request({ prefs: { localOnly: true } });
+  assert.equal(enable.status, 200);
+  assert.equal(enable.data.prefs.localOnly, true);
+  assert.equal((await f.request()).data.prefs.localOnly, true);
+  const disable = await f.request({ prefs: { localOnly: false, density: "standard" }, theme: "new-theme" });
+  assert.equal(disable.status, 200);
+  assert.equal(disable.data.prefs.localOnly, false);
+  assert.deepEqual(f.writes, [runtimeOwner, runtimeOwner, previewOperator]);
+  assert.ok(f.reads.every(id => id === runtimeOwner));
+  assert.deepEqual(f.row(previewOperator), { userId: previewOperator, theme: "new-theme", prefs: { density: "standard", localOnly: true } });
+  assert.deepEqual(f.row(runtimeOwner), { userId: runtimeOwner, theme: "native-theme", prefs: { provider: "unchanged", localOnly: false } });
+});
+
+test("a matched signed-in device operator still saves in one row and can keep its theme", async () => {
+  const f = await routeFixture({ operator: runtimeOwner, authRequired: true });
+  f.seed(runtimeOwner, "keep-theme", { density: "compact" });
+  const saved = await f.request({ prefs: { localOnly: true, density: "standard" } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data, { ok: true, userId: runtimeOwner, theme: "keep-theme", prefs: { density: "standard", localOnly: true } });
+  assert.deepEqual(f.writes, [runtimeOwner]);
+});
+
+test("unverified, mismatched, and denied requests cannot change the device policy", async () => {
+  for (const [options, status] of [
+    [{ owner: null }, 401], [{ launch: null }, 401], [{ owner: hostedOwner }, 401],
+    [{ operator: null }, 401], [{ operator: hostedOwner, authRequired: true }, 401],
+    [{ operator: hostedOwner, authRequired: false }, 401], [{ denied: true }, 403],
+  ]) {
+    const f = await routeFixture(options);
+    f.seed(runtimeOwner, "native-theme", { localOnly: true });
+    f.seed(previewOperator, "ordinary-theme", { localOnly: true });
+    const read = await f.request();
+    assert.notEqual(read.data.prefs?.localOnly, true, "a fallback must not claim the device setting");
+    const write = await f.request({ theme: "mixed-edit", prefs: { localOnly: false } });
+    assert.equal(write.status, status);
+    assert.equal(f.row(runtimeOwner).prefs.localOnly, true);
+    assert.equal(f.row(previewOperator).theme, "ordinary-theme");
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(f.reads, []);
+  }
+});
+
+test("ordinary operator-only saves and cloud subjects remain unchanged", async () => {
+  const device = await routeFixture({ owner: null });
+  device.seed(previewOperator, "old", { localOnly: true });
+  const ordinary = await device.request({ theme: "new", prefs: { density: "standard" } });
+  assert.deepEqual(ordinary.data, { ok: true, userId: previewOperator, theme: "new", prefs: { density: "standard" } });
+  assert.deepEqual(device.writes, [previewOperator]);
+  assert.deepEqual(device.reads, []);
+  for (const authRequired of [false, true]) {
+    const operator = authRequired ? hostedOwner : previewOperator;
+    const hosted = await routeFixture({ local: false, operator, authRequired });
+    const saved = await hosted.request({ theme: "", prefs: { localOnly: true, density: "standard" } });
+    assert.equal(saved.status, 200);
+    assert.deepEqual(saved.data, { ok: true, userId: operator, theme: null, prefs: { localOnly: true, density: "standard" } });
+    assert.deepEqual((await hosted.request()).data, saved.data);
+    assert.deepEqual(hosted.writes, [operator]);
+    assert.deepEqual(hosted.reads, []);
+    assert.deepEqual(hosted.verifies, []);
+  }
+});
+
+test("desktop rejects malformed or unverified Local Only write receipts", async () => {
+  const malformed = await routeFixture();
+  assert.equal((await malformed.request({ prefs: { localOnly: "true" } })).status, 400);
+  assert.deepEqual(malformed.writes, []);
+  const unreachable = await routeFixture({ policyUnreadable: true });
+  const ordinary = await unreachable.request();
+  assert.equal(ordinary.status, 200);
+  assert.equal(Object.hasOwn(ordinary.data.prefs, "localOnly"), false);
+  assert.equal((await unreachable.request({ prefs: { localOnly: true } })).data.code, "model_policy_unavailable");
+  const mismatch = await routeFixture({ readBackMismatch: true });
+  assert.equal((await mismatch.request({ prefs: { localOnly: true } })).data.code, "model_policy_changed");
+});
