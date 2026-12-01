@@ -104,6 +104,7 @@ function speechHarness({ realSend = false, controller = true, wav = {} } = {}) {
     "initVoice", "goBackToRecent", "newChatNow", "openSession", "startNewChat", "applyChatCompany", "paintVoice"];
   if (realSend) names.push("sendChatMessage", "ensureChatSession", "readThisBody", "submitPaper", "streamTextTurn", "streamVoiceTurn", "loadCompanyPaper", "loadContext", "postPaperLine", "saveSlotEdit", "submitMedia", "bytesToBase64", "readDroppedFile", "checkAuthAndEnableInput");
   if (realSend && source.includes("    function chatTerminalFrame(")) names.push("chatTerminalFrame", "releaseChatReader");
+  if (realSend && source.includes("    function stoppedTalkProject(")) names.push("TalkStoppedProjectRefusal", "stoppedTalkProject");
   if (realSend && source.includes("    function paintChatInputAvailability()")) names.push("paintChatInputAvailability");
   if (source.includes("    function invalidatePaperOperation()")) names.push("invalidatePaperOperation");
   if (source.includes("    function rememberTalkJobEntry(")) {
