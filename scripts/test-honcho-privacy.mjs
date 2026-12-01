@@ -169,3 +169,83 @@ test("network recorders observe attempted requests without performing network IO
   assert.equal(browser.requests.length, 1);
   assert.equal(server.requests.length, 1);
 });
+
+const demoDir = new URL("../packages/beezilla-demo/", import.meta.url);
+const demoSource = readFileSync(new URL("index.html", demoDir), "utf8");
+
+// Execute the shipped standalone page, not copies of its handlers. No real
+// browser data, provider, process credentials, or network transport is exposed.
+function bootStandalone(origin, storage, attempts) {
+  const elements = new Map();
+  const el = (id) => {
+    if (!elements.has(id)) elements.set(id, { value: "", focus() {} });
+    return elements.get(id);
+  };
+  const template = { getAttribute: (name) => name === "data-id" ? "technical" : null };
+  let tick = 1700000000000;
+  const context = vm.createContext({
+    Date: class extends Date { static now() { return ++tick; } },
+    document: { getElementById: el, querySelectorAll: (s) => s === ".templates button" ? [template] : [] },
+    location: { origin },
+    localStorage: {
+      getItem: (k) => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+    },
+    fetch: async () => { attempts.push("fetch"); return { ok: true }; },
+  });
+  context.window = context;
+  for (const match of demoSource.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+    const external = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(match[1]);
+    if (external) {
+      // Resolve only bundled peer scripts; never interpret a URL as a local filename.
+      assert.match(external[1], /^[\w-]+\.js$/, "standalone demo scripts must be bundled locally");
+    }
+    const code = external ? readFileSync(new URL(external[1], demoDir), "utf8") : match[2];
+    vm.runInContext(code, context, { filename: external?.[1] ?? "standalone-demo:inline" });
+  }
+  return { el, template, click: (id) => el(id).onclick({ preventDefault() {} }) };
+}
+
+for (const origin of ["http://127.0.0.1:4747", "https://hosted.example"]) {
+  test(`standalone demo at ${origin}: a complete local draft survives reload without memory requests`, async () => {
+    const storage = new Map(), attempts = [];
+    const h = bootStandalone(origin, storage, attempts);
+    const active = () => {
+      const catalog = JSON.parse(storage.get("beezilla-jobs-v1"));
+      return catalog.jobs.find((j) => j.id === catalog.currentId);
+    };
+    assert.equal(active().screen, "jobs");
+    h.click("talkLink"); // No template yet: the Talk shortcut starts a new job.
+    assert.equal(active().screen, "pick");
+    h.click("cancel");
+    h.click("newjob"); // Explicit "New job" entry point.
+    h.template.onclick();
+    h.click("next");
+    h.el("prob").value = "synthetic demo task";
+    h.click("go");
+    assert.equal(active().screen, "chat");
+    h.click("draft");
+    assert.equal(active().screen, "draft");
+    h.click("talkLink");
+    h.el("more").value = "";
+    h.click("send");
+    assert.equal(active().screen, "draft");
+    h.click("talkLink");
+    h.el("more").value = "synthetic follow-up";
+    h.click("send");
+    const draft = active();
+    assert.equal(draft.version, 3);
+    assert.equal(draft.approved, false);
+    assert.equal(draft.problem, "synthetic demo task\n\nsynthetic follow-up");
+    assert.deepEqual(draft.messages.filter((m) => m.who === "me").map((m) => m.text),
+      ["synthetic demo task", "synthetic follow-up"]);
+    h.click("jobsLink");
+    const reload = bootStandalone(origin, storage, attempts);
+    reload.click("talkLink");
+    assert.equal(active().id, draft.id);
+    assert.equal(active().screen, "chat");
+    assert.match(reload.el("app").innerHTML, /synthetic follow-up/);
+    await new Promise((resolve) => setImmediate(resolve)); // Flush chained mock fetch promises.
+    assert.equal(attempts.length, 0, "local demo workflows must not attempt ambient uploads");
+  });
+}
