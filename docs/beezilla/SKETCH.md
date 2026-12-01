@@ -72,6 +72,20 @@ Direct legacy callers that omit `baseVersion` still use the old unguarded API. T
 
 Explicit saves and foreground autosaves are ordinary requests. They do not spend the browser's [shared 64-KiB keepalive body budget](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch). This preserves long strokes and multibyte notes without clipping, compressing or dropping them. On page hide/exit, a small save can use keepalive if its serialized UTF-8 request body fits; larger saves remain ordinary requests. Browsers can still interrupt a pending request on abrupt tab or process exit. For an important board, wait for **Saved to project** before closing it.
 
+### Restoring dropped or pasted local images
+
+The board saves the positions and identifiers of local image references. A browser `blob:` identifier is not a file backup. While those original pixels are still present, choose **Download image pack** and keep the `.bzrefs` file with the project. After reopening the board, choose **Open image pack**. Matching images reappear at their exact saved positions, including after an explicit board fork; unrelated pack entries are ignored. Existing project assets and ordinary image URLs are unchanged. PNG export and the existing explicit Create action use the restored pixels.
+
+If an older board has a missing layer and no pack, **Choose original** on that layer lets you select an original file you still possess. This preserves its position, size and other project metadata. Older boards cannot authenticate the original by content: choose the correct file by eye. Without the original or a pack exported while the pixels were available, expired references cannot be recovered.
+
+Both actions are opt-in and local to the user's device. No file bytes, file names or digests are added to project JSON; the pack is not a new server asset or an automatic cache. A pack contains the local raster pixels themselves: treat it like the original files. The pack is not encrypted, signed, or a backup of the board layout. Its per-image SHA-256 detects corruption, not provenance. Limits: 256 references and 48 MiB combined image payload per pack; PNG, JPEG, GIF, WebP, BMP, AVIF and ICO. A damaged, unrelated or oversized pack does not replace current layers. In a fresh visit the user must open the pack or reselect the original.
+
+Local reference gate (fixture renderer, byte-for-byte file round trip, synthetic image decoder/file chooser):
+
+```sh
+node --experimental-vm-modules --test --test-name-pattern='local reference' scripts/test-sketch-local-references.mjs
+```
+
 ## Phases
 
 | Phase | Scope | State |
