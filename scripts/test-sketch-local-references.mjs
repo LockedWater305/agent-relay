@@ -26,7 +26,11 @@ function placeFile(f,p,file,method){
  if(method==='paste')f.event('paste',{clipboardData:{items:[{type:file.type,getAsFile:()=>file}]}});
  else p.stage.dispatch('drop',{clientX:61,clientY:75,dataTransfer:{files:[file]}});
 }
-async function until(check){for(let i=0;i<40;i++){await drain();if(check())return;}assert.fail('operation did not finish');}
+// WebCrypto and disk I/O run off the JS event loop. Counting a fixed number
+// of setImmediate turns can exhaust the test before either worker is scheduled.
+async function until(check){const end=performance.now()+5000;do{
+ await drain();if(check())return;await new Promise(resolve=>setTimeout(resolve,2));
+ }while(performance.now()<end);assert.fail('operation did not finish within five seconds');}
 for(const method of ['drop','paste'])test('local reference '+method+': bytes reopen from an explicit portable pack without entering project saves',async t=>{
  const f=await fixture(t,empty());let io=platform(f),p=await f.mount();t.after(()=>{for(const u of io.urls)URL.revokeObjectURL(u);});
  const src=new Blob([png],{type:'image/png'});placeFile(f,p,src,method);await drain();await p.draw();await p.save();
