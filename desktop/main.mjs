@@ -611,11 +611,15 @@ async function loadMainPage(win, url) {
         console.log("[desktop-test] owned main page loaded " + actual.origin + actual.pathname);
       }
     }
-    if (!loaded && canReopenMainWindow) throw new Error("Main page timed out");
+    // A live server is not evidence that the first window has a usable page.
+    // did-navigate may already have committed the app while a subresource hangs.
+    if (!loaded && !mainPagesLoaded.has(win)) {
+      throw new Error("The main page did not load within 30 seconds. Reopen BeeZilla to try again.");
+    }
     return true;
   } catch (error) {
-    if (!canReopenMainWindow) throw error;
     if (quitting || mainWindow !== win || win.isDestroyed()) return false;
+    if (!canReopenMainWindow) throw error; // startup already reports and quits gracefully
     if (mainPagesLoaded.has(win)) return true;
     mainPagesToRetry.set(win, { url, base });
     throw new Error("The main page did not load. Open BeeZilla again to retry.", { cause: error });

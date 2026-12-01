@@ -453,3 +453,61 @@ test("generic and requested URL lines or stderr cannot stand in for owned main p
     stdout: diagnostic, stderr: positive, out: diagnostic + positive,
   })).ok, false);
 });
+
+function slowMainWindow({ reopen = false, committed = false, closing = false, rejected = false } = {}) {
+  const base = "http://127.0.0.1:12345", target = base + "/buzzy/talk";
+  const lines = [], token = {};
+  let deadline, rejectLoad, cleared = false;
+  const win = { isDestroyed: () => false, loadURL: url => {
+    assert.equal(url, target);
+    return new Promise((_resolve,reject) => { rejectLoad = reject; }); // no did-finish-load
+  } };
+  const ctx = {
+    runtimeBase: base, mainPagesToRetry: new WeakMap(), mainPagesLoaded: new WeakSet(),
+    canReopenMainWindow: reopen, mainWindow: win, quitting: false,
+    app: { isPackaged: true }, process: { env: {} },
+    setTimeout(fn, ms) { assert.equal(ms, 30_000); deadline = fn; return token; },
+    clearTimeout(handle) { assert.equal(handle, token); cleared = true; },
+    console: { log: line => lines.push(line) },
+  };
+  const load = runInNewContext(mainLoader + "\nloadMainPage", ctx);
+  const pending = load(win, target);
+  if (committed) ctx.mainPagesLoaded.add(win); // the trusted main-frame did-navigate hook
+  if (closing) ctx.quitting = true;
+  if (rejected) rejectLoad(new Error("fixture navigation rejected"));
+  else deadline();
+  return { pending, ctx, win, base, target, lines, get cleared() { return cleared; } };
+}
+test("first launch reports a bounded actionable error if no main page commits", async () => {
+  const f = slowMainWindow();
+  await assert.rejects(f.pending, /did not load.*30 seconds.*open BeeZilla/i);
+  assert.equal(f.cleared, true);
+  assert.equal(f.ctx.mainPagesToRetry.has(f.win), false, "existing startup failure path exits; do not retain dead window");
+  assert.ok(!f.lines.some(line => line.startsWith(activeMainMarker)));
+});
+test("a committed page with a slow resource stays open on first launch and reopen", async () => {
+  for (const reopen of [false, true]) {
+    const f = slowMainWindow({ reopen, committed: true });
+    assert.equal(await f.pending, true);
+    assert.equal(f.cleared, true);
+    assert.equal(f.ctx.mainPagesToRetry.has(f.win), false);
+    assert.ok(!f.lines.some(line => line.startsWith(activeMainMarker)), "timeout is not owned load proof");
+  }
+});
+test("a timed-out reopened window keeps its retry target; intentional shutdown stays quiet", async () => {
+  const f = slowMainWindow({ reopen: true });
+  await assert.rejects(f.pending, /Open BeeZilla again to retry/);
+  assert.equal(f.ctx.mainPagesToRetry.get(f.win)?.url, f.target);
+  assert.equal(f.ctx.mainPagesToRetry.get(f.win)?.base, f.base);
+  for (const reopen of [false, true]) {
+    const closing = slowMainWindow({ reopen, closing: true });
+    assert.equal(await closing.pending, false);
+    assert.equal(closing.ctx.mainPagesToRetry.has(closing.win), false);
+    assert.equal(closing.cleared, true);
+  }
+});
+test("an explicit first-launch navigation rejection is still fatal, even if an earlier page committed", async () => {
+  const f = slowMainWindow({ committed:true, rejected:true });
+  await assert.rejects(f.pending,/fixture navigation rejected/);
+  assert.equal(f.cleared,true);
+});
