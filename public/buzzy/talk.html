@@ -2223,6 +2223,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       error.classList.remove("hidden");
     }
 
+    function keepUnsentHistoryDraft(input) {
+      if (!input || typeof input.value !== "string" || !input.value.trim()) return false;
+      // Cancel rather than transfer, clear, or store the draft. The original
+      // conversation and composer remain visible and reviewable.
+      closeSessionsDrawer();
+      showChatFailure("Your unsent draft is still in this conversation. Finish it here or clear the composer before opening another conversation.");
+      if (!input.disabled) input.focus();
+      return true;
+    }
+
     var talkEntryMount = activeTalkEntryMount();
     function activeTalkEntryMount() {
       var page = document.getElementById("bzPage");
@@ -6940,6 +6950,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const send = owner ? owner.send : document.getElementById("chatSend");
       const notice = owner ? owner.notice : document.getElementById("chatError");
       if (!speechRequest && (input.disabled || chatNavigation.sendClaim || chatNavigation.turn)) return;
+      const initialFocus = document.activeElement;
       const originalDraft = input.value;
       const originalRevision = chatNavigation.composerRevision;
       const text = originalDraft.trim();
@@ -7062,7 +7073,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // against a dead node forever.
       window.__bzStopThinkingClock = function () { clearInterval(elapsedTimer); };
 
-      // Disable input while waiting
+      // Return keyboard focus after the implicit blur from disabling the
+      // composer, unless another control took it during this turn.
+      const doItButton = document.getElementById("chatDoIt");
+      const composerFocus = function (target) {
+        return !target || target === document.body || target === input || target === send || target === doItButton;
+      };
+      let mayRestoreFocus = composerFocus(initialFocus) && composerFocus(document.activeElement);
+      const noteFocus = function (event) {
+        if (!composerFocus(event.target)) mayRestoreFocus = false;
+      };
       input.disabled = true;
       send.disabled = true;
 
@@ -7073,6 +7093,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       let noTurnRan = false;
 
       try {
+        if (mayRestoreFocus) document.addEventListener("focusin", noteFocus);
         // BZ-F024: one attempt id per send. On a timeout/connection failure we
         // retry ONCE with the SAME id — the server reconciles to the stored
         // reply instead of running (and charging for) the turn twice (QA-09/10).
@@ -7297,6 +7318,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             : "Couldn't reach the server. Check your connection and try again.";
         notice.classList.remove("hidden");
       } finally {
+        document.removeEventListener("focusin", noteFocus);
         // A turn that was interrupted keeps draining its SSE stream, so it can
         // land here AFTER the next turn has already started. Only the newest
         // turn owns the shared state; a stale finally that cleared it re-armed
@@ -7317,7 +7339,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (canPaint() && voice.mic && !voice.speaking && !voice.sending && !voice.rec) startListening();
           }, 600);
           paintChatInputAvailability(owner);
-          if (canPaint() && !input.disabled) input.focus();
+          const historyOpen = document.getElementById("sessionsDrawer")?.classList.contains("open");
+          if (canPaint() && !input.disabled && mayRestoreFocus &&
+              composerFocus(document.activeElement) && !historyOpen) input.focus();
         }
       }
     }
@@ -7680,7 +7704,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
     function openSession(session) {
       if (!validChatSession(session)) return Promise.resolve(null);
+      var input = document.getElementById("chatInput");
       var pending = chatNavigation.pending;
+      if (session.id !== chatState.sessionId && keepUnsentHistoryDraft(input)) {
+        // A different History read already in flight must not steal the draft
+        // after the newer selection was cancelled.
+        if (pending && pending.kind === "history") finishChatNavigation(pending);
+        return Promise.resolve(null);
+      }
       if (pending && pending.kind === "history" && pending.key === session.id && chatNavigationCurrent(pending)) return pending.promise;
       var request = beginChatNavigation("history", session.id);
       request.promise = fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(session.id), {
@@ -7699,6 +7730,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
         var companyId = request.context.companyId;
         if (companyId && (data.session.companyId || null) !== companyId) throw new Error("different_company");
+        if (input !== document.getElementById("chatInput")) return null;
+        // Text may have been entered while the read was pending. Use the
+        // server-verified scope here, not the job/company on a stale card.
+        var changesScope = data.session.id !== chatState.sessionId ||
+          (data.session.jobId || null) !== (chatState.jobId || null) ||
+          (data.session.companyId || null) !== (chatState.boundCompanyId || null);
+        if (changesScope && keepUnsentHistoryDraft(input)) return null;
         var messages = data.messages.map(function (m) { return { role: m.role, content: m.content }; });
         selectChatSession(data.session, messages, data.slots && typeof data.slots === "object" ? data.slots : {}, null);
         closeSessionsDrawer();

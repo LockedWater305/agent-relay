@@ -636,3 +636,63 @@ test("latest fetch failure reloads the existing history entry, including after B
   assert.equal(h.history.length, 3);
   assert.equal(h.location.pathname, LIBRARY);
 });
+
+function talkDraft(h, value) {
+  const input = h.document.createElement("textarea");
+  input.id = "chatInput"; input.value = value;
+  h.document.getElementById("chatScreen").appendChild(input);
+  return input;
+}
+
+test("failed fetch holds an unsent Talk draft in place; Retry opens the original target once", async () => {
+  const h = harness(), input = talkDraft(h, "An unsent question.");
+  h.heldFetches.add(MEMORY);
+  const going = h.shell.go(MEMORY);
+  assert.equal(h.shell.go(MEMORY), going, "repeat click shares the pending request");
+  h.requests.at(-1).fail();
+  assert.equal(await going, false, "a failed transition cannot run its continuations");
+  assert.deepEqual(h.replacements, []);
+  assert.equal(h.location.pathname, TALK);
+  assert.equal(h.history.length, 1, "the failed click should not create an extra Back stop");
+  assert.equal(input.value, "An unsent question.");
+  let notice = h.document.getElementById("bzDraftNavNotice");
+  assert.equal(notice?.getAttribute("role"), "status");
+  const firstRetry = notice.querySelector("button");
+  assert.equal(firstRetry.textContent, "Retry");
+  firstRetry.dispatchEvent(new Event("click"));
+  h.requests.at(-1).fail(); await h.idle();
+  assert.equal(h.history.length, 1);
+  assert.equal(h.document.querySelectorAll("#bzDraftNavNotice").length, 1);
+  h.heldFetches.delete(MEMORY);
+  notice = h.document.getElementById("bzDraftNavNotice");
+  notice.querySelector("button").dispatchEvent(new Event("click")); await h.idle();
+  h.assertPage(MEMORY); assert.equal(h.history.length, 2); assert.equal(h.document.getElementById("bzDraftNavNotice"), null);
+  await h.shell.go(TALK); h.assertPage(TALK); assert.equal(h.document.getElementById("chatInput"), input); assert.equal(input.value, "An unsent question.");
+});
+
+test("failed Back with a cached Talk draft preserves both the mounted page and that original composer", async () => {
+  const h = harness(), input = talkDraft(h, "A cached draft.");
+  await h.shell.go(LIBRARY); await h.shell.go(MEMORY);
+  h.heldFetches.add(LIBRARY); h.history.back(); h.requests.at(-1).fail();
+  await h.idle(); h.assertPage(MEMORY); assert.ok(h.document.getElementById("bzDraftNavNotice"));
+  assert.equal(h.shell.cache[TALK].el.querySelector("#chatInput"), input);
+  const notice = h.document.getElementById("bzDraftNavNotice"); await h.shell.go(TALK); h.assertPage(TALK);
+  const count = h.requests.length;
+  notice.querySelector("button").dispatchEvent(new Event("click"));
+  await h.idle(); assert.equal(h.requests.length, count, "detached retry cannot overtake a later user choice");
+  assert.equal(input.value, "A cached draft.");
+});
+
+test("a draft typed during the slow request is not lost, but clearing it preserves the normal hard fallback", async () => {
+  const h = harness(), input = talkDraft(h, ""); h.heldFetches.add(MEMORY);
+  const a = h.shell.go(MEMORY); input.value = "Late input"; h.requests.at(-1).fail(); assert.equal(await a, false);
+  assert.equal(h.location.pathname, TALK); assert.deepEqual(h.replacements, []); assert.ok(h.document.getElementById("bzDraftNavNotice"));
+  const b = h.shell.go(MEMORY); input.value = ""; h.requests.at(-1).fail(); assert.equal(await b, false);
+  assert.deepEqual(h.replacements, [ORIGIN + MEMORY], "empty composer should retain the old hard navigation fallback");
+});
+
+test("superseding a slow destination with a draft prevents the stale error notice or redirect", async () => {
+  const h = harness(); talkDraft(h, "Pending"); h.heldFetches.add(LIBRARY); const stale = h.shell.go(LIBRARY);
+  const req = h.requests.at(-1); await h.shell.go(MEMORY); req.fail(); assert.equal(await stale, false);
+  h.assertPage(MEMORY); assert.equal(h.document.getElementById("bzDraftNavNotice"), null);
+});

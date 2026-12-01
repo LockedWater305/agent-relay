@@ -1395,6 +1395,36 @@
     finish(key, entry.title, entry.scrollY);
   }
 
+  // The mounted Talk and any kept-alive Talk routes share this document.
+  // Only inspect whether there is text; never copy a draft into storage, a URL or a request.
+  var draftNavNotice = null;
+  function hasUnsentTalkDraft() {
+    return Array.prototype.some.call(document.querySelectorAll("textarea#chatInput"), function (input) {
+      return typeof input.value === "string" && input.value.length > 0;
+    });
+  }
+  function clearDraftNavNotice() {
+    if (draftNavNotice) draftNavNotice.remove();
+    draftNavNotice = null;
+  }
+  function offerDraftSafeRetry(href) {
+    clearDraftNavNotice();
+    var notice = document.createElement("div");
+    notice.id = "bzDraftNavNotice";
+    notice.setAttribute("role", "status");
+    notice.setAttribute("aria-live", "polite");
+    notice.style.cssText = "position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);z-index:9999;box-sizing:border-box;max-width:calc(100% - 2rem);width:max-content;display:flex;align-items:center;gap:.8rem;padding:.65rem .85rem;border:1px solid #555;border-radius:.6rem;background:#1b1b1b;color:#f3f3f3;font:inherit";
+    var message = document.createElement("span");
+    message.textContent = "That page couldn’t open. Your unsent Talk draft is still here.";
+    notice.appendChild(message);
+    var retry = document.createElement("button");
+    retry.type = "button"; retry.textContent = "Retry";
+    retry.addEventListener("click", function () { if (draftNavNotice === notice) go(href); });
+    notice.appendChild(retry);
+    document.body.appendChild(notice);
+    draftNavNotice = notice;
+  }
+
   // Resolves true only for a completed/current page, false if superseded or
   // handed to a hard navigation. Continuations must check this result.
   function go(href, opts) {
@@ -1404,6 +1434,7 @@
     // Navigation retires an open create intent, even if its POST already ran.
     if (window.BZCompanies && typeof window.BZCompanies.closeCreate === "function") window.BZCompanies.closeCreate(false);
     if (!isShellPath(url)) {
+      clearDraftNavNotice();
       navigationId++;
       pendingNavigation = null;
       busy = false;
@@ -1412,14 +1443,25 @@
     }
     var key = keyOf(url);
     var atUrl = key === keyOf(location.href);
-    if (atUrl && pendingNavigation && pendingNavigation.key === key) return pendingNavigation.promise;
+    if (pendingNavigation && pendingNavigation.key === key && (atUrl || (pendingNavigation.deferPush && opts.push !== false))) return pendingNavigation.promise;
     // popstate has already changed location. Compare with the mounted page,
     // not just the address, and never drop a newer request because we are busy.
     if (atUrl && key === currentKey && currentReady && !busy) return Promise.resolve(true);
+    clearDraftNavNotice();
     var id = ++navigationId;
     busy = true;
-    // Default is to push; only popstate passes push:false (history already moved).
-    if (opts.push !== false && !atUrl) history.pushState({ bzShell: key }, "", url.pathname + url.search);
+    // On a draft-bearing click, wait for the destination bytes before making a
+    // Back entry. A failed click then leaves the address and history untouched.
+    // Popstate already moved the address and never pushes here.
+    var shouldPush = opts.push !== false && !atUrl, pushed = false;
+    var deferPush = shouldPush && hasUnsentTalkDraft();
+    function pushDestination() {
+      if (shouldPush && !pushed) {
+        history.pushState({ bzShell: key }, "", url.pathname + url.search);
+        pushed = true;
+      }
+    }
+    if (!deferPush) pushDestination();
 
     // Keep the current DOM alive until the latest destination is ready. A stale
     // fetch cannot mount, run scripts, overwrite the Talk cache, or redirect us.
@@ -1429,10 +1471,12 @@
           if (!r.ok) throw new Error("HTTP " + r.status);
           return r.text();
         });
-    var failed = false, blocked = false;
+    var failed = false, blocked = false, fetched = false;
     var promise = ready
       .then(function (html) {
         if (id !== navigationId) return;
+        fetched = true;
+        pushDestination();
         var commit = commitQueue.then(function () {
           if (id !== navigationId || (key === currentKey && currentReady)) return;
           ensurePageWrapper();
@@ -1480,8 +1524,18 @@
       .catch(function () {
         if (id !== navigationId) return;
         failed = true;
-        // A shell that cannot fetch must not trap the user: fall back to a real
-        // navigation of the existing entry, without adding another Back stop.
+        // A hard reload destroys every Talk composer, including hidden ones.
+        // Check again now: typing can happen while a slow fetch is pending.
+        if (!fetched && hasUnsentTalkDraft()) {
+          if (keyOf(location.href) !== currentKey) {
+            if (opts.push === false) history.pushState({ bzShell: currentKey }, "", currentKey);
+            else history.replaceState({ bzShell: currentKey }, "", currentKey);
+          }
+          offerDraftSafeRetry(url.href);
+          return;
+        }
+        // Preserve the original hard fallback when no unsent Talk draft would be lost.
+        pushDestination();
         location.replace(url.href);
       })
       .then(function () {
@@ -1492,7 +1546,7 @@
         // navigation after the owner has already chosen a different page.
         return !failed && !blocked && currentReady && currentKey === keyOf(location.href);
       });
-    pendingNavigation = { key: key, promise: promise };
+    pendingNavigation = { key: key, deferPush: deferPush, promise: promise };
     return promise;
   }
 
