@@ -1450,11 +1450,12 @@
     clearDraftNavNotice();
     var id = ++navigationId;
     busy = true;
-    // On a draft-bearing click, wait for the destination bytes before making a
-    // Back entry. A failed click then leaves the address and history untouched.
-    // Popstate already moved the address and never pushes here.
+    // On a draft-bearing click, wait for both the destination bytes and the
+    // mounted owner's permission before making a Back entry. Popstate already
+    // moved the address and never pushes a destination here.
     var shouldPush = opts.push !== false && !atUrl, pushed = false;
     var deferPush = shouldPush && hasUnsentTalkDraft();
+    var preserveMountedAddress = deferPush && keyOf(location.href) === currentKey;
     function pushDestination() {
       if (shouldPush && !pushed) {
         history.pushState({ bzShell: key }, "", url.pathname + url.search);
@@ -1476,9 +1477,9 @@
       .then(function (html) {
         if (id !== navigationId) return;
         fetched = true;
-        pushDestination();
         var commit = commitQueue.then(function () {
-          if (id !== navigationId || (key === currentKey && currentReady)) return;
+          if (id !== navigationId) return;
+          if (key === currentKey && currentReady) { pushDestination(); return; }
           ensurePageWrapper();
           var target = document.getElementById("bzPage");
           if (target) target.setAttribute("data-bz-path", currentKey);
@@ -1499,11 +1500,13 @@
                 // Do not overwrite the traversed history entry on Back/Forward;
                 // restoring the current page appends it after that destination.
                 if (opts.push === false) history.pushState({ bzShell: currentKey }, "", currentKey);
-                else history.replaceState({ bzShell: currentKey }, "", currentKey);
+                else if (!preserveMountedAddress) history.replaceState({ bzShell: currentKey }, "", currentKey);
+                else currentKey = adoptSamePageAddress(currentKey);
               }
               if (owner && typeof owner.bzResume === "function") owner.bzResume();
               return;
             }
+            pushDestination();
             stashCurrent();
             if (cache[key]) { restore(key); return; }
             var doc = new DOMParser().parseFromString(html, "text/html");

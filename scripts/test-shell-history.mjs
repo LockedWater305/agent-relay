@@ -13,7 +13,7 @@ const ORIGIN = "http://127.0.0.1:7331";
 const TALK = "/buzzy/talk";
 const LIBRARY = "/buzzy/library";
 const MEMORY = "/buzzy/memory";
-const titles = { [TALK]: "Chat", [LIBRARY]: "Library", [MEMORY]: "Memory" };
+const titles = { [TALK]: "Chat", [LIBRARY]: "Library", [MEMORY]: "Memory", "/buzzy/sketch": "Sketch" };
 const librarySource = readFileSync(new URL("../public/buzzy/library.html", import.meta.url), "utf8");
 const libraryRedirect = librarySource.match(/if \(window\.location\.pathname\.replace\([^\n]+\n\s+if \(window\.BeeZillaShell\) window\.BeeZillaShell\.go\("\/buzzy\/talk"\);\n\s+}/)?.[0];
 assert.ok(libraryRedirect, "exercise Library's actual location-sensitive bootstrap guard");
@@ -695,4 +695,79 @@ test("superseding a slow destination with a draft prevents the stale error notic
   const h = harness(); talkDraft(h, "Pending"); h.heldFetches.add(LIBRARY); const stale = h.shell.go(LIBRARY);
   const req = h.requests.at(-1); await h.shell.go(MEMORY); req.fail(); assert.equal(await stale, false);
   h.assertPage(MEMORY); assert.equal(h.document.getElementById("bzDraftNavNotice"), null);
+});
+
+const SKETCH = "/buzzy/sketch?job=synthetic-board";
+
+test("Retry fetched the page, but a Sketch veto must not add a duplicate Back entry", async () => {
+  const h = harness(), input = talkDraft(h, "Unsent Talk draft.");
+  await h.shell.go(SKETCH);
+  h.assertPage(SKETCH);
+  const sketch = h.document.getElementById("bzPage");
+  const owner = sketch.querySelector("main"), decision = deferred();
+  let calls = 0, resumed = 0;
+  owner.setAttribute("data-bz-before-leave", "");
+  owner.bzBeforeLeave = () => ++calls === 1 ? decision.promise : true;
+  owner.bzResume = () => resumed++;
+  const entries = h.entries.slice(), state = h.history.state;
+
+  h.heldFetches.add(MEMORY);
+  const failed = h.shell.go(MEMORY);
+  h.requests.at(-1).fail();
+  assert.equal(await failed, false);
+  assert.equal(calls, 0, "fetch failure cannot enter the leave guard");
+  const retry = h.document.getElementById("bzDraftNavNotice")?.querySelector("button");
+  assert.ok(retry, "there is a user-actionable retry");
+  retry.dispatchEvent(new Event("click"));
+  const pending = h.shell.go(MEMORY);
+  h.requests.at(-1).resolve();
+  await h.flush();
+  assert.equal(calls, 1);
+  decision.resolve(false);
+  assert.equal(await pending, false);
+  h.assertPage(SKETCH);
+  assert.equal(h.document.getElementById("bzPage"), sketch);
+  assert.equal(resumed, 1);
+  assert.deepEqual(h.entries, entries, "a refused Retry cannot append a second copy of the mounted page");
+  assert.equal(h.history.state, state, "the mounted entry itself is untouched");
+  h.history.back();
+  await h.idle();
+  h.assertPage(TALK);
+  assert.equal(h.document.getElementById("chatInput"), input);
+  assert.equal(input.value, "Unsent Talk draft.");
+});
+
+test("a draft-bearing guarded click pushes once only after the owner allows the leave", async () => {
+  const h = harness(), input = talkDraft(h, "Keep this hidden draft.");
+  await h.shell.go(SKETCH);
+  const owner = h.document.getElementById("bzPage").querySelector("main"), decision = deferred();
+  let guardAddress;
+  owner.setAttribute("data-bz-before-leave", "");
+  owner.bzBeforeLeave = () => { guardAddress = h.location.href; return decision.promise; };
+  const target = h.shell.go(MEMORY);
+  await h.flush();
+  assert.equal(guardAddress, ORIGIN + SKETCH, "save guards must see their still-mounted page");
+  assert.deepEqual(h.entries.map(entry => entry.href), [ORIGIN + TALK, ORIGIN + SKETCH]);
+  decision.resolve(true);
+  assert.equal(await target, true);
+  h.assertPage(MEMORY);
+  assert.deepEqual(h.entries.map(entry => entry.href), [ORIGIN + TALK, ORIGIN + SKETCH, ORIGIN + MEMORY]);
+  assert.equal(h.shell.cache[TALK].el.querySelector("#chatInput"), input);
+});
+
+test("a guarded veto preserves an owner-driven canonical address without pushing", async () => {
+  const h = harness();
+  talkDraft(h, "Original Talk draft.");
+  await h.shell.go("/buzzy/sketch");
+  const owner = h.document.getElementById("bzPage").querySelector("main");
+  const saved = { fromSketch: true };
+  owner.setAttribute("data-bz-before-leave", "");
+  owner.bzBeforeLeave = () => {
+    h.history.replaceState(saved, "", SKETCH);
+    return false;
+  };
+  assert.equal(await h.shell.go(MEMORY), false);
+  h.assertPage(SKETCH);
+  assert.deepEqual(h.entries.map(entry => entry.href), [ORIGIN + TALK, ORIGIN + SKETCH]);
+  assert.equal(h.history.state, saved);
 });
