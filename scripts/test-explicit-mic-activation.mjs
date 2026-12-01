@@ -79,7 +79,7 @@ function fakeDom() {
 }
 
 function talkHarness({ desktop = false, savedReply = false, holdEligibility = false, page = "talk" } = {}) {
-  const { doc, node } = fakeDom();
+  const { doc, node, forget } = fakeDom();
   for (const id of ["micBtn", "voiceToggle", "voiceStageEnd", "voiceStatus", "voiceStage", "voiceStageState"]) node(id);
   const activity = [], storage = new Map([["bz_listen_mode", "1"], ["bz_voice_replies", savedReply ? "1" : "0"]]);
   const eligibility = [], timers = new Map();
@@ -89,7 +89,7 @@ function talkHarness({ desktop = false, savedReply = false, holdEligibility = fa
     start() { activity.push("recognition"); }
     stop() { activity.push("recognition-stop"); }
   }
-  const w = { SpeechRecognition: Recognition, ...(desktop ? { beezilla: {} } : {}) };
+  const w = Object.assign(doc.createElement("window"), { SpeechRecognition: Recognition, ...(desktop ? { beezilla: {} } : {}) });
   const scope = createContext({
     document: doc, window: w, AbortController,
     localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) },
@@ -99,8 +99,12 @@ function talkHarness({ desktop = false, savedReply = false, holdEligibility = fa
     startRecording: () => activity.push("recorder"), invalidateSpeechRequest: () => activity.push("discard-transcription"),
     cancelRecording() {}, preRollStop() {}, mountAvatars() {}, setAvatarState() {}, toggleVoiceReplies() {}, stopSpeaking() {},
     releaseMic: () => activity.push("released"),
-    section: () => page, setInterval: () => 1, clearInterval() {},
-    setTimeout: (f, ms) => { ++timeId; if (ms === 8000) timers.set(timeId, f); return timeId; }, clearTimeout: id => timers.delete(id),
+    section: () => typeof page === "function" ? page() : page, setInterval: () => 1, clearInterval() {},
+    setTimeout: (f, ms) => {
+      ++timeId;
+      if (ms === 8000 || ms === 250) timers.set(timeId, Object.assign(f, { delay: ms }));
+      return timeId;
+    }, clearTimeout: id => timers.delete(id),
     fetch(url, init) {
       checkFileFree(url, init);
       const request = deferred();
@@ -111,7 +115,7 @@ function talkHarness({ desktop = false, savedReply = false, holdEligibility = fa
   const names = ["voicePref", "saveVoicePref", "listenPref", "saveListenPref", "paintVoice", "srAvailable",
     "startListening", "stopListening", "stageNote", "cancelTalkMicAdmission", "toggleMic", "initVoice"];
   new Script(names.map(name => fn(talk, name)).join("\n") + "\n" + title + "\n" + fn(nav, "voiceDock", "  ") + "\ninitVoice(); voiceDock(document.createElement('span'));").runInContext(scope);
-  return { activity, eligibility, timers, storage, doc, node, scope, w };
+  return { activity, eligibility, timers, storage, doc, node, forget, scope, w };
 }
 
 test("affected inline scripts still parse", () => {
@@ -518,10 +522,10 @@ test("pagehide aborts the diagnostic POST and a late body cannot repaint restore
 // Keep the real go() promise/guard sequencing and stashCurrent()/restore()
 // decisions. Only fetch, wrapping/importing the fixture DOM and rendering are
 // stubs; no real browser, audio or network runs.
-function shellHarness(h) {
+function shellHarness(h, { onTalk } = {}) {
   const SETTINGS = "/buzzy/settings", BASE = "https://fixture.invalid";
   let active, url = new URL(SETTINGS, BASE);
-  const trace = [], held = new Map();
+  const trace = [], held = new Map(), replacements = [];
   const hidden = {
     appendChild(page) { active = null; page.parentNode = hidden; trace.push(["keep-alive", page.key]); },
     removeChild(page) { assert.equal(page.parentNode, hidden); page.parentNode = null; },
@@ -557,8 +561,10 @@ function shellHarness(h) {
   active = wrap(SETTINGS);
   active.parentNode = h.doc.body;
   const context = createContext({
-    URL, Event, location: { get href() { return url.href; }, origin: BASE },
-    history: { pushState: (_, __, path) => { url = new URL(path, BASE); } },
+    URL, Event, location: { get href() { return url.href; }, origin: BASE,
+      replace(path) { url = new URL(path, BASE); replacements.push(url.pathname); } },
+    history: { pushState: (_, __, path) => { url = new URL(path, BASE); },
+      replaceState: (_, __, path) => { url = new URL(path, BASE); } },
     window: h.w, document: h.doc,
     ensurePageWrapper: () => active, adoptStyles() {}, buildFromDoc: (_, key) => wrap(key),
     DOMParser: class { parseFromString() { return { title: "Synthetic destination" }; } },
@@ -568,6 +574,7 @@ function shellHarness(h) {
     },
     runScripts(page) {
       if (page.key === SETTINGS) { h.mount(); page.owner = h.node("microphone"); }
+      if (page.key === "/buzzy/talk") onTalk?.(page);
       return Promise.resolve();
     },
   });
@@ -576,8 +583,142 @@ function shellHarness(h) {
     KEEP_ALIVE = ["/buzzy/talk"];
     function finish(key) { currentKey = key; currentReady = true; }
     ${["keyOf", "isShellPath", "keepAlive", "stashCurrent", "restore", "hasUnsentTalkDraft", "clearDraftNavNotice", "offerDraftSafeRetry", "go"].map(name => fn(nav, name, "  ")).join("\n")}`).runInContext(context);
-  return { go: path => context.go(path), trace, held, get active() { return active; } };
+  return { go: path => context.go(path), trace, held, replacements,
+    get active() { return active; }, get currentKey() { return context.currentKey; },
+    get navigationEpoch() { return context.navigationId; }, get busy() { return context.busy; } };
 }
+
+function coldTalkHarness() {
+  let shell;
+  const h = talkHarness({ desktop: true, holdEligibility: true,
+    page: () => shell?.active?.key === "/buzzy/talk" ? "talk" : "settings" });
+  const engine = h.w.BeeZillaVoice, talkButton = h.node("micBtn");
+  delete h.w.BeeZillaVoice;
+  h.forget("micBtn");
+  talkButton.click = () => talkButton.dispatch("click");
+  shell = shellHarness(h, { onTalk: page => {
+    talkButton.id = "micBtn";
+    page.querySelector = selector => selector === "#micBtn" ? talkButton : null;
+    h.w.BeeZillaVoice = engine;
+  } });
+  h.w.BeeZillaShell = shell;
+  return Object.assign(h, {
+    shell,
+    click: () => h.node("bzVoiceMic").dispatch("click"),
+    stop: () => h.node("bzVoiceStop").dispatch("click"),
+    remountDock() {
+      for (const id of ["bzVoiceDock", "bzVoiceMic", "bzVoiceStop", "bzVoiceCheck"]) h.forget(id);
+      new Script("voiceDock(document.createElement('span'));").runInContext(h.scope);
+    },
+    delayed: () => [...h.timers.values()].filter(f => f.delay === 250),
+    opens: () => h.activity.filter(x => x === "recorder").length,
+    exposeTalkClick: () => talkButton.click(),
+  });
+}
+
+test("cold desktop Listen starts only on its confirmed Talk mount; cached Listen still checks immediately", async () => {
+  const h = coldTalkHarness();
+  h.click();
+  assert.equal(h.node("bzVoiceMic").getAttribute("aria-busy"), "true");
+  assert.equal(h.node("bzVoiceStop").getAttribute("aria-label"), "Cancel microphone start");
+  await flush();
+  assert.equal(h.shell.active.key, "/buzzy/talk");
+  assert.equal(h.eligibility.length, 0);
+  assert.equal(h.delayed().length, 1);
+  h.delayed()[0](); await flush();
+  assert.equal(h.eligibility.length, 1);
+  assert.equal(h.opens(), 0);
+  h.eligibility[0].resolve(allowedMic()); await flush();
+  assert.equal(h.opens(), 1);
+  assert.equal(h.delayed().length, 0);
+  await h.shell.go("/buzzy/library");
+  h.stop(); h.click(); await flush();
+  assert.equal(h.eligibility.length, 2);
+  assert.equal(h.delayed().length, 0);
+  h.eligibility[1].resolve(allowedMic()); await flush();
+  assert.equal(h.opens(), 2);
+});
+
+test("the old cold Listen never starts after leaving, revisiting, or replacing the confirmed Talk mount", async () => {
+  for (const action of ["leave", "revisit", "replace-button"]) {
+    const h = coldTalkHarness(); h.click(); await flush();
+    const timer = h.delayed()[0], mounted = h.shell.active;
+    assert.ok(timer); assert.equal(mounted.key, "/buzzy/talk");
+    if (action === "replace-button") mounted.querySelector = () => h.doc.createElement("button");
+    else {
+      assert.equal(await h.shell.go("/buzzy/library"), true);
+      if (action === "revisit") {
+        assert.equal(await h.shell.go("/buzzy/talk"), true);
+        assert.equal(h.shell.active, mounted, "same cached mount, but a new navigation epoch");
+      }
+    }
+    timer(); await flush();
+    assert.equal(h.eligibility.length, 0);
+    assert.equal(h.opens(), 0);
+    assert.equal(h.delayed().length, 0);
+  }
+});
+
+test("superseded or failed cold routing leaves no delayed activation and a deliberate retry works", async () => {
+  for (const action of ["supersede", "failed"]) {
+    const h = coldTalkHarness(), wait = deferred();
+    h.shell.held.set("/buzzy/talk", wait);
+    h.click(); await flush();
+    if (action === "supersede") {
+      assert.equal(await h.shell.go("/buzzy/library"), true);
+      wait.resolve({ ok: true, text: async () => "late route" });
+    } else wait.reject(new Error("synthetic unavailable route"));
+    await flush();
+    assert.equal(h.eligibility.length, 0);
+    assert.equal(h.opens(), 0);
+    assert.equal(h.delayed().length, 0);
+    assert.equal(h.node("bzVoiceMic").getAttribute("aria-busy"), "false");
+    if (action === "failed") assert.deepEqual(h.shell.replacements, ["/buzzy/talk"]);
+    h.shell.held.delete("/buzzy/talk");
+    h.click(); await flush(); h.delayed()[0](); await flush();
+    assert.equal(h.eligibility.length, 1);
+    h.eligibility[0].resolve(allowedMic()); await flush();
+    assert.equal(h.opens(), 1);
+  }
+});
+
+test("Stop, a second Listen click, and pagehide cancel even a queued cold mic start", async () => {
+  for (const action of ["stop-while-loading", "remounted-stop", "click", "pagehide"]) {
+    const h = coldTalkHarness(), wait = deferred();
+    if (action === "stop-while-loading") h.shell.held.set("/buzzy/talk", wait);
+    h.click(); await flush();
+    const oldTimer = h.delayed()[0];
+    if (action === "remounted-stop") {
+      h.remountDock();
+      assert.equal(h.node("bzVoiceStop").getAttribute("aria-label"), "Cancel microphone start");
+    }
+    if (action.includes("stop")) h.stop();
+    else if (action === "click") h.click();
+    else h.w.dispatch("pagehide");
+    if (action === "stop-while-loading") wait.resolve({ ok: true, text: async () => "late route" });
+    oldTimer?.(); await flush();
+    assert.equal(h.eligibility.length, 0);
+    assert.equal(h.opens(), 0);
+    assert.equal(h.delayed().length, 0);
+    h.click(); await flush();
+    assert.equal(h.eligibility.length, 1);
+    h.eligibility[0].resolve(allowedMic()); await flush();
+    assert.equal(h.opens(), 1);
+  }
+});
+
+test("an independent Talk-button start owns its pending check; the older cold timer cannot toggle it", async () => {
+  const h = coldTalkHarness(); h.click(); await flush();
+  const queued = h.delayed()[0];
+  h.exposeTalkClick(); await flush();
+  const request = h.eligibility[0];
+  assert.ok(request);
+  queued(); await flush();
+  assert.equal(h.eligibility.length, 1);
+  assert.equal(request.init.signal.aborted, false);
+  request.resolve(allowedMic()); await flush();
+  assert.equal(h.opens(), 1);
+});
 
 test("real shell commits Settings cleanup before replacement and preserves Talk keep-alive", async () => {
   const h = settingsHarness(), shell = shellHarness(h);

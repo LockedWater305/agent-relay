@@ -970,6 +970,23 @@
   };
   window.BeeZillaTitle = bzTitle;
 
+  // The chrome can be remounted while opening Talk. The pending gesture must
+  // belong to the tab, so the current dock's Stop can retire it as well.
+  var pendingColdListen = null;
+  function retireColdListen(activation) {
+    if (!activation || pendingColdListen !== activation) return false;
+    pendingColdListen = null;
+    if (activation.timer !== null) clearTimeout(activation.timer);
+    return true;
+  }
+  function coldListenCurrent(activation) {
+    return !!activation && pendingColdListen === activation && window.BeeZillaShell === activation.shell &&
+      (activation.epoch === null || activation.shell.navigationEpoch === activation.epoch);
+  }
+  window.addEventListener?.("pagehide", function () {
+    if (retireColdListen(pendingColdListen)) window.BeeZillaVoiceChip?.update();
+  });
+
   function voiceDock(chrome) {
     if (document.getElementById("bzVoiceDock")) return;
     var dock = document.createElement("span");
@@ -1006,6 +1023,8 @@
       var armed = !!(st && st.armed);
       var speaking = !!(st && st.speaking);
       var checking = !!(st && st.checking);
+      if (pendingColdListen && (!coldListenCurrent(pendingColdListen) || on || checking)) retireColdListen(pendingColdListen);
+      var opening = !!pendingColdListen;
       var notice = section() === "talk" ? "" : (st && st.microphoneNotice) || "";
       if (check.textContent !== notice) check.textContent = notice;
       check.hidden = !notice;
@@ -1014,12 +1033,12 @@
       // aria-pressed means "the mic is running", so an armed (paused) session is
       // false. The label carries the offer; the state stays honest.
       mic.setAttribute("aria-pressed", on ? "true" : "false");
-      mic.setAttribute("aria-busy", checking ? "true" : "false");
+      mic.setAttribute("aria-busy", checking || opening ? "true" : "false");
       var label = mic.querySelector(".bz-voice-label");
-      if (label) label.textContent = checking ? "Checking mic…" : on ? (speaking ? "Speaking" : "Listening") : armed ? "Resume" : "Listen";
+      if (label) label.textContent = opening ? "Opening Talk…" : checking ? "Checking mic…" : on ? (speaking ? "Speaking" : "Listening") : armed ? "Resume" : "Listen";
       var hint = mic.querySelector(".bz-voice-hint");
       if (hint) hint.hidden = !(on && speaking);
-      mic.title = checking ? "Cancel microphone check" : on
+      mic.title = opening ? "Cancel microphone start" : checking ? "Cancel microphone check" : on
         ? speaking
           ? "Mic is off while I talk \u2014 click to cut me off and speak"
           : "Listening \u2014 click to stop"
@@ -1027,10 +1046,10 @@
           ? "Microphone paused after a reload \u2014 click to listen again"
           : "Talk to BeeZilla \u2014 the conversation continues as you navigate";
       mic.setAttribute("aria-label",
-        checking ? "Cancel microphone check" : on ? (speaking ? "Speaking, microphone off" : "Listening") : armed ? "Resume listening" : "Listen");
-      stop.title = checking ? "Cancel microphone check" : "Stop listening";
+        opening ? "Cancel microphone start" : checking ? "Cancel microphone check" : on ? (speaking ? "Speaking, microphone off" : "Listening") : armed ? "Resume listening" : "Listen");
+      stop.title = opening ? "Cancel microphone start" : checking ? "Cancel microphone check" : "Stop listening";
       stop.setAttribute("aria-label", stop.title);
-      stop.style.display = on || checking ? "" : "none";
+      stop.style.display = on || checking || opening ? "" : "none";
       // The mic marker is a property of the TAB, not of the page: this is the
       // one writer for it, so a soft hop and a start/stop both land here.
       bzTitle.apply();
@@ -1042,20 +1061,51 @@
       if (engine() && engine().toggle) { engine().toggle(); paint(); return; }
       var btn = document.getElementById("micBtn");
       if (btn) { btn.click(); paint(); return; }
-      // Talk is not mounted in this session: go there, then start.
-      if (window.BeeZillaShell) {
-        window.BeeZillaShell.go("/buzzy/talk").then(function (navigated) {
-          if (!navigated) return;
-          setTimeout(function () {
-            if (engine() && engine().toggle) engine().toggle();
-            else { var b = document.getElementById("micBtn"); if (b) b.click(); }
-            paint();
-          }, 250);
-        });
+      // Cold start: a successful route promise is not authority to turn on a
+      // mic later in a different page, even if its Talk engine is cached.
+      var shell = window.BeeZillaShell;
+      if (!shell) return;
+      var activation = { shell: shell, epoch: null, timer: null };
+      pendingColdListen = activation;
+      paint();
+      function confirmedTalk() {
+        if (!coldListenCurrent(activation) || shell.busy || section() !== "talk" ||
+          typeof shell.currentKey !== "string" || shell.currentKey.split("?")[0] !== "/buzzy/talk") return null;
+        var page = document.getElementById("bzPage");
+        return page?.isConnected && page.getAttribute("data-bz-path") === shell.currentKey ? page : null;
       }
+      function retire() {
+        if (retireColdListen(activation)) window.BeeZillaVoiceChip?.update();
+      }
+      var navigation;
+      try { navigation = shell.go("/buzzy/talk"); }
+      catch (_) { retire(); return; }
+      activation.epoch = shell.navigationEpoch;
+      Promise.resolve(navigation).then(function (navigated) {
+        var mount = navigated === true && Number.isSafeInteger(activation.epoch) && confirmedTalk();
+        var key = shell.currentKey, mountedEngine = engine();
+        var button = mount && mount.querySelector("#micBtn");
+        if (!button) { retire(); return; }
+        activation.timer = setTimeout(function () {
+          var current = engine();
+          var state = current?.state?.();
+          var allowed = mount === confirmedTalk() && key === shell.currentKey &&
+            button === mount.querySelector("#micBtn") && (!mountedEngine || current === mountedEngine) &&
+            !state?.mic && !state?.checking;
+          retire();
+          if (!allowed) return;
+          if (typeof current?.toggle === "function") current.toggle();
+          else button.click();
+        }, 250);
+      }).catch(retire);
     }
 
     mic.addEventListener("click", function () {
+      if (pendingColdListen) {
+        var currentCold = coldListenCurrent(pendingColdListen);
+        retireColdListen(pendingColdListen);
+        if (currentCold) { paint(); return; }
+      }
       var st = engine() && engine().state ? engine().state() : null;
       if (st && st.mic && st.speaking) {
         // Manual barge-in: one click cuts the reply short and hands the mic
@@ -1072,8 +1122,9 @@
       startHere();
     });
     stop.addEventListener("click", function () {
+      var retired = retireColdListen(pendingColdListen);
       if (engine() && engine().stop) engine().stop();
-      else { var b = document.getElementById("micBtn"); if (b) b.click(); }
+      else if (!retired) { var b = document.getElementById("micBtn"); if (b) b.click(); }
       paint();
     });
 

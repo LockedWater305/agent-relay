@@ -34,7 +34,10 @@ const openJobChat = libraryRefresh + "\n" + librarySource.slice(openJobStart, op
 const voiceStart = source.indexOf("    function startHere() {");
 const voiceEnd = source.indexOf('    mic.addEventListener("click"', voiceStart);
 assert.ok(voiceStart > 0 && voiceEnd > voiceStart, "exercise the actual voice-start continuation");
-const startVoice = source.slice(voiceStart, voiceEnd);
+const coldStateStart = source.indexOf("  var pendingColdListen = null;");
+const coldStateEnd = source.indexOf("  function voiceDock(", coldStateStart);
+const startVoice = (coldStateStart >= 0 ? source.slice(coldStateStart, coldStateEnd) + "\n" : "") +
+  source.slice(voiceStart, voiceEnd);
 
 function deferred() {
   let resolve, reject;
@@ -57,6 +60,7 @@ class Element {
   }
   get id() { return this.getAttribute("id") || ""; }
   set id(value) { this.setAttribute("id", value); }
+  get isConnected() { return this === this.owner.root || !!this.parentNode?.isConnected; }
   get src() { return this.hasAttribute("src") ? new URL(this.getAttribute("src"), ORIGIN).href : ""; }
   get attributes() { return [...this.attrs].map(([name, value]) => ({ name, value })); }
   get firstChild() { return this.children[0] || null; }
@@ -157,6 +161,7 @@ function pageDocument(key, external = false) {
   main.id = key.split("?")[0] === TALK ? "chat" : "content";
   if (main.id === "chat") {
     main.appendChild(doc.createElement("div")).id = "chatScreen";
+    main.appendChild(doc.createElement("button")).id = "micBtn";
   }
   if (external) {
     const script = doc.body.appendChild(doc.createElement("script"));
@@ -592,6 +597,7 @@ test("voice start is not scheduled after its Talk navigation was superseded", as
   const timers = [];
   h.context.engine = () => null;
   h.context.paint = () => {};
+  h.context.section = () => h.location.pathname === TALK ? "talk" : "";
   h.context.setTimeout = (callback) => timers.push(callback);
   h.heldFetches.add(TALK);
   vm.runInContext(startVoice, h.context);
