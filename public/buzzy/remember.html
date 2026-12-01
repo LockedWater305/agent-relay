@@ -298,40 +298,102 @@
 
     const $ = (html) => { document.getElementById("app").innerHTML = html; };
 
+    let forgetNotice = "";
+    let forgetting = false;
+
+    // Re-read storage at click time: this page may be older than another tab's
+    // edits. Touch only the named job's interview fields, never its transcript
+    // or work products, and never replace unreadable records.
+    function clearDeviceFacts(jobId) {
+      const reset = (job) => { job.answers = {}; job.skipped = {}; job.q = 0; };
+      let found = false;
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw !== null) {
+        const fresh = JSON.parse(raw);
+        if (!fresh || !Array.isArray(fresh.jobs)) throw new Error("Invalid local job list");
+        const job = fresh.jobs.find((j) => j && j.id === jobId);
+        if (job) {
+          reset(job);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+          found = true;
+        }
+      }
+      // The old single-job record is imported under this fixed ID. It can
+      // coexist with the newer list; otherwise its answers could resurface.
+      if (jobId === "job_legacy") {
+        const rawLegacy = localStorage.getItem(LEGACY_KEY);
+        if (rawLegacy !== null) {
+          const legacy = JSON.parse(rawLegacy);
+          if (!legacy || typeof legacy !== "object" || Array.isArray(legacy)) throw new Error("Invalid old job");
+          reset(legacy);
+          localStorage.setItem(LEGACY_KEY, JSON.stringify(legacy));
+          found = true;
+        }
+      }
+      reset(state);
+      return found;
+    }
+
+    async function forgetRememberedDetails() {
+      if (forgetting || !state.id) return;
+      const jobId = state.id;
+      forgetting = true;
+      forgetNotice = "Clearing remembered details…";
+      goRemember();
+      let device;
+      try {
+        device = clearDeviceFacts(jobId)
+          ? "Cleared this job’s interview answers in this browser."
+          : "No saved interview answers for this job were found in this browser.";
+      } catch (_) {
+        device = "Could not confirm that all copies in this browser were cleared. Retry after checking browser storage.";
+      }
+      let account;
+      try {
+        const r = await fetch("/api/buzzy/memory", {
+          method: "DELETE", credentials: "same-origin",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jobId }),
+        });
+        if (r.status === 401) {
+          account = "Sign in and retry to clear this job’s account memory.";
+        } else {
+          if (!r.ok) throw new Error("Account request failed");
+          const receipt = await r.json();
+          if (receipt?.ok !== true || !Number.isSafeInteger(receipt.forgotten) || receipt.forgotten < 0)
+            throw new Error("Missing account receipt");
+          account = receipt.forgotten === 0
+            ? "No saved account facts were found for this job."
+            : "Cleared " + receipt.forgotten + " saved account " + (receipt.forgotten === 1 ? "fact." : "facts.");
+        }
+      } catch (_) {
+        account = "Could not confirm that account memory was cleared. You can retry.";
+      } finally {
+        forgetNotice = device + " " + account;
+        forgetting = false;
+        goRemember();
+      }
+    }
+
     function goRemember() {
       const stm = Object.keys(state.answers || {}).length
         ? "<ul>" + QUESTIONS.map((q) => "<li>" + q.prompt.split("—")[0] + ": " + escapeHtml(state.answers[q.id] || "—") + "</li>").join("") + "</ul>"
-        : "<p class='muted'>Nothing for this job yet — we have not asked you anything.</p>";
+        : "<p class='muted'>No interview answers are saved for this job in this browser.</p>";
       const completedJobs = catalog.jobs.filter(jobComplete);
       const acrossJobs = completedJobs.length
-        ? "<ul>" + completedJobs.map((j) => "<li>" + escapeHtml(jobTitle(j)) + "</li>").join("") + "</ul><p class='muted'>This list is on this device. Honcho (the real across-jobs memory) is not wired to this demo.</p>"
+        ? "<ul>" + completedJobs.map((j) => "<li>" + escapeHtml(jobTitle(j)) + "</li>").join("") + "</ul><p class='muted'>This list comes from this browser’s saved jobs.</p>"
         : "<p>Nothing yet across jobs. BeeZilla does not pretend to know you.</p><p class='muted'>Later: short facts you can read, correct, or forget. Not model names, not your wallet.</p>";
       document.getElementById("app").innerHTML =
         "<img class='mascot' src='/buzzy/brand/revision6_expressions_12-content.png' alt='BeeZilla' />" +
         "<h1>What BeeZilla remembers</h1>" +
         "<div class='card'><h2>This job</h2>" + stm + "<p class='muted'>This stays with the paperwork until the job is done.</p></div>" +
         "<div class='card'><h2>Across jobs</h2>" + acrossJobs + "</div>" +
-        "<div class='card'><h2>What is not stored</h2><ul><li>Model names and token counts</li><li>Wallet or payment details</li><li>Full interview dumps forever</li></ul></div>" +
-        "<p class='muted'>Device id (will be your Honcho peer later): " + escapeHtml(catalog.userId || "—") + "</p>" +
-        "<div class='row'><button id='forgetJob' class='secondary'>Forget this job</button><button id='back' class='secondary'>Back</button></div>";
-      document.getElementById("forgetJob").onclick = () => {
-        // BZ-F031: forget propagates to the SERVER memory, not just this
-        // device. The note from the server says exactly what was (and was
-        // not) forgotten — the Library and approved documents stay.
-        const jobId = state.id;
-        if (jobId) {
-          fetch("/api/buzzy/memory", {
-            method: "DELETE",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ jobId: jobId }),
-          }).catch(() => {});
-        }
-        state.answers = {};
-        state.skipped = {};
-        state.q = 0;
-        goRemember();
-      };
+        "<div class='card'><h2>Clear remembered details</h2><p>Clears this job’s interview answers in this browser and asks your account to forget saved facts for this job. Your chat history, Library items, and documents are not deleted.</p></div>" +
+        "<div class='row'><button id='forgetJob' class='secondary'>Clear this job’s remembered details</button><button id='back' class='secondary'>Back</button></div>" +
+        "<p id='forgetStatus' role='status' aria-live='polite'></p>";
+      const forgetButton = document.getElementById("forgetJob");
+      forgetButton.disabled = forgetting || !state.id;
+      forgetButton.onclick = forgetRememberedDetails;
+      document.getElementById("forgetStatus").textContent = forgetNotice || (!state.id ? "No job selected." : "");
       document.getElementById("back").onclick = () => {
         window.location.href = "/buzzy/";
       };
