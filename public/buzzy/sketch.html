@@ -326,6 +326,7 @@
     }
     function undo() {
       if (!editable()) return;
+      finishStroke(); // Undo the current mark, not an older edit underneath it.
       if (!undoStack.length) { setStatus("Nothing to undo."); return; }
       redoStack.push(snapshotJson());
       applySnapshot(undoStack.pop());
@@ -334,6 +335,7 @@
     }
     function redo() {
       if (!editable()) return;
+      finishStroke(); // Newly drawn ink starts a new history branch.
       if (!redoStack.length) { setStatus("Nothing to redo."); return; }
       undoStack.push(snapshotJson());
       applySnapshot(redoStack.pop());
@@ -533,7 +535,6 @@
         }
         return;
       }
-      snapshot();
       draftPointerId = e.pointerId;
       draft = tool === "pen"
         ? { tool: "pen", color: color, width: 3, points: [p] }
@@ -551,6 +552,9 @@
       // Save, page departure, and desktop drain intentionally settle the
       // current pointer without an event. Native events can settle only their own.
       if (!draft || (e && e.pointerId !== draftPointerId) || !hydrated || !ownsPage()) return;
+      // A reference may have arrived while the pen was down. Record Undo in
+      // commit order so discarding this stroke does not discard that image.
+      snapshot();
       draft.id = newId();
       strokes.push(draft);
       draft = null;
@@ -721,6 +725,7 @@
     $("clear").addEventListener("click", function () {
       if (!editable()) return;
       if (!confirm("Clear every mark you drew? (images stay)")) return;
+      finishStroke();
       snapshot();
       strokes = []; redraw();
       changed();
