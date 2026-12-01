@@ -40,6 +40,11 @@
   .img-wrap .handle { position:absolute; right:-6px; bottom:-6px; width:12px; height:12px; background:var(--bz-yellow);
                       border-radius:2px; cursor:nwse-resize; pointer-events:auto; }
   footer { border-top:1px solid var(--bz-line); padding:0.6rem 1rem; display:flex; gap:0.6rem; align-items:center; }
+  .ref-link { position:absolute; bottom:3px; left:3px; padding:.1rem .3rem; line-height:1.2; font-size:.72rem; background:#171717; }
+  .img-wrap:not(.selected):not(.ref-absent) .ref-link { display:none; }
+  .ref-absent { outline:1px dashed #777; }
+  #localRefsBar { padding-top:.35rem; }
+  #localRefsBar[hidden] { display:none; }
   #status { color:var(--bz-muted); font-size:0.8rem; }
   /* The closing brace used to sit at the end of the first declaration, so every rule
      after it (`position:absolute; … display:none`) was dropped: the panel rendered on
@@ -89,6 +94,13 @@
     <span id="savedFlag" role="status" style="font-size:.76rem;align-self:center"></span>
     <button id="shot" title="Download a PNG of the board">Export PNG</button>
     <button id="svg" title="Download the drawing as vector SVG (images are not included)">Export SVG</button>
+  </div>
+  <div id="localRefsBar" class="row" hidden>
+    <span id="localRefsNote" class="hint" role="status"></span>
+    <button id="exportRefs" title="Download the original local reference pixels to a separate file on this device">Download image pack</button>
+    <button id="openRefs" title="Restore missing references to this board from a local .bzrefs file">Open image pack</button>
+    <input id="relinkFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif,image/x-icon" hidden />
+    <input id="refPackFile" type="file" accept=".bzrefs,application/octet-stream" hidden />
   </div>
 </header>
 
@@ -142,6 +154,10 @@
     var color = "#ffd40d";
     var strokes = [];        // {tool, color, width, points:[{x,y}] | x,y,w,h | text}
     var images = [];         // {id,url,x,y,w,h}
+    // Local image bytes stay in this document unless the user explicitly
+    // downloads a portable pack. Never serialize these objects into board JSON.
+    var refFiles = new Map(), retiredRefUrls = new Set(), packBusy = false, refRenderEpoch = 0, relinkTarget = null;
+    var REF_MAGIC = "BZREF1\r\n", REF_MAX_BYTES = 48 * 1024 * 1024, REF_MAX_HEADER = 256 * 1024, REF_MAX_FILES = 256;
     var selected = null;
     // Undo is a stack of board snapshots, not a pile of per-tool inverses: strokes,
     // images and their positions are one document, so one snapshot restores all of it.
@@ -174,6 +190,7 @@
       $("save").textContent = hydrated ? "Save" : "Retry load";
       $("saveCopy").hidden = !saveConflict;
       $("saveCopy").disabled = disabled || copyBusy;
+      refreshRefBar();
     }
     function setSaved(text, ok) {
       if (!ownsPage()) return;
@@ -612,6 +629,186 @@
     canvas.addEventListener("pointercancel", finishStroke);
 
     // ── images: drop, paste, move, resize ─────────────────────────────
+    function addLocalFile(file, at) {
+      var url = URL.createObjectURL(file);
+      if (url.startsWith("blob:")) refFiles.set(url, { file: file, live: url });
+      addImage(url, at);
+    }
+    function releaseOldRef(url) {
+      if (!url) return;
+      if (pendingBoardCaptures.size) retiredRefUrls.add(url);
+      else URL.revokeObjectURL(url);
+    }
+    function releaseRetiredRefs() {
+      if (pendingBoardCaptures.size) return;
+      retiredRefUrls.forEach(function(url) { URL.revokeObjectURL(url); }); retiredRefUrls.clear();
+    }
+    stage.setAttribute("data-bz-before-remove", "");
+    stage.addEventListener("bz:before-remove", function() {
+      // Release replacement handles on committed discard, never on a cancelled
+      // departure. The original drop URL is also the saved key: leave it alive
+      // for Back within this document, exactly as before; real unload expires it.
+      retireBoardCaptures(); relinkTarget = null;
+      refFiles.forEach(function(row,key) { if (row.live !== key) releaseOldRef(row.live); });
+      refFiles.clear(); releaseRetiredRefs();
+    });
+    function liveImageUrl(key) {
+      var row = refFiles.get(key); return row ? row.live : key;
+    }
+    function localRefKeys() {
+      return Array.from(new Set(images.map(function(im) { return im.url; }).filter(function(url) {
+        return typeof url === "string" && url.startsWith("blob:");
+      })));
+    }
+    function refreshRefBar() {
+      var keys = localRefKeys(), missing = keys.filter(function(k) { return !refFiles.has(k); }).length;
+      $("localRefsBar").hidden = !keys.length;
+      if (!keys.length) return;
+      $("localRefsNote").textContent = missing
+        ? missing + " local image reference" + (missing === 1 ? " is" : "s are") + " not attached in this visit. Open a matching pack or choose the original at its position."
+        : "The project saves image positions, not dropped or pasted pixels. Download a separate image pack before leaving.";
+      var disabled = !hydrated || leaving || Boolean(desktopLease) || copyBusy || packBusy;
+      $("exportRefs").disabled = disabled; $("openRefs").disabled = disabled;
+    }
+    function packRaster(type) { return typeof type === "string" && /^image\/(png|jpeg|gif|webp|bmp|avif|x-icon|vnd\.microsoft\.icon)$/i.test(type); }
+    async function refHash(blob) {
+      var bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+      return Array.from(bytes, function(v) { return v.toString(16).padStart(2, "0"); }).join("");
+    }
+    function verifyLocalRaster(live) {
+      return new Promise(function(resolve,reject) {
+        var decoder = new Image(), timer = setTimeout(function(){finish(false);},BOARD_IMAGE_LOAD_TIMEOUT_MS);
+        function finish(ok) {
+          clearTimeout(timer); decoder.onload = decoder.onerror = null;
+          if (ok) resolve(); else reject(Error("This file could not be read as an image."));
+        }
+        decoder.onload=function(){finish(decoder.naturalWidth > 0 && decoder.naturalHeight > 0);};
+        decoder.onerror=function(){finish(false);}; decoder.src=live;
+      });
+    }
+    function sameRefs(keys) { return JSON.stringify(localRefKeys()) === JSON.stringify(keys); }
+    // Layout and attachments are independent: this explicit download contains
+    // only local raster bytes, never arbitrary URLs, account state or a board.
+    // Never fetch a network URL here or quietly upload local files to a job.
+    $("exportRefs").addEventListener("click", async function() {
+      if (!editable() || packBusy || copyBusy) return;
+      var keys = localRefKeys(), epoch = refRenderEpoch, boundJob = jobId;
+      if (!keys.length) return;
+      packBusy = true; refreshRefBar();
+      try {
+        if (keys.length > REF_MAX_FILES || keys.some(function(k){return k.length > 2048;})) throw Error("Too many or unsupported local reference identifiers; no pack was created.");
+        var imgs = [], total = 0;
+        for (var key of keys) {
+          var held = refFiles.get(key), blob;
+          if (held) blob = held.file;
+          else {
+            // A soft route change can preserve the original Blob registry in
+            // this tab even after this editor was discarded. Only a real
+            // blob: key may be looked up, never a network URL or redirect.
+            if (new URL(key).protocol !== "blob:") throw Error("Not a browser-local reference.");
+            try {
+              var local = await fetch(key, {credentials:"omit",redirect:"error"});
+              if (!local.ok) throw Error();
+              if (Number(local.headers.get("content-length")) > REF_MAX_BYTES - total)
+                throw Error("The combined images exceed the 48 MiB pack limit.");
+              blob = await local.blob();
+            } catch(err) { throw Error(err && err.message && err.message.includes("48 MiB") ? err.message :
+              "An original is no longer available in this tab. Open an existing image pack, or choose the original file at its position."); }
+          }
+          total += blob.size;
+          if (total > REF_MAX_BYTES) throw Error("The combined images exceed the 48 MiB pack limit.");
+          imgs.push(blob);
+        }
+        if (imgs.some(function(b){ return !b.size || !packRaster(b.type); }))
+          throw Error("This pack supports PNG, JPEG, GIF, WebP, BMP, AVIF and ICO images. No files were exported.");
+        var rows = [];
+        for (var i=0; i<keys.length; i++)
+          rows.push({key:keys[i], type:imgs[i].type, size:imgs[i].size, sha256:await refHash(imgs[i])});
+        var manifest = new TextEncoder().encode(JSON.stringify(rows));
+        if (manifest.length > REF_MAX_HEADER) throw Error("Image pack manifest is too large.");
+        if (!editable() || !sameRefs(keys) || epoch !== refRenderEpoch || jobId !== boundJob) return;
+        var size = new Uint8Array(4); new DataView(size.buffer).setUint32(0,manifest.length);
+        var out = new Blob([REF_MAGIC, size, manifest].concat(imgs), {type:"application/octet-stream"});
+        var a = document.createElement("a"), link = URL.createObjectURL(out);
+        try { a.href = link; a.download = "beezilla-sketch-images-" + Date.now() + ".bzrefs"; a.click(); }
+        finally { setTimeout(function(){ URL.revokeObjectURL(link); }, 60000); }
+        setStatus("Image pack download requested. Keep it with this project's board. Nothing was uploaded.");
+      } catch(err) { if (currentPage()) setStatus("Could not export local images: " + (err.message || "Try again.")); }
+      finally { packBusy = false; if (ownsPage()) refreshRefBar(); }
+    });
+    $("openRefs").addEventListener("click", function() {
+      if (!editable() || packBusy || copyBusy || !localRefKeys().length) return;
+      $("refPackFile").click();
+    });
+    $("refPackFile").addEventListener("change", async function() {
+      var input = $("refPackFile"), pack = input.files && input.files[0];
+      input.value = "";
+      if (!pack || !editable() || packBusy || copyBusy) return;
+      var keys = localRefKeys(), allowed = new Set(keys), staged = [], epoch = refRenderEpoch, boundJob = jobId;
+      if (!keys.length) return;
+      packBusy = true; refreshRefBar();
+      try {
+        if (pack.size < 13 || pack.size > REF_MAX_BYTES + REF_MAX_HEADER + 12)
+          throw Error("Not a supported image pack, or file exceeds 48 MiB of images.");
+        var intro = await pack.slice(0,12).arrayBuffer();
+        if (new TextDecoder().decode(new Uint8Array(intro,0,8)) !== REF_MAGIC)
+          throw Error("This is not a BeeZilla image pack.");
+        var header = new DataView(intro).getUint32(8);
+        if (!header || header > REF_MAX_HEADER || 12 + header > pack.size) throw Error("Invalid image pack header.");
+        var rows = JSON.parse(await pack.slice(12,12+header).text());
+        if (!Array.isArray(rows) || !rows.length || rows.length > REF_MAX_FILES) throw Error("Invalid image list.");
+        var offset = 12 + header, seen = new Set(), matched = [], payload = 0;
+        for (var row of rows) {
+          if (!row || typeof row.key !== "string" || !row.key.startsWith("blob:") || row.key.length > 2048 || seen.has(row.key) ||
+              !Number.isSafeInteger(row.size) || row.size <= 0 || !packRaster(row.type) ||
+              typeof row.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(row.sha256) || row.size > pack.size - offset)
+            throw Error("Invalid image entry.");
+          seen.add(row.key); payload += row.size;
+          if (payload > REF_MAX_BYTES) throw Error("Image pack exceeds its byte limit.");
+          // An older board can still use a subset of its original pack.
+          if (allowed.has(row.key)) matched.push({key:row.key, hash:row.sha256, blob:pack.slice(offset,offset+row.size,row.type)});
+          offset += row.size;
+        }
+        if (offset !== pack.size || !matched.length) throw Error("No matching images or invalid trailing bytes. Choose this board's pack.");
+        for (var item of matched) if (await refHash(item.blob) !== item.hash) throw Error("An image checksum does not match; no changes were made.");
+        if (!editable() || !sameRefs(keys) || epoch !== refRenderEpoch || jobId !== boundJob) return;
+        for (var item of matched) {
+          var live = URL.createObjectURL(item.blob);
+          staged.push({ key:item.key, file:item.blob, live:live });
+          await verifyLocalRaster(live);
+          if (!editable() || !sameRefs(keys) || epoch !== refRenderEpoch || jobId !== boundJob) return;
+        }
+        for (var row of staged) {
+          var old = refFiles.get(row.key);
+          if (old && old.live !== row.key) releaseOldRef(old.live);
+          refFiles.set(row.key, {file:row.file,live:row.live});
+        }
+        var restored=staged.length; staged=[]; renderImages();
+        setStatus(restored + " local image reference" + (restored === 1 ? " restored" : "s restored") + " for this visit. The project was not changed.");
+      } catch(err) { if (currentPage()) setStatus("Could not open image pack: " + (err.message || "Try again.")); }
+      finally { staged.forEach(function(row){ URL.revokeObjectURL(row.live); }); packBusy = false; if (ownsPage()) refreshRefBar(); }
+    });
+    $("relinkFile").addEventListener("change", async function() {
+      var input = $("relinkFile"), file = input.files && input.files[0], target = relinkTarget;
+      input.value = ""; relinkTarget = null;
+      if (!file || !target || !editable() || packBusy || copyBusy || target.epoch !== refRenderEpoch || target.job !== jobId ||
+          localRefKeys().indexOf(target.key) < 0) return;
+      if (!file.size || file.size > REF_MAX_BYTES || !packRaster(file.type)) {
+        setStatus("Choose a supported raster image up to 48 MiB. Nothing was changed."); return;
+      }
+      packBusy = true; refreshRefBar();
+      var live = null;
+      try {
+        live = URL.createObjectURL(file);
+        // A file selected by the user is not proof that it is a decodable image.
+        await verifyLocalRaster(live);
+        if (!editable() || target.epoch !== refRenderEpoch || target.job !== jobId || localRefKeys().indexOf(target.key) < 0) return;
+        var old = refFiles.get(target.key); if (old && old.live !== target.key) releaseOldRef(old.live);
+        refFiles.set(target.key, {file:file,live:live}); live = null; renderImages();
+        setStatus("Chosen image reattached in place for this visit. Download an image pack to reopen it later.");
+      } catch(err) { if (currentPage()) setStatus("Could not reattach: " + (err.message || "Try again.")); }
+      finally { if (live) URL.revokeObjectURL(live); packBusy = false; if (ownsPage()) refreshRefBar(); }
+    });
     function addImage(url, at) {
       if (!editable()) return;
       var w = 240, h = 160;
@@ -633,6 +830,7 @@
       changed();
     }
     function renderImages() {
+      refreshRefBar();
       layers.innerHTML = "";
       images.forEach(function (im) {
         var wrap = document.createElement("div");
@@ -643,14 +841,28 @@
         wrap.style.height = im.h + "px";
         wrap.setAttribute("data-id", typeof im.id === "string" || typeof im.id === "number" ? im.id : "");
         var img = document.createElement("img");
-        img.src = im.url;
+        img.src = liveImageUrl(im.url);
         img.alt = "";
         var handle = document.createElement("div");
         handle.className = "handle";
         wrap.appendChild(img);
         wrap.appendChild(handle);
+        var relink = null;
+        if (im.url.startsWith("blob:")) {
+          var attached = refFiles.has(im.url);
+          relink = document.createElement("button"); relink.type = "button"; relink.className = "ref-link";
+          relink.textContent = attached ? "Change local image" : "Choose original";
+          relink.title = "Choose the original file for this reference in your board. Its positions stay unchanged. Nothing is uploaded.";
+          if (!attached) wrap.className += " ref-absent";
+          relink.addEventListener("click", function(e) {
+            e.stopPropagation();
+            if (!editable() || packBusy || copyBusy || !wrap.isConnected || images.indexOf(im) < 0) return;
+            relinkTarget = {key:im.url, epoch:refRenderEpoch, job:jobId}; $("relinkFile").click();
+          });
+          wrap.appendChild(relink);
+        }
         wrap.addEventListener("pointerdown", function (e) {
-          if (tool !== "select" || !editable() || !wrap.isConnected || images.indexOf(im) < 0) return;
+          if (e.target === relink || tool !== "select" || !editable() || !wrap.isConnected || images.indexOf(im) < 0) return;
           e.stopPropagation();
           if (drag || draft) return;
           selected = im;
@@ -707,8 +919,7 @@
       var at = pt(e);
       for (const f of e.dataTransfer.files) {
         if (!f.type.startsWith("image/")) continue;
-        var url = URL.createObjectURL(f);
-        addImage(url, at);
+        addLocalFile(f, at);
       }
     });
     window.addEventListener("paste", function (e) {
@@ -717,7 +928,7 @@
       for (const it of items) {
         if (it.type.indexOf("image") === 0) {
           var f = it.getAsFile();
-          if (f) addImage(URL.createObjectURL(f), { x: 40 + images.length * 20, y: 40 + images.length * 20 });
+          if (f) addLocalFile(f, { x: 40 + images.length * 20, y: 40 + images.length * 20 });
         }
       }
     });
@@ -781,6 +992,7 @@
     // ── flatten the board for the model ───────────────────────────────
     function ownsBoardCapture(generation) { return generation === boardCaptureGeneration && editable(); }
     function retireBoardCaptures() {
+      refRenderEpoch++;
       boardCaptureGeneration++;
       if (pendingBoardCaptures.size && statusEl.textContent === "Creating — flattening the board…") {
         setStatus("Board capture stopped.");
@@ -817,14 +1029,14 @@
             img.onerror = function () {
               failed(new Error("A board image could not be loaded. Re-add it or remove it, then try again."));
             };
-            img.src = im.url;
+            img.src = liveImageUrl(im.url);
           });
         });
         Promise.all(pending).then(resolve, reject);
       });
       return ready.finally(function () {
         clearTimeout(timer);
-        pendingBoardCaptures.delete(cancel);
+        pendingBoardCaptures.delete(cancel); releaseRetiredRefs();
         decoders.forEach(function (img) { img.onload = img.onerror = null; });
       }).then(function (layers) {
         // Promise.all retains board order: a slow background cannot cover a
