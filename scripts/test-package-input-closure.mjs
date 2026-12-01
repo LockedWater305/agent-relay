@@ -282,3 +282,19 @@ test("PGlite payload copy failure propagates", t => {
   const f=payloadFixture(t);for(const name of PGLITE_PAYLOADS)write(join(f.modules,name),name);
   t.mock.method(fs,"copyFileSync",()=>{throw new Error("synthetic payload copy failure");});assert.throws(()=>ensurePgliteAssets(f.app),/synthetic payload copy failure/);
 });
+
+for(const name of PGLITE_PAYLOADS) {
+  test(`empty staged ${name} fails without overwriting it from a nonempty fallback`,t=>{
+    const f=payloadFixture(t);
+    for(const other of PGLITE_PAYLOADS)write(join(f.modules,other),"nonempty fixture");
+    write(join(f.libs,name),"");
+    assert.throws(()=>ensurePgliteAssets(f.app),error=>error.message.includes("empty")&&error.message.includes(name));
+    assert.equal(fs.statSync(join(f.libs,name)).size,0);
+  });
+  test(`empty fallback ${name} fails before copying an unusable payload`,t=>{
+    const f=payloadFixture(t);
+    for(const other of PGLITE_PAYLOADS)write(join(f.modules,other),other===name?"":"nonempty fixture");
+    assert.throws(()=>ensurePgliteAssets(f.app),error=>error.message.includes("empty")&&error.message.includes(name));
+    assert.equal(fs.existsSync(join(f.libs,name)),false);
+  });
+}

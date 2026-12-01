@@ -102,10 +102,12 @@ function entryExists(file) {
   }
 }
 
-function regularFile(file) {
-  try { return fs.lstatSync(file).isFile(); }
-  catch (error) {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+function regularFileSize(file) {
+  try {
+    const stat = fs.lstatSync(file);
+    return stat.isFile() ? stat.size : null;
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
     throw error;
   }
 }
@@ -118,10 +120,16 @@ export function ensurePgliteAssets(app) {
     const target = join(libraries, name);
     if (!entryExists(target)) {
       const input = join(source, name);
-      if (!regularFile(input)) throw new Error(`missing required PGlite payload: ${name}`);
+      const size = regularFileSize(input);
+      if (size === null) throw new Error(`missing required PGlite payload: ${name}`);
+      if (size === 0) throw new Error(`empty fallback PGlite payload: ${name}`);
       fs.mkdirSync(libraries, { recursive: true });
       fs.copyFileSync(input, target);
     }
-    if (!regularFile(target)) throw new Error(`PGlite payload is not a regular file: ${name}`);
+    // The launcher never replaces an existing target. Zero bytes cannot boot
+    // Postgres even when a good fallback exists elsewhere in the install.
+    const size = regularFileSize(target);
+    if (size === null) throw new Error(`PGlite payload is not a regular file: ${name}`);
+    if (size === 0) throw new Error(`empty staged PGlite payload: ${name}`);
   }
 }
