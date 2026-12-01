@@ -85,6 +85,7 @@
     <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
     <button id="clear">Clear drawing</button>
     <button id="save">Save</button>
+    <button id="saveCopy" hidden>Save my version as a separate project</button>
     <span id="savedFlag" role="status" style="font-size:.76rem;align-self:center"></span>
     <button id="shot" title="Download a PNG of the board">Export PNG</button>
     <button id="svg" title="Download the drawing as vector SVG (images are not included)">Export SVG</button>
@@ -152,6 +153,9 @@
     var boardCaptureGeneration = 0, pendingBoardCaptures = new Set();
     var BOARD_IMAGE_LOAD_TIMEOUT_MS = 10000;
     var revision = 0, savedRevision = 0, saveTimer = null, pendingSave = null;
+    var baseVersion = jobId ? undefined : null, uncertainBoards = [], saveConflict = false;
+    var copyBusy = false, copyId = null, copyCreated = false, copyCreateAttempted = false, copyUncertain = null;
+    var conflictMessage = "Not saved: another editor changed this board. Save your version as a separate project.";
     var toolButtons = Array.prototype.slice.call(document.querySelectorAll("[data-tool]"));
     function ownsPage() { return stage.isConnected && document.getElementById("stage") === stage; }
     function currentPage() {
@@ -168,6 +172,8 @@
       $("regionApply").disabled = disabled || regionBusy;
       $("save").disabled = loading || leaving || Boolean(desktopLease);
       $("save").textContent = hydrated ? "Save" : "Retry load";
+      $("saveCopy").hidden = !saveConflict;
+      $("saveCopy").disabled = disabled || copyBusy;
     }
     function setSaved(text, ok) {
       if (!ownsPage()) return;
@@ -199,6 +205,7 @@
       redoStack.length = 0;
     }
     function setPendingSaveStatus(text) {
+      if (saveConflict) { setSaved(conflictMessage, false); return; }
       if (!initialJobId && savedRevision === 0) {
         // Until the first board write is confirmed, recommend remaining on the
         // board. This is guidance only: do not intercept navigation or writes.
@@ -212,36 +219,70 @@
       autoSave();
     }
     function autoSave() {
-      if (!hydrated || !ownsPage() || leaving) return;
+      if (!hydrated || !ownsPage() || leaving || saveConflict) return;
       clearTimeout(saveTimer);
       saveTimer = setTimeout(function () { flushSave(); }, 1200);
+    }
+    function recognizedVersion(value) { return value === null || typeof value === "string" && /^[a-f0-9]{64}$/.test(value); }
+    function normalized(board) {
+      return JSON.stringify(board, function (_key, item) {
+        return item && typeof item === "object" && !Array.isArray(item)
+          ? Object.fromEntries(Object.keys(item).sort().map(function (k) { return [k, item[k]]; })) : item;
+      });
+    }
+    function sendBoard(id, boardText, fromVersion) {
+      var payload = { action: "save", jobId: id, board: JSON.parse(boardText) };
+      if (fromVersion !== undefined) payload.baseVersion = fromVersion;
+      var encoded = JSON.stringify(payload);
+      return fetch("/api/buzzy/art", {
+        method: "POST", credentials: "same-origin", keepalive: true,
+        headers: { "content-type": "application/json" }, body: encoded,
+      }).then(function (r) {
+        return r.json().then(function (d) {
+          if (r.status === 409 && d && d.code === "board_conflict" && recognizedVersion(d.boardVersion) &&
+              Object.prototype.hasOwnProperty.call(d, "board")) return { conflict: d };
+          if (!r.ok || !d || d.ok !== true || d.saved !== true) throw new Error("Save was not confirmed.");
+          return d;
+        });
+      });
     }
     // One immutable snapshot per request. A response acknowledges only that
     // revision, never edits completed while the request was pending.
     function flushSave() {
       clearTimeout(saveTimer);
-      if (!hydrated || !ownsPage()) return Promise.resolve(false);
+      if (!hydrated || !ownsPage() || saveConflict) return Promise.resolve(false);
       if (pendingSave) return pendingSave.then(function (ok) { return ok ? flushSave() : false; });
       if (savedRevision === revision) return Promise.resolve(true);
-      var submittedRevision = revision, board = JSON.stringify(boardJson());
+      var submittedRevision = revision, board = JSON.stringify(boardJson()), attempted = false;
       setPendingSaveStatus("Saving…");
-      pendingSave = ensureJob().then(function (id) {
+      pendingSave = ensureJob().then(async function (id) {
         if (!ownsPage()) throw new Error("Board is no longer open.");
-        return fetch("/api/buzzy/art", {
-          method: "POST", credentials: "same-origin", keepalive: true,
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "save", jobId: id, board: JSON.parse(board) }),
-        });
-      }).then(function (r) {
-        if (!r.ok) throw new Error("Save failed.");
-        return r.json();
-      }).then(function (d) {
-        if (!d || d.ok !== true || d.saved !== true) throw new Error("Save was not confirmed.");
+        attempted = true;
+        var d = await sendBoard(id, board, baseVersion);
+        if (d.conflict) {
+          // If an ACK was lost, only adopt an exact snapshot this editor really
+          // sent. Never merge, overwrite, or adopt an unrelated writer's content.
+          var remote = normalized(d.conflict.board);
+          if (uncertainBoards.some(function (prior) { return normalized(JSON.parse(prior)) === remote; })) {
+            d = await sendBoard(id, board, d.conflict.boardVersion);
+          }
+        }
+        if (d.conflict) {
+          saveConflict = true; enableControls(); setSaved(conflictMessage, false); setStatus(conflictMessage);
+          return false;
+        }
+        baseVersion = recognizedVersion(d.boardVersion) ? d.boardVersion : undefined;
+        uncertainBoards = [];
         savedRevision = submittedRevision;
         if (revision === savedRevision) setSaved("Saved to project", true);
         else setSaved("Unsaved changes", false);
         return true;
       }).catch(function () {
+        // Keep at most four immutable snapshots when a request might have
+        // committed. Beyond that, fail closed and offer a separate project.
+        if (attempted && uncertainBoards.indexOf(board) < 0) {
+          uncertainBoards.push(board); if (uncertainBoards.length > 4) uncertainBoards.shift();
+        }
         setSaved("Not saved. Use Save to retry; keep this board open.", false);
         return false;
       }).then(function (ok) {
@@ -255,7 +296,7 @@
     // draft mounted for retry; cancelling navigation releases the same owner.
     stage.setAttribute("data-bz-before-leave", "");
     stage.bzBeforeLeave = function () {
-      if (desktopLease || window.__bzDesktopDocumentLease) return Promise.resolve(false);
+      if (desktopLease || window.__bzDesktopDocumentLease || copyBusy) return Promise.resolve(false);
       finishStroke();
       finishImageDrag();
       leaving = true;
@@ -264,7 +305,7 @@
       clearTimeout(saveTimer);
       if (!hydrated || revision === savedRevision && !pendingSave) return Promise.resolve(true);
       return flushSave().then(function (ok) {
-        if (!ok) setStatus("Could not save. Your changes are still here; use Save, then try leaving again.");
+        if (!ok) setStatus(saveConflict ? conflictMessage : "Could not save. Your changes are still here; use Save, then try leaving again.");
         return ok;
       });
     };
@@ -273,7 +314,7 @@
     // nonce; the shell cannot release a desktop lease or read arbitrary state.
     stage.bzDesktopSketch = Object.freeze({
       begin: function (nonce) {
-        if (!currentPage() || desktopLease && desktopLease !== nonce) throw new Error("Sketch owner changed.");
+        if (!currentPage() || copyBusy || desktopLease && desktopLease !== nonce) throw new Error("Sketch owner changed or a copy is being saved.");
         finishStroke(); finishImageDrag();
         desktopLease = nonce;
         retireBoardCaptures();
@@ -842,6 +883,51 @@
       });
     });
 
+    $("saveCopy").addEventListener("click", async function () {
+      if (!saveConflict || copyBusy || !editable()) return;
+      finishStroke(); finishImageDrag();
+      var copiedRevision = revision, snapshotText = JSON.stringify(boardJson()), sourceId = jobId, triedWrite = false;
+      copyBusy = true; enableControls();
+      try {
+        if (!copyId) copyId = freshJobId();
+        if (!copyCreated && copyCreateAttempted) {
+          // A lost creation acknowledgement must not upsert an empty object on
+          // top of a project the other request really did create.
+          var check = await fetch("/api/buzzy/art?job=" + encodeURIComponent(copyId), { credentials: "same-origin" });
+          if (check.ok) copyCreated = true;
+          else if (check.status !== 404) throw new Error("Could not verify the copy project.");
+        }
+        if (!copyCreated) {
+          copyCreateAttempted = true;
+          var created = await requestJob(copyId);
+          if (!created.ok) throw new Error("Copy project not created.");
+          copyCreated = true;
+        }
+        // Reuse the new ID on a lost ACK; never write back to the contested source.
+        triedWrite = true;
+        var saved = await sendBoard(copyId, snapshotText, null);
+        if (saved.conflict && copyUncertain && normalized(saved.conflict.board) === normalized(JSON.parse(copyUncertain))) {
+          saved = await sendBoard(copyId, snapshotText, saved.conflict.boardVersion);
+        }
+        if (saved.conflict) {
+          triedWrite = false; copyId = null; copyCreated = false; copyCreateAttempted = false; copyUncertain = null;
+          throw new Error("The separate project also changed. A retry will use a fresh project.");
+        }
+        if (!currentPage() || jobId !== sourceId) return;
+        jobId = copyId; initialJobId = copyId; useSavedBoardAddress(jobId);
+        baseVersion = recognizedVersion(saved.boardVersion) ? saved.boardVersion : undefined;
+        saveConflict = false; uncertainBoards = []; copyId = null; copyCreated = false; copyCreateAttempted = false; copyUncertain = null;
+        savedRevision = copiedRevision;
+        titleEl.textContent = "Sketch board"; document.title = "Sketch board — BeeZilla Sketch";
+        setStatus("Your version was saved as a separate project. The original was not changed.");
+        if (revision === savedRevision) setSaved("Saved to separate project", true);
+        else { setPendingSaveStatus("Unsaved changes"); autoSave(); }
+      } catch (_) {
+        if (triedWrite) copyUncertain = snapshotText;
+        setSaved("Copy not confirmed. Your edits are still here; retry the separate project.", false);
+      } finally { copyBusy = false; if (ownsPage()) enableControls(); }
+    });
+
     // The drawing is already vectors — {tool, colour, width, points} — so an SVG
     // export is a serialiser, not a re-render. Images stay out on purpose: they are
     // bitmaps, and inlining them would produce a big file that is not scalable anyway.
@@ -1111,6 +1197,7 @@
           if (!currentPage() || requestedJob !== jobId) return;
           if (!d || d.ok !== true || !Object.prototype.hasOwnProperty.call(d, "board") || !validBoard(d.board) ||
               !Array.isArray(d.images) || !d.images.every(function (im) { return im && typeof im.url === "string"; })) throw new Error("Invalid board response.");
+          baseVersion = recognizedVersion(d.boardVersion) ? d.boardVersion : undefined;
           strokes = d.board ? d.board.strokes : [];
           images = d.board ? d.board.images : [];
           if (d.images.length) {
@@ -1148,6 +1235,18 @@
       history.replaceState({}, "", "/buzzy/sketch?job=" + encodeURIComponent(id));
       window.BeeZillaShell?.syncMountedAddress?.();
     }
+    function freshJobId() {
+      // Two separately opened editors must not upsert into the same millisecond ID.
+      var random = new Uint32Array(4);
+      crypto.getRandomValues(random);
+      return "job_art_" + Array.from(random, function (n) { return n.toString(16).padStart(8, "0"); }).join("");
+    }
+    function requestJob(id) {
+      return fetch("/api/buzzy/jobs", {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: id, title: "Sketch board", status: "In progress", data: {} }),
+      });
+    }
     function ensureJob() {
       if (!ownsPage() || !hydrated) return Promise.reject(new Error("Board is not ready."));
       if (jobId) {
@@ -1155,13 +1254,10 @@
         return Promise.resolve(jobId);
       }
       if (jobPromise) return jobPromise;
-      var id = "job_art_" + Date.now().toString(36);
+      var id = freshJobId();
       // POST /api/buzzy/jobs is the upsert (a PUT to /jobs/<id> is a 404 — the
       // route does not exist, and a board with nowhere to land orphans its render).
-      jobPromise = fetch("/api/buzzy/jobs", {
-        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: id, title: "Sketch board", status: "In progress", data: {} }),
-      }).then(function (r) {
+      jobPromise = requestJob(id).then(function (r) {
         if (!r.ok) throw new Error("could not open a board");
         var active = currentPage();
         jobId = id;
