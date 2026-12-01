@@ -3,6 +3,7 @@
 // disposable SQLite (explicit PostgreSQL interval/cast adapter). DOM/auth/H3,
 // history compaction and model refusal are synthetic. No provider/network/media.
 // BZ_EMBEDDED_ROOT selects a frozen baseline; real PGlite/native are separate.
+import { eventEndings, eventWire, writeEventBytes } from './sse-framing-fixtures.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -195,6 +196,23 @@ for(const data of [{reply:'wrong session',sessionId:'sess_a'}, {reply:'wrong job
  const u=ui(async url=>url.endsWith('sessions')?response(selected()):response(data));u.page.send();await tick();assert.match(u.page.texts().at(-1),/turn failed/);assert.equal(u.storage.get('bz_session_id'),'sess_a');u.page.send('next');await tick();assert.deepEqual(u.calls.filter(r=>r.url.endsWith('sessions')).map(r=>r.body),[{jobId:'job_b'},{jobId:'job_b'}]);
 });
 function stream(){let c,cancelled=0;const body=new ReadableStream({start(controller){c=controller;},cancel(){cancelled++;}});return {response:new Response(body,{headers:{'content-type':'text/event-stream'}}),frame:(event,data)=>{try{c.enqueue(new TextEncoder().encode('event: '+event+'\ndata: '+JSON.stringify(data)+'\n\n'));}catch{}},close:()=>{try{c.close();}catch{}},cancelled:()=>cancelled};}
+for(const [line,ends] of eventEndings)for(const bytewise of [false,true]){
+ test('SSE framing: embedded '+line+(bytewise?' byte-by-byte':' in one chunk')+' paints non-ASCII text before the final reply',async()=>{
+  let c;const body=new ReadableStream({start(x){c=x;}});
+  const u=ui(async url=>url.endsWith('sessions')?response(selected()):new Response(body,{headers:{'content-type':'text/event-stream'}}));
+  u.page.send('question');await tick();
+  await writeEventBytes(b=>c.enqueue(b),eventWire('text',{t:'東京 🐝'},ends),bytewise);
+  await tick();assert.equal(u.page.texts().at(-1),'東京 🐝');
+  await writeEventBytes(b=>c.enqueue(b),eventWire('done',{ok:true,reply:'Finished 🐝',sessionId:'sess_b',jobId:'job_b'},ends),bytewise);
+  c.close();await tick();assert.equal(u.page.texts().at(-1),'Finished 🐝');
+  assert.equal(u.page.button.disabled,false);assert.equal(u.calls.length,2);assert.equal(u.storage.get('bz_session_id'),'sess_a');
+ });
+}
+for(const ending of ['\n','\r','\r\n'])test('SSE framing: an EOF without the blank line does not falsely accept embedded done '+JSON.stringify(ending),async()=>{
+ const u=ui(async url=>url.endsWith('sessions')?response(selected()):new Response('event: done'+ending+'data: {"reply":"should not paint"}'+ending,{headers:{'content-type':'text/event-stream'}}));
+ u.page.send('test');await tick();assert.match(u.page.texts().at(-1),/ended without a reply/);assert.equal(u.page.button.disabled,false);
+});
+
 test('matching live stream keeps stage, text and artifact behavior without Talk writes',async()=>{
  const s=stream(),u=ui(async url=>url.endsWith('sessions')?response(selected()):s.response);u.page.send();await tick();s.frame('stage',{label:'Reading'});s.frame('tool',{state:'running',name:'read_context'});s.frame('text',{t:'partial'});await tick();assert.equal(u.page.texts().at(-1),'partial');assert.match(u.page.stage.textContent,/read context/);s.frame('done',{reply:'final',jobId:'job_b',sessionId:'sess_b',artifacts:[{name:'Synthetic metadata',url:'/api/buzzy/assets/1',bytes:4}]});s.close();await tick();assert.equal(u.page.log.children[1].textContent,'final');assert.equal(u.page.log.children.length,3);assert.equal(u.storage.get('bz_session_id'),'sess_a');assert.equal(u.page.button.disabled,false);
 });

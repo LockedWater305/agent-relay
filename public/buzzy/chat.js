@@ -237,7 +237,7 @@
           }
         } else {
           op.reader = res.body.getReader();
-          var dec = new TextDecoder(), buf = "", finalData = null;
+          var dec = new TextDecoder(), buf = "", lastWasCR = false, finalData = null;
           function frame(f) {
             var ev = "message", lines = [];
             f.split("\n").forEach(function (line) {
@@ -258,7 +258,14 @@
             var r = await op.reader.read();
             if (!current(op)) return;
             if (r.done) break;
-            buf += dec.decode(r.value, { stream: true });
+            var chunk = dec.decode(r.value, { stream: true });
+            if (chunk) {
+              // SSE accepts CR, LF or CRLF. A split CRLF is one newline, even if
+              // an empty chunk arrived between its bytes. Do not synthesize EOF frames.
+              if (lastWasCR && chunk[0] === "\n") chunk = chunk.slice(1);
+              lastWasCR = chunk.endsWith("\r");
+              buf += chunk.replace(/\r\n?/g, "\n");
+            }
             var i;
             while ((i = buf.indexOf("\n\n")) !== -1) { frame(buf.slice(0, i)); buf = buf.slice(i + 2); }
           }

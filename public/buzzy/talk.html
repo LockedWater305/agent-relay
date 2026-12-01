@@ -5390,7 +5390,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
         var reader = res.body.getReader();
         var dec = new TextDecoder();
-        var buf = "";
+        var buf = "", lastWasCR = false;
         var finalData = null;
 
         function handleFrame(frame) {
@@ -5463,7 +5463,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               if (!finalData) throw new Error("The voice turn ended without a reply.");
               return finalData;
             }
-            buf += dec.decode(r.value, { stream: true });
+            var chunk = dec.decode(r.value, { stream: true });
+            if (chunk) {
+              // SSE accepts CR, LF or CRLF. A split CRLF is one newline, even if
+              // an empty chunk arrived between its bytes. Do not synthesize EOF frames.
+              if (lastWasCR && chunk[0] === "\n") chunk = chunk.slice(1);
+              lastWasCR = chunk.endsWith("\r");
+              buf += chunk.replace(/\r\n?/g, "\n");
+            }
             var idx;
             while ((idx = buf.indexOf("\n\n")) !== -1) {
               var frame = buf.slice(0, idx);
@@ -5510,7 +5517,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
         var reader = res.body.getReader();
         var dec = new TextDecoder();
-        var buf = "";
+        var buf = "", lastWasCR = false;
         var finalData = null;
 
         function handleFrame(frame) {
@@ -5552,7 +5559,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               if (!finalData) throw new Error("The turn ended without a reply.");
               return finalData;
             }
-            buf += dec.decode(r.value, { stream: true });
+            var chunk = dec.decode(r.value, { stream: true });
+            if (chunk) {
+              // SSE accepts CR, LF or CRLF. A split CRLF is one newline, even if
+              // an empty chunk arrived between its bytes. Do not synthesize EOF frames.
+              if (lastWasCR && chunk[0] === "\n") chunk = chunk.slice(1);
+              lastWasCR = chunk.endsWith("\r");
+              buf += chunk.replace(/\r\n?/g, "\n");
+            }
             var idx;
             while ((idx = buf.indexOf("\n\n")) !== -1) {
               var frame = buf.slice(0, idx);
