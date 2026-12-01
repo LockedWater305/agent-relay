@@ -17,7 +17,7 @@
 
 import { chatCompletion } from "./llm";
 import { selectModel } from "./modelPolicy";
-import { readModelPrefs } from "./modelPrefs";
+import { readLocalOnlyPreference, readModelPrefs } from "./modelPrefs";
 
 const SUMMARY_MODEL = process.env.BZ_SUMMARY_MODEL?.trim() || "google/gemini-3.1-flash-lite";
 const MAX_WORDS = 30;
@@ -45,8 +45,9 @@ function clipWords(text: string, words = MAX_WORDS): string {
 }
 
 /**
- * Generate and store a fresh one-line summary. A policy refusal must not read
- * transcript content, call a provider or replace an existing summary.
+ * Generate and store a fresh one-line summary. Check initial policy before
+ * reading messages, and recheck after that asynchronous read before dispatch.
+ * A refused summary never calls a provider or replaces the existing label.
  */
 export async function summarizeSessionNow(
   sql: any,
@@ -54,7 +55,7 @@ export async function summarizeSessionNow(
   userId: string,
 ): Promise<
   | { ok: true; summary: string | null }
-  | { ok: false; status: 409 | 503; code: "summary_local_unavailable" | "summary_policy_unavailable"; error: string }
+  | { ok: false; status: 409 | 503; code: "summary_local_unavailable" | "summary_policy_unavailable" | "summary_privacy_changed"; error: string }
 > {
   // Manual summaries do not enter chatLoop. Read the owner's current setting
   // here, also covering a queued refresh that runs after a preference change.
@@ -92,6 +93,19 @@ export async function summarizeSessionNow(
     .map((m) => `${m.role === "user" ? "Person" : "BeeZilla"}: ${String(m.content).slice(0, 900)}`)
     .join("\n")
     .slice(-TRANSCRIPT_CHARS);
+
+  // A manual or queued summary can be preparing while the owner switches to
+  // Local Only. Do not reuse the original online decision or silently change
+  // its model, and never widen an already-local request if the setting is relaxed.
+  try {
+    if (await readLocalOnlyPreference(sql, userId) && !localOnly) {
+      return { ok: false, status: 409, code: "summary_privacy_changed",
+        error: "Local Only was turned on while this summary was preparing. No conversation was sent. Try again to use a local model." };
+    }
+  } catch {
+    return { ok: false, status: 503, code: "summary_policy_unavailable",
+      error: "Could not verify your model settings. No conversation was sent." };
+  }
 
   let summary = "";
   try {

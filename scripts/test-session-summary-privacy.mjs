@@ -23,6 +23,7 @@ const remote = "https://provider.example.invalid/v1", loopback = "http://127.0.0
 
 async function fixture(options = {}) {
   const events = [], requests = [], completionOpts = [];
+  let historyRead = false;
   const sql = async (parts, ...args) => {
     const query = parts.join("?");
     if (/SELECT id FROM buzzy_sessions/.test(query)) {
@@ -31,12 +32,14 @@ async function fixture(options = {}) {
     }
     if (/select prefs from ar_operator_prefs/.test(query)) {
       events.push("settings"); assert.deepEqual(args, ["fixture-owner"]);
-      if (options.readError) throw Error("synthetic read unavailable");
+      if (options.readError || (historyRead && options.failAfterHistory)) throw Error("synthetic read unavailable");
+      if (historyRead && "prefsAfterHistory" in options) return [{ prefs: options.prefsAfterHistory }];
       return options.absent ? [] : [{ prefs: "prefs" in options ? options.prefs : {} }];
     }
     if (/coalesce\(sum\(cost_usd\)/.test(query)) return [{ usd: 0 }];
     if (/SELECT role, content/.test(query)) {
       events.push("history"); assert.deepEqual(args, ["fixture-session", "fixture-owner"]);
+      historyRead = true;
       return options.empty ? [] : [{ role: "user", content: "Fixture packing notes." }];
     }
     if (/SELECT count\(\*\)/.test(query)) return [{ n: 1 }];
@@ -134,4 +137,34 @@ test("Talk shows a policy refusal without claiming success or changing the old l
   });
   vm.runInContext(ui, ctx); await ctx.summarizeSession(card);
   assert.deepEqual(alerts, [denied.result.error]); assert.equal(card.summary, "Existing label");
+});
+
+test("a switch to Local Only while preparing the summary stops dispatch and leaves the previous label", async () => {
+  const r = await fixture({ prefs: { localOnly: false }, prefsAfterHistory: { localOnly: true } });
+  assert.equal(r.status, 409);
+  assert.equal(r.result.code, "summary_privacy_changed");
+  assert.match(r.result.error, /Local Only.*No conversation was sent/);
+  assert.deepEqual(r.events, ["ownership", "settings", "history", "settings"]);
+  assert.deepEqual(r.requests, []);
+  assert.deepEqual(r.completionOpts, []);
+});
+
+test("a failed or malformed privacy check after transcript preparation cannot send or update", async () => {
+  for (const options of [{ failAfterHistory: true }, { prefsAfterHistory: { localOnly: "true" } }]) {
+    const r = await fixture({ ...options, prefs: { localOnly: false } });
+    assert.equal(r.status, 503);
+    assert.equal(r.result.code, "summary_policy_unavailable");
+    assert.deepEqual(r.events, ["ownership", "settings", "history", "settings"]);
+    assert.deepEqual(r.requests, []);
+    assert.deepEqual(r.completionOpts, []);
+  }
+});
+
+test("an already-local summary does not become cloud work if Local Only is turned off", async () => {
+  const r = await fixture({ prefs: { localOnly: true }, prefsAfterHistory: { localOnly: false }, endpoint: loopback });
+  assert.equal(r.status, 200);
+  assert.equal(r.requests.length, 1);
+  assert.equal(r.requests[0].url, loopback + "/chat/completions");
+  assert.equal(r.completionOpts[0].localOnly, true);
+  assert.deepEqual(r.events.slice(0, 4), ["ownership", "settings", "history", "settings"]);
 });
