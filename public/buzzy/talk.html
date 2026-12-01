@@ -2140,6 +2140,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
     function beginChatNavigation(kind, key) {
       speechContextChanged();
+      if (typeof voice !== "undefined" && voice?.micAdmission) cancelTalkMicAdmission();
       chatNavigation.generation++;
       chatNavigation.restore++;
       chatNavigation.ensure = null;
@@ -3586,6 +3587,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (window.BeeZillaVoiceChip) {
           window.BeeZillaVoiceChip.update({
             mic: !!voice.mic, armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
+            checking: !!voice.micAdmission, microphoneNotice: voice.micCheckNotice || "",
           });
         }
       } catch (_) {}
@@ -3598,7 +3600,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (m) {
         m.classList.toggle("on", voice.mic);
         m.setAttribute("aria-pressed", voice.mic ? "true" : "false");
-        m.setAttribute("aria-label", voice.armed ? "Resume listening" : voice.mic ? "Stop listening" : "Talk to BeeZilla");
+        m.setAttribute("aria-label", voice.micAdmission ? "Cancel microphone check" : voice.armed ? "Resume listening" : voice.mic ? "Stop listening" : "Talk to BeeZilla");
+        m.setAttribute("aria-busy", voice.micAdmission ? "true" : "false");
         m.textContent = voice.mic ? (voice.speaking ? "\uD83D\uDD0A" : "\uD83C\uDF99") : "\uD83C\uDFA4";
       }
       var s = document.getElementById("voiceStatus");
@@ -3849,6 +3852,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     function stopListening() {
       // Ending a recognizer for a final result keeps Listen on. Only ending
       // Listen itself discards an in-flight transcript and its text fallback.
+      if (!voice.mic && voice.micAdmission) cancelTalkMicAdmission();
       if (!voice.mic) invalidateSpeechRequest("Pending speech discarded. Listen is off.");
       // A permission prompt can still be pending before recState exists.
       // Cancel that acquisition as well, so a late stream cannot restart the mic.
@@ -5165,13 +5169,31 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         });
     }
 
+    function cancelTalkMicAdmission() {
+      var pending = voice.micAdmission;
+      if (!pending) return;
+      voice.micAdmission = null;
+      clearTimeout(pending.timer);
+      pending.controller?.abort();
+      voice.micCheckNotice = "";
+      stageNote("");
+    }
+
     function toggleMic() {
+      if (voice.micAdmission) {
+        cancelTalkMicAdmission();
+        saveListenPref(false);
+        voice.micCheckNotice = "Microphone check cancelled. Select the microphone to try again.";
+        stageNote(voice.micCheckNotice);
+        return;
+      }
       voice.armed = false;
-      voice.mic = !voice.mic;
-      saveListenPref(voice.mic);
-      if (voice.mic) {
+      function turnOn() {
+        voice.mic = true;
+        saveListenPref(true);
         // A fresh listen clears whatever the last failure said.
         voice.note = "";
+        voice.micCheckNotice = "";
         voice.bargeClip = false;
         voice.bargeSent = false;
         // A cut belongs to a turn id, so there is nothing global to clear here:
@@ -5179,7 +5201,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // A spoken conversation needs spoken answers.
         if (!voice.replies) { voice.replies = true; saveVoicePref(true); }
         startListening();
-      } else {
+        paintVoice();
+      }
+      if (voice.mic) {
+        voice.mic = false;
+        saveListenPref(false);
         stopListening();
         stopSpeaking();
         // Turning Listen OFF must release the microphone, not just stop using it.
@@ -5188,8 +5214,48 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // three RecordStreams on the device — the owner's own privacy signal
         // said "recording" while the product said "not listening".
         releaseMic();
+        paintVoice();
+        return;
       }
-      paintVoice();
+      if (!window.beezilla) { turnOn(); return; }
+
+      // Verify only the native activation before any recorder, warm stream or
+      // permission request can start. No audio or context stamp leaves here.
+      var attempt = {
+        controller: typeof AbortController === "function" ? new AbortController() : null,
+        epoch: window.BeeZillaShell?.navigationEpoch || 0, timer: null,
+      };
+      var unavailable = "BeeZilla could not check microphone availability. Use typed chat or select the microphone to try again.";
+      voice.micAdmission = attempt;
+      voice.micCheckNotice = "Checking microphone availability…";
+      stageNote(voice.micCheckNotice);
+      function finish(allowed, note) {
+        if (voice.micAdmission !== attempt) return;
+        var samePage = attempt.epoch === (window.BeeZillaShell?.navigationEpoch || 0);
+        cancelTalkMicAdmission();
+        if (!samePage) return;
+        if (allowed) turnOn();
+        else { saveListenPref(false); voice.micCheckNotice = note; stageNote(note); }
+      }
+      attempt.timer = setTimeout(function () { finish(false, unavailable); }, 8000);
+      Promise.resolve().then(function () {
+        if (voice.micAdmission !== attempt) return null;
+        return fetch("/api/buzzy/audio-input-capability", {
+          method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+          signal: attempt.controller?.signal,
+        });
+      }).then(function (res) {
+        if (!res || voice.micAdmission !== attempt) return null;
+        return res.json().then(function (data) {
+          var allowed = res.ok && data?.ok === true && data.version === 1 && data.input === "guarded_server";
+          var note = data?.code === "audio_input_local_only"
+            ? "Local Only is on. This build cannot transcribe on-device. Use typed chat."
+            : data?.code === "audio_input_auth_unverified" || data?.code === "audio_context_changed"
+              ? "BeeZilla could not verify your microphone session. Select the microphone to try again or use typed chat."
+              : unavailable;
+          finish(allowed, note);
+        });
+      }).catch(function () { finish(false, unavailable); });
     }
 
     function toggleVoiceReplies() {
@@ -5302,6 +5368,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         state: function () {
           var p = voice.preRoll;
           return { mic: !!voice.mic, armed: !!voice.armed, speaking: !!voice.speaking, sending: !!voice.sending, asr: voice.asr,
+                   checking: !!voice.micAdmission, microphoneNotice: voice.micCheckNotice || "",
                    preRollMs: voice.lastPreRollMs || 0,
                    preRollSamples: voice.lastPreRollSamples || 0,
                    // Why the take produced what it produced: "edge" (speech found),
@@ -7479,6 +7546,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
     function attachmentNavEpoch() { return window.BeeZillaShell?.navigationEpoch || 0; }
     function leaveAttachmentPage() {
+      if (voice?.micAdmission) cancelTalkMicAdmission();
       invalidatePaperOperation();
       clearStagedPaper();
     }

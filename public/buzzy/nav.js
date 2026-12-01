@@ -133,7 +133,8 @@
       "#bzChrome .bz-plan{display:inline-flex;align-items:center;border:1px solid #3a3a3a;border-radius:999px;padding:.1rem .5rem;font-size:.7rem;font-weight:800;letter-spacing:.06em;color:#cfcfcf;text-decoration:none;white-space:nowrap}",
       "#bzChrome .bz-plan-pro{background:#ffd40d;color:#111;border-color:#ffd40d}",
       "#bzChrome .bz-plan-starter{background:#1d2b22;color:#a9f0c4;border-color:#2c5138}",
-      "#bzChrome .bz-voice{display:inline-flex;align-items:center;gap:.3rem}",
+      "#bzChrome .bz-voice{display:inline-flex;align-items:center;gap:.3rem;position:relative}",
+      "#bzChrome .bz-voice-check{position:absolute;right:0;top:calc(100% + .45rem);width:min(17rem,70vw);padding:.55rem .7rem;border:1px solid #555;border-radius:.45rem;background:#1b1b1b;color:#f2f2f2;font-size:.8rem;line-height:1.35;white-space:normal;z-index:2}",
       "#bzChrome button.bz-voice-mic{display:inline-flex;align-items:center;gap:.3rem;background:#141414;color:#e8e8e8;border:1px solid #2c2c2c;border-radius:999px;padding:.28rem .7rem;font:inherit;font-size:.82rem;font-weight:700;cursor:pointer;white-space:nowrap}",
       // Half-duplex is a promise the owner has to be able to SEE. While a reply
       // is playing the mic is not being listened to, and a chip that just says
@@ -988,8 +989,14 @@
     stop.innerHTML = "&#9632;";
     stop.title = "Stop listening";
     stop.style.display = "none";
+    var check = document.createElement("span");
+    check.id = "bzVoiceCheck";
+    check.className = "bz-voice-check";
+    check.setAttribute("role", "status");
+    check.hidden = true;
     dock.appendChild(mic);
     dock.appendChild(stop);
+    dock.appendChild(check);
     chrome.appendChild(dock);
 
     function engine() { return window.BeeZillaVoice || null; }
@@ -998,16 +1005,21 @@
       var on = !!(st && st.mic);
       var armed = !!(st && st.armed);
       var speaking = !!(st && st.speaking);
+      var checking = !!(st && st.checking);
+      var notice = section() === "talk" ? "" : (st && st.microphoneNotice) || "";
+      if (check.textContent !== notice) check.textContent = notice;
+      check.hidden = !notice;
       mic.classList.toggle("on", on);
       mic.classList.toggle("armed", armed && !on);
       // aria-pressed means "the mic is running", so an armed (paused) session is
       // false. The label carries the offer; the state stays honest.
       mic.setAttribute("aria-pressed", on ? "true" : "false");
+      mic.setAttribute("aria-busy", checking ? "true" : "false");
       var label = mic.querySelector(".bz-voice-label");
-      if (label) label.textContent = on ? (speaking ? "Speaking" : "Listening") : armed ? "Resume" : "Listen";
+      if (label) label.textContent = checking ? "Checking mic…" : on ? (speaking ? "Speaking" : "Listening") : armed ? "Resume" : "Listen";
       var hint = mic.querySelector(".bz-voice-hint");
       if (hint) hint.hidden = !(on && speaking);
-      mic.title = on
+      mic.title = checking ? "Cancel microphone check" : on
         ? speaking
           ? "Mic is off while I talk \u2014 click to cut me off and speak"
           : "Listening \u2014 click to stop"
@@ -1015,8 +1027,10 @@
           ? "Microphone paused after a reload \u2014 click to listen again"
           : "Talk to BeeZilla \u2014 the conversation continues as you navigate";
       mic.setAttribute("aria-label",
-        on ? (speaking ? "Speaking, microphone off" : "Listening") : armed ? "Resume listening" : "Listen");
-      stop.style.display = on ? "" : "none";
+        checking ? "Cancel microphone check" : on ? (speaking ? "Speaking, microphone off" : "Listening") : armed ? "Resume listening" : "Listen");
+      stop.title = checking ? "Cancel microphone check" : "Stop listening";
+      stop.setAttribute("aria-label", stop.title);
+      stop.style.display = on || checking ? "" : "none";
       // The mic marker is a property of the TAB, not of the page: this is the
       // one writer for it, so a soft hop and a start/stop both land here.
       bzTitle.apply();
@@ -1450,11 +1464,12 @@
     clearDraftNavNotice();
     var id = ++navigationId;
     busy = true;
-    // On a draft-bearing click, wait for the destination bytes before making a
-    // Back entry. A failed click then leaves the address and history untouched.
-    // Popstate already moved the address and never pushes here.
+    // On a draft-bearing click, wait for both the destination bytes and the
+    // mounted owner's permission before making a Back entry. Popstate already
+    // moved the address and never pushes a destination here.
     var shouldPush = opts.push !== false && !atUrl, pushed = false;
     var deferPush = shouldPush && hasUnsentTalkDraft();
+    var preserveMountedAddress = deferPush && keyOf(location.href) === currentKey;
     function pushDestination() {
       if (shouldPush && !pushed) {
         history.pushState({ bzShell: key }, "", url.pathname + url.search);
@@ -1476,9 +1491,9 @@
       .then(function (html) {
         if (id !== navigationId) return;
         fetched = true;
-        pushDestination();
         var commit = commitQueue.then(function () {
-          if (id !== navigationId || (key === currentKey && currentReady)) return;
+          if (id !== navigationId) return;
+          if (key === currentKey && currentReady) { pushDestination(); return; }
           ensurePageWrapper();
           var target = document.getElementById("bzPage");
           if (target) target.setAttribute("data-bz-path", currentKey);
@@ -1499,11 +1514,13 @@
                 // Do not overwrite the traversed history entry on Back/Forward;
                 // restoring the current page appends it after that destination.
                 if (opts.push === false) history.pushState({ bzShell: currentKey }, "", currentKey);
-                else history.replaceState({ bzShell: currentKey }, "", currentKey);
+                else if (!preserveMountedAddress) history.replaceState({ bzShell: currentKey }, "", currentKey);
+                else currentKey = adoptSamePageAddress(currentKey);
               }
               if (owner && typeof owner.bzResume === "function") owner.bzResume();
               return;
             }
+            pushDestination();
             stashCurrent();
             if (cache[key]) { restore(key); return; }
             var doc = new DOMParser().parseFromString(html, "text/html");

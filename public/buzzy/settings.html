@@ -221,7 +221,7 @@
         <div class="row">
           <button id="mic-allow" class="secondary">Allow microphone</button>
           <button id="mic-test">Record 3 s &amp; transcribe</button>
-          <span class="status" id="mic-status"></span>
+          <span class="status" id="mic-status" role="status"></span>
         </div>
         <div id="mic-meter" class="mic-meter" hidden><span id="mic-fill"></span></div>
         <p class="current" id="mic-result">Not tested yet.</p>
@@ -669,8 +669,11 @@
         ? error.name : "Error";
       function transcriptionFailure(code) {
         switch (code) {
+          case "audio_input_local_only":
           case "transcription_local_only": return "Local Only is on. This build cannot transcribe on-device. Typed chat in Local Only needs a local inference service; check Base URL under My own key.";
+          case "audio_input_policy_unavailable":
           case "transcription_policy_unavailable": return "Your privacy settings could not be checked. Use typed chat or try again.";
+          case "audio_input_auth_unverified":
           case "signed_out":
           case "transcription_session_changed": return "Sign in again before testing transcription.";
           case "audio_context_changed": return "Microphone authorization changed. Select Record again.";
@@ -771,20 +774,63 @@
         }
       }
 
+      async function verifyMicAvailability(acquisition) {
+        const unavailable = { allowed: false, code: "audio_input_policy_unavailable" };
+        let timer;
+        try {
+          const request = Promise.resolve().then(async () => {
+            if (micAcquisition !== acquisition) return unavailable;
+            const response = await fetch("/api/buzzy/audio-input-capability", {
+              method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error",
+              signal: acquisition.controller?.signal,
+            });
+            const data = await response.json();
+            return {
+              allowed: response.ok && data?.ok === true && data.version === 1 && data.input === "guarded_server",
+              code: data?.code || unavailable.code,
+            };
+          });
+          const cancellation = new Promise(resolve => {
+            acquisition.cancel = () => { resolve(unavailable); acquisition.controller?.abort(); };
+            timer = setTimeout(acquisition.cancel, 8000);
+          });
+          return await Promise.race([request, cancellation]);
+        } catch {
+          return unavailable;
+        } finally {
+          clearTimeout(timer);
+          acquisition.cancel = null;
+        }
+      }
+
       async function micAllow() {
         if (!micCurrent()) return null;
         if (micAcquisition) return micAcquisition.promise;
-        if (micStream) return micStream;
         if (!navigator.mediaDevices?.getUserMedia) {
           say($("mic-status"), "This build has no microphone API.", "err");
           micLog("no mediaDevices.getUserMedia in this renderer");
           return null;
         }
-        const acquisition = { generation: micGeneration, promise: null };
+        const acquisition = { generation: micGeneration, promise: null, cancel: null,
+          controller: typeof AbortController === "function" ? new AbortController() : null };
         const current = () => micAcquisition === acquisition && micCurrent(acquisition.generation);
         micAcquisition = acquisition;
         acquisition.promise = (async () => {
           try {
+            say($("mic-status"), "Checking microphone availability…", "");
+            const admission = await verifyMicAvailability(acquisition);
+            if (!current()) return null;
+            if (!admission.allowed) {
+              stopMeter();
+              stopTracks(micStream);
+              micStream = null;
+              $("mic-meter").hidden = true;
+              lastMicResult = transcriptionFailure(admission.code);
+              $("mic-result").textContent = lastMicResult;
+              say($("mic-status"), lastMicResult, "err");
+              return null;
+            }
+            if (micStream) return micStream;
             const audio = { channelCount: 1, echoCancellation: true, noiseSuppression: true };
             if ($("mic-device").value) audio.deviceId = { exact: $("mic-device").value };
             micLog(`getUserMedia input=${$("mic-device").value ? "selected" : "system default"}`);
@@ -875,6 +921,7 @@
 
       function resetDiagnostics(status, result) {
         micGeneration++;
+        micAcquisition?.cancel?.();
         micAcquisition = null; // a pending permission prompt is disposed on arrival
         const test = micTest;
         if (test) {
@@ -923,7 +970,7 @@
           controller: typeof AbortController === "function" ? new AbortController() : null };
         micTest = test;
         micTestButton.disabled = true;
-        micTestButton.textContent = "Opening microphone…";
+        micTestButton.textContent = "Checking microphone…";
         try {
           const stream = await micAllow();
           if (!stream || !currentMicTest(test)) return;
