@@ -333,6 +333,7 @@
     }
     var drag = null;
     var draft = null;
+    var draftPointerId = null; // transient; never serialize device identity into a board
     var scale = 1;           // canvas pixels per CSS pixel
 
     function resize() {
@@ -500,9 +501,8 @@
 
     var selectedStroke = null;
     canvas.addEventListener("pointerdown", function (e) {
-      if (!editable()) return;
+      if (!editable() || draft || drag) return;
       if (tool === "select") {
-        if (drag) return;
         selectedStroke = hitTest(pt(e));
         if (selected) { selected = null; renderImages(); }
         redraw();
@@ -525,23 +525,27 @@
         return;
       }
       snapshot();
+      draftPointerId = e.pointerId;
       draft = tool === "pen"
         ? { tool: "pen", color: color, width: 3, points: [p] }
         : { tool: tool, color: color, width: 3, x1: p.x, y1: p.y, x2: p.x, y2: p.y };
       redraw();
     });
     canvas.addEventListener("pointermove", function (e) {
-      if (!draft || !editable()) return;
+      if (!draft || e.pointerId !== draftPointerId || !editable()) return;
       var p = pt(e);
       if (draft.tool === "pen") draft.points.push(p);
       else { draft.x2 = p.x; draft.y2 = p.y; }
       redraw();
     });
-    function finishStroke() {
-      if (!draft || !hydrated || !ownsPage()) return;
+    function finishStroke(e) {
+      // Save, page departure, and desktop drain intentionally settle the
+      // current pointer without an event. Native events can settle only their own.
+      if (!draft || (e && e.pointerId !== draftPointerId) || !hydrated || !ownsPage()) return;
       draft.id = newId();
       strokes.push(draft);
       draft = null;
+      draftPointerId = null;
       redraw();
       changed();
       setStatus(strokes.length + " marks on the board");
@@ -590,7 +594,7 @@
         wrap.addEventListener("pointerdown", function (e) {
           if (tool !== "select" || !editable() || !wrap.isConnected || images.indexOf(im) < 0) return;
           e.stopPropagation();
-          if (drag) return;
+          if (drag || draft) return;
           selected = im;
           if (selectedStroke) { selectedStroke = null; redraw(); }
           drag = { image: im, pointerId: e.pointerId, mode: e.target === handle ? "resize" : "move", sx: e.clientX, sy: e.clientY, ox: im.x, oy: im.y, ow: im.w, oh: im.h };
