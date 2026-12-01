@@ -234,8 +234,12 @@
       var payload = { action: "save", jobId: id, board: JSON.parse(boardText) };
       if (fromVersion !== undefined) payload.baseVersion = fromVersion;
       var encoded = JSON.stringify(payload);
+      // Foreground autosaves/explicit saves are awaited: they must not compete
+      // for Fetch's shared 64-KiB keepalive budget. During page exit, try
+      // keepalive only for bodies that fit, measured in UTF-8, not characters.
+      var keepalive = (pageHidden || document.hidden) && new TextEncoder().encode(encoded).byteLength <= 65536;
       return fetch("/api/buzzy/art", {
-        method: "POST", credentials: "same-origin", keepalive: true,
+        method: "POST", credentials: "same-origin", keepalive: Boolean(keepalive),
         headers: { "content-type": "application/json" }, body: encoded,
       }).then(function (r) {
         return r.json().then(function (d) {
