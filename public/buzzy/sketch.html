@@ -442,34 +442,47 @@
       return { x: (st.x1 + st.x2) / 2, y: (st.y1 + st.y2) / 2 - 12 };
     }
 
-    // Which mark is under the cursor? Cheap segment distance is enough for selecting.
-    function hitTest(p) {
+    // Selection follows what the canvas actually paints. The saved note x/y is
+    // only a fallback: the visible baseline can be much farther along its anchor.
+    function noteBox(st) {
+      var at = (st.anchor && anchorPoint(st.anchor)) || { x: st.x1, y: st.y1 };
+      var text = st.text || "";
+      ctx.font = "600 15px -apple-system, Segoe UI, Inter, sans-serif";
+      var m = ctx.measureText(text);
+      var w = Number.isFinite(m?.width) ? m.width : text.length * 8;
+      var left = at.x - (Number.isFinite(m?.actualBoundingBoxLeft) ? m.actualBoundingBoxLeft : 0);
+      var right = at.x + (Number.isFinite(m?.actualBoundingBoxRight) ? m.actualBoundingBoxRight : w);
+      var top = at.y - (Number.isFinite(m?.actualBoundingBoxAscent) ? m.actualBoundingBoxAscent : 12);
+      var bottom = at.y + (Number.isFinite(m?.actualBoundingBoxDescent) ? m.actualBoundingBoxDescent : 3);
+      // The little anchor marker is itself a visible target.
+      if (st.anchor) {
+        left = Math.min(left, at.x - 8.5); top = Math.min(top, at.y - 6.5);
+        right = Math.max(right, at.x - 3.5); bottom = Math.max(bottom, at.y - 1.5);
+      }
+      return { left: left - 3, top: top - 3, right: right + 3, bottom: bottom + 3 };
+    }
+
+    function hitTest(p, marksOnly) {
       var best = null, bestD = 9;
+      function consider(st, distance) {
+        // At equal distance, the later (frontmost) painted mark wins.
+        if (distance < bestD || (best && distance === bestD)) { bestD = distance; best = st; }
+      }
       strokes.forEach(function (st) {
         if (st.tool === "text") {
-          if (Math.abs(p.x - st.x1) < 80 && Math.abs(p.y - st.y1) < 14) { best = st; bestD = 0; }
-          return;
-        }
-        if (st.tool === "pen" && st.points) {
-          if (st.points.length === 1) {
-            var dotD = segDist(p, st.points[0], st.points[0]);
-            if (dotD < bestD) { bestD = dotD; best = st; }
-          }
-          for (var i = 1; i < st.points.length; i++) {
-            var d = segDist(p, st.points[i - 1], st.points[i]);
-            if (d < bestD) { bestD = d; best = st; }
-          }
+          if (marksOnly) return; // text is not a supported attachment target
+          var box = noteBox(st);
+          if (p.x >= box.left && p.x <= box.right && p.y >= box.top && p.y <= box.bottom) consider(st, 0);
+        } else if (st.tool === "pen" && st.points) {
+          if (st.points.length === 1) consider(st, segDist(p, st.points[0], st.points[0]));
+          for (var i = 1; i < st.points.length; i++) consider(st, segDist(p, st.points[i - 1], st.points[i]));
+        } else if (st.tool === "rect") {
+          // An outline rectangle has four edges, not a painted diagonal.
+          var corners = [[st.x1, st.y1, st.x2, st.y1], [st.x2, st.y1, st.x2, st.y2],
+                         [st.x2, st.y2, st.x1, st.y2], [st.x1, st.y2, st.x1, st.y1]];
+          corners.forEach(function (c) { consider(st, segDist(p, { x: c[0], y: c[1] }, { x: c[2], y: c[3] })); });
         } else {
-          var d2 = segDist(p, { x: st.x1, y: st.y1 }, { x: st.x2, y: st.y2 });
-          if (d2 < bestD) { bestD = d2; best = st; }
-          if (st.tool === "rect") {
-            var corners = [[st.x1, st.y1, st.x2, st.y1], [st.x2, st.y1, st.x2, st.y2],
-                           [st.x2, st.y2, st.x1, st.y2], [st.x1, st.y2, st.x1, st.y1]];
-            corners.forEach(function (c) {
-              var dd = segDist(p, { x: c[0], y: c[1] }, { x: c[2], y: c[3] });
-              if (dd < bestD) { bestD = dd; best = st; }
-            });
-          }
+          consider(st, segDist(p, { x: st.x1, y: st.y1 }, { x: st.x2, y: st.y2 }));
         }
       });
       return best;
@@ -514,14 +527,21 @@
         ctx.strokeStyle = "rgba(255,212,13,0.25)";
         if (brushDot) {
           drawBrushDot(ctx, s.points[0]);
-          ctx.strokeStyle = s.color || color;
+        } else if (s.tool === "rect") {
+          ctx.strokeRect(s.x1, s.y1, s.x2 - s.x1, s.y2 - s.y1);
+        } else if (s.tool === "text") {
+          var box = noteBox(s);
+          ctx.lineWidth = 2;
+          ctx.strokeRect(box.left, box.top, box.right - box.left, box.bottom - box.top);
         } else {
           ctx.beginPath();
-          if (s.tool === "pen" && s.points) { ctx.moveTo(s.points[0].x, s.points[0].y);
-            for (var i = 1; i < s.points.length; i++) ctx.lineTo(s.points[i].x, s.points[i].y); }
-          else if (s.tool !== "text") { ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); }
+          if (s.tool === "pen" && s.points) {
+            ctx.moveTo(s.points[0].x, s.points[0].y);
+            for (var i = 1; i < s.points.length; i++) ctx.lineTo(s.points[i].x, s.points[i].y);
+          } else { ctx.moveTo(s.x1, s.y1); ctx.lineTo(s.x2, s.y2); }
           ctx.stroke();
         }
+        ctx.strokeStyle = s.color || color;
         ctx.lineWidth = s.width || 3;
       }
       if (s.tool === "pen") {
@@ -581,7 +601,7 @@
         if (t) {
           snapshot();
           // Clicking a mark anchors the note to it; clicking empty space leaves it free.
-          var hit = hitTest(p);
+          var hit = hitTest(p, true);
           strokes.push({ id: newId(), tool: "text", color: color, x1: p.x, y1: p.y, text: t,
                          anchor: hit ? hit.id : null });
           redraw();
