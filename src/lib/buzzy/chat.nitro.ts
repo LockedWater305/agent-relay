@@ -561,16 +561,18 @@ export default defineEventHandler(async (event) => {
       return { error: "Session not found", code: "not_found" };
     }
     const session = sessionRows[0];
+    // Bound the newest window, then display it in conversational order. The
+    // monotonic row ID keeps messages with identical timestamps in sequence.
     const rows = sessionId
       ? await sql`
           SELECT role, content, created_at FROM buzzy_chat_messages
           WHERE user_id = ${user.id} AND session_id = ${sessionId}
-          ORDER BY created_at ASC LIMIT 50
+          ORDER BY created_at DESC, id DESC LIMIT 50
         `
       : await sql`
           SELECT job_id, role, content, created_at FROM buzzy_chat_messages
           WHERE user_id = ${user.id} AND job_id = ${jobId}
-          ORDER BY created_at ASC LIMIT 50
+          ORDER BY created_at DESC, id DESC LIMIT 50
         `;
     // BZ-F004: resume at the server-confirmed state — restore the structured
     // Decisions (buzzy_user_memory) alongside the messages, so reopening a
@@ -593,7 +595,7 @@ export default defineEventHandler(async (event) => {
     }
     return {
       ...(session ? { session: { id: session.id, jobId: session.job_id, companyId: session.company_id } } : {}),
-      messages: rows.map((r) => ({
+      messages: rows.reverse().map((r) => ({
         jobId: ("job_id" in r && typeof r.job_id === "string") ? r.job_id : null,
         role: r.role,
         content: r.content,
