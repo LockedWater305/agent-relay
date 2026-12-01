@@ -162,3 +162,148 @@ test("cold Talk plain Send: a stopped project cannot replace a newer local draft
   assert.equal(h.c.chatState.messages.at(-1).notSent,true);
   assert.match(h.node("chatError").textContent,/paused.*resume/i);
 });
+
+function useRealHistoryScreen(h) {
+  const shipped=readFileSync(talk,"utf8");
+  const names=["bindTypedChatComposer","showChatScreen","resetDraftGate"];
+  const extract=name=>{
+    const m=shipped.match(new RegExp("^    function "+name+"\\([^]*?^    \\}","m"));
+    assert.ok(m,name);
+    return m[0];
+  };
+  const find=h.c.document.getElementById;
+  h.c.document.getElementById=id=>id==="bzPage"||id==="bzPageCache"?null:find(id);
+  Object.assign(h.c,{
+    modelCatalog:["fixture"], setPhase(){},
+    loadContext(){}, loadCompanyPaper(){}, checkAuthAndEnableInput(){},
+    invalidateDraftApproval(){}, setDraftWarning(){}, draftBodyEl:()=>h.node("draftBody"), paintDraftGate(){},
+    MutationObserver:class{observe(){}},
+  });
+  h.c.document.body={dataset:{}};
+  vm.runInNewContext(names.map(extract).join("\n"),h.c);
+  h.c.bindTypedChatComposer();
+}
+
+
+test("Talk History draft guard: verified ordinary scopes",async t=>{
+  const pg=new PGlite();
+  t.after(()=>pg.close());
+  for(const name of ["0016_buzzy_chat","0017_buzzy_sessions","0019_buzzy_jobs","0020_buzzy_companies","0030_buzzy_attempts"]){
+    await pg.exec(read("migrations/"+name+".sql"));
+  }
+  await pg.exec(`
+    INSERT INTO buzzy_companies(id,user_id,name) VALUES('co_fixture1','local_fixture_owner','Demo company');
+    INSERT INTO buzzy_jobs(id,user_id,title,status,company_id) VALUES
+      ('job_initial','local_fixture_owner','Initial project','In progress','co_fixture1'),
+      ('job_target','local_fixture_owner','Target project','In progress','co_fixture1'),
+      ('job_outside','external_fixture','Other account','In progress',NULL);
+    INSERT INTO buzzy_sessions(id,user_id,job_id,company_id) VALUES
+      ('sess_initial','local_fixture_owner','job_initial','co_fixture1'),
+      ('sess_target','local_fixture_owner','job_target','co_fixture1'),
+      ('sess_shifted','local_fixture_owner','job_target','co_fixture1'),
+      ('sess_outside','external_fixture','job_outside',NULL);
+    INSERT INTO buzzy_chat_messages(user_id,job_id,session_id,role,content)
+      SELECT user_id,job_id,id,'assistant','Transcript for '||id FROM buzzy_sessions;
+  `);
+  const draft="  Unsent draft for the original project.  ";
+  const target={id:"sess_target",companyId:"co_fixture1",jobId:"job_target"};
+  const prepare=(route,initial=draft)=>{
+    const h=composer(route.fetch,"initial","text");
+    h.c.chatState.boundCompanyId="co_fixture1";
+    h.node("chatInput").value=initial;
+    useRealHistoryScreen(h);
+    return h;
+  };
+  await t.test("existing unsent text cancels a different History choice, keeping the exact draft and context",async st=>{
+    const route=await routeHarness(st,pg),h=prepare(route);
+    const before=plain(h.c.chatState.messages);
+    assert.equal(await h.c.openSession(target),null);
+    assert.equal(route.requests.length,0,"stay with the draft before beginning a different selection");
+    assert.equal(h.c.chatState.sessionId,"sess_initial");
+    assert.equal(h.c.chatState.jobId,"job_initial");
+    assert.deepEqual(plain(h.c.chatState.messages),before);
+    assert.equal(h.node("chatInput").value,draft);
+    assert.match(h.node("chatError").textContent,/unsent draft.*this conversation/i);
+    h.node("chatInput").value=""; // explicit editing, never a side effect of the guard
+    assert.equal((await h.c.openSession(target)).id,target.id);
+    assert.equal(h.node("chatInput").value,"");
+    assert.equal(h.c.chatState.jobId,"job_target");
+    assert.equal(route.requests.length,1);
+    assert.equal(route.requests[0].body,null,"selection remains read-only and never sends");
+  });
+  await t.test("typing while History is pending cancels the verified switch",async st=>{
+    const route=await routeHarness(st,pg),h=prepare(route,"");
+    let deliver;
+    h.c.fetch=async(...args)=>{
+      const response=await route.fetch(...args);
+      await new Promise(resolve=>{deliver=resolve;});
+      return response;
+    };
+    const selecting=h.c.openSession(target);
+    for(let i=0;i<40&&!deliver;i++)await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(typeof deliver,"function","the actual transcript response is waiting");
+    h.node("chatInput").value=draft;
+    deliver();
+    assert.equal(await selecting,null);
+    assert.equal(h.c.chatState.sessionId,"sess_initial");
+    assert.equal(h.node("chatInput").value,draft);
+    assert.equal(h.node("chatSend").disabled,false);
+    assert.match(h.node("chatError").textContent,/unsent draft/i);
+    assert.equal(route.requests.length,1);
+    assert.equal(route.requests[0].body,null);
+  });
+
+  await t.test("a guarded second choice retires the earlier pending read",async st=>{
+    const route=await routeHarness(st,pg),h=prepare(route,"");
+    let deliver,calls=0;
+    h.c.fetch=async(...args)=>{
+      const n=++calls;
+      const response=await route.fetch(...args);
+      if(n===1)await new Promise(resolve=>{deliver=resolve;});
+      return response;
+    };
+    const initial=h.c.openSession(target);
+    for(let i=0;i<40&&!deliver;i++)await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(typeof deliver,"function");
+    h.node("chatInput").value=draft;
+    const guarded=h.c.openSession({id:"sess_shifted"});
+    // The user may then clear their text; that doesn't resubmit either choice.
+    const blockedWithoutASecondGet=h.c.chatNavigation.pending===null;
+    h.node("chatInput").value="";
+    deliver();
+    await guarded;
+    await initial;
+    assert.equal(blockedWithoutASecondGet,true);
+    assert.equal(h.c.chatState.sessionId,"sess_initial");
+    assert.equal(route.requests.length,1);
+  });
+  await t.test("an exact same-conversation History reopen preserves its draft and still works",async st=>{
+    const route=await routeHarness(st,pg),h=prepare(route);
+    const opened=await h.c.openSession({id:"sess_initial",jobId:"job_initial",companyId:"co_fixture1"});
+    assert.equal(opened.id,"sess_initial");
+    assert.equal(h.c.chatState.jobId,"job_initial");
+    assert.equal(h.node("chatInput").value,draft);
+    assert.equal(route.requests.length,1);
+    assert.equal(route.requests[0].body,null);
+  });
+  await t.test("same stored ID with a changed server project is a real scope change",async st=>{
+    const route=await routeHarness(st,pg),h=prepare(route);
+    h.c.chatState.sessionId="sess_shifted";
+    const reopened=await h.c.openSession({id:"sess_shifted",jobId:"job_initial",companyId:"co_fixture1"});
+    assert.equal(reopened,null);
+    assert.equal(route.requests.length,1);
+    assert.equal(h.c.chatState.jobId,"job_initial");
+    assert.equal(h.node("chatInput").value,draft);
+    assert.match(h.node("chatError").textContent,/unsent draft/i);
+  });
+  await t.test("failed History read cannot disturb text typed during the request",async st=>{
+    const route=await routeHarness(st,pg),h=prepare(route,"");
+    const opening=h.c.openSession({id:"sess_outside"});
+    h.node("chatInput").value=draft;
+    assert.equal(await opening,null);
+    assert.equal(route.requests.at(-1).status,404);
+    assert.equal(h.c.chatState.jobId,"job_initial");
+    assert.equal(h.node("chatInput").value,draft);
+    assert.equal(h.node("chatSend").disabled,false);
+  });
+});

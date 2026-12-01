@@ -2170,6 +2170,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       error.classList.remove("hidden");
     }
 
+    function keepUnsentHistoryDraft(input) {
+      if (!input || typeof input.value !== "string" || !input.value.trim()) return false;
+      // Cancel rather than transfer, clear, or store the draft. The original
+      // conversation and composer remain visible and reviewable.
+      closeSessionsDrawer();
+      showChatFailure("Your unsent draft is still in this conversation. Finish it here or clear the composer before opening another conversation.");
+      if (!input.disabled) input.focus();
+      return true;
+    }
+
     var talkEntryMount = activeTalkEntryMount();
     function activeTalkEntryMount() {
       var page = document.getElementById("bzPage");
@@ -7550,7 +7560,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
     function openSession(session) {
       if (!validChatSession(session)) return Promise.resolve(null);
+      var input = document.getElementById("chatInput");
       var pending = chatNavigation.pending;
+      if (session.id !== chatState.sessionId && keepUnsentHistoryDraft(input)) {
+        // A different History read already in flight must not steal the draft
+        // after the newer selection was cancelled.
+        if (pending && pending.kind === "history") finishChatNavigation(pending);
+        return Promise.resolve(null);
+      }
       if (pending && pending.kind === "history" && pending.key === session.id && chatNavigationCurrent(pending)) return pending.promise;
       var request = beginChatNavigation("history", session.id);
       request.promise = fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(session.id), {
@@ -7569,6 +7586,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
         var companyId = request.context.companyId;
         if (companyId && (data.session.companyId || null) !== companyId) throw new Error("different_company");
+        if (input !== document.getElementById("chatInput")) return null;
+        // Text may have been entered while the read was pending. Use the
+        // server-verified scope here, not the job/company on a stale card.
+        var changesScope = data.session.id !== chatState.sessionId ||
+          (data.session.jobId || null) !== (chatState.jobId || null) ||
+          (data.session.companyId || null) !== (chatState.boundCompanyId || null);
+        if (changesScope && keepUnsentHistoryDraft(input)) return null;
         var messages = data.messages.map(function (m) { return { role: m.role, content: m.content }; });
         selectChatSession(data.session, messages, data.slots && typeof data.slots === "object" ? data.slots : {}, null);
         closeSessionsDrawer();
