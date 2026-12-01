@@ -415,8 +415,13 @@ function requireUnoccupiedInstallerPath(installer) {
   }
 }
 
-const mode = process.argv[2] ?? "stage";
-if (mode === "stage" || mode === "all" || mode === "dir") {
+// Parse before touching the stage or its receipt. An unknown mode cannot be
+// green, and an ignored trailing flag (e.g. "all --dry-run") must never build.
+const [mode = "stage", ...extra] = process.argv.slice(2);
+if (extra.length || !["stage", "dir", "all"].includes(mode)) {
+  console.error("Usage: node desktop/dist.mjs [stage|dir|all]. No additional arguments are accepted.");
+  process.exitCode = 2;
+} else {
   const attempt = randomBytes(16).toString("hex");
   const pending = join(STAGE_LOCK, `pending-${process.pid}-${attempt}.json`);
   const priorStage = lstatSync(STAGE, { throwIfNoEntry: false });

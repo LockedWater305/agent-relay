@@ -33,7 +33,8 @@ function setup(t) {
   return {dir,out};
 }
 function invoke(dir,requirePrivate=false,mode="stage") {
-  const r=spawnSync(process.execPath,[join(dir,"desktop/dist.mjs"),mode],{
+  const args=Array.isArray(mode)?mode:[mode];
+  const r=spawnSync(process.execPath,[join(dir,"desktop/dist.mjs"),...args],{
     cwd:dir,encoding:"utf8",timeout:15000,
     env:{PATH:join(dir,"no-executables"),...(process.env.SYSTEMROOT ? {SYSTEMROOT:process.env.SYSTEMROOT} : {}),BZ_REQUIRE_PRIVATE:requirePrivate?"1":"0"}
   });
@@ -395,4 +396,24 @@ test("pack:dir refuses stale unpacked runtime when this builder exits zero witho
   assert.equal(existsSync(join(dir,"builder-called")),true);
   assert.equal(existsSync(join(dir,"desktop/stage/MANIFEST.json")),false);
   assert.equal(readFileSync(join(dir,"dist-desktop",output,"package.json"),"utf8"),'{"name":"old unrelated unpacked stage"}');
+});
+
+for (const args of [["stgae"],["--dry-run"],["stage","--dry-run"],["dir","unrecognized"],["all","--dry-run"]]) {
+  test("invalid packaging invocation " + args.join(" ") + " refuses before replacing prior evidence",t=>{
+    const {dir,out}=setup(t), receipt=join(dir,"desktop/stage/MANIFEST.json");
+    out("desktop/stage/MANIFEST.json","previous receipt bytes");
+    const result=invoke(dir,false,args);
+    assert.notEqual(result.status,0,"a no-op must not count as a successful build");
+    assert.match(result.stderr,/usage:.*dist\.mjs.*stage.*dir.*all/i);
+    assert.equal(readFileSync(receipt,"utf8"),"previous receipt bytes");
+    assert.ok(existsSync(join(dir,"desktop/stage/old-marker")));
+    assert.ok(!existsSync(join(dir,"vite-ran")));
+    assert.ok(!existsSync(join(dir,"desktop/stage/.build-lock")));
+  });
+}
+test("no arguments still stages the default, never a release",t=>{
+  const {dir}=setup(t), result=invoke(dir,false,[]);
+  assert.match(result.stdout,/building the runtime/);
+  assert.ok(existsSync(join(dir,"vite-ran")));
+  assert.doesNotMatch(result.stdout,/running electron-builder/);
 });
