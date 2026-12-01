@@ -126,7 +126,7 @@ export async function fixture(t,board=savedBoard){
   const p={el:id=>elements.get(id),stage,tools:toolButtons};
   p.save=async()=>{p.el('save').click();await drain();};
   p.start=async()=>{p.tools.find(n=>n.getAttribute('data-tool')==='rect').click();p.el('board').dispatch('pointerdown',{clientX:25,clientY:30,pointerId:1});await drain();};
-  p.finish=async()=>{p.el('board').dispatch('pointermove',{clientX:160,clientY:170});p.el('board').dispatch('pointerup');await drain();};
+  p.finish=async()=>{p.el('board').dispatch('pointermove',{clientX:160,clientY:170,pointerId:1});p.el('board').dispatch('pointerup',{pointerId:1});await drain();};
   p.draw=async()=>{await p.start();await p.finish();};
   p.markCount=()=>{ // inspect through explicit production Save, not private closure injection
    return f.uiRequests.filter(r=>r.method==='POST'&&r.body?.action==='save').at(-1)?.body.board.strokes.length;
@@ -293,6 +293,41 @@ function metadataImageIO(f){
  return pending;
 }
 function metadataDrop(p,name,x=50,y=60){p.stage.dispatch('drop',{clientX:x,clientY:y,dataTransfer:{files:[{type:'image/png',name}]}});}
+
+// Committed image transformations are user edits in their own right. Inspect
+// the board actually written by the route after each gesture/history action.
+for(const kind of ['move','resize'])test('transform history: completed '+kind+' is undoable without discarding a preceding drawing',async t=>{
+ const images=identityImages();images[0].id=images[1].id='same';
+ const f=await fixture(t,identityBoard(images)),p=await f.mount();await p.draw();await p.save();
+ const before=plain(f.data().board);await imageMove(f,p,1,15,9,kind);await p.save();
+ const after=plain(f.data().board);assert.notDeepEqual(after,before);
+ p.el('undo').click();await p.save();
+ assert.deepEqual(f.data().board,before,'Undo should restore the geometry, not erase the unrelated drawing');
+ assert.deepEqual(selectedImages(p),[1]);
+ p.el('redo').click();await p.save();assert.deepEqual(f.data().board,after);
+ p.el('undo').click();await p.save();p.el('undo').click();await p.save();assert.deepEqual(f.data().board,identityBoard(images));
+});
+test('transform history: the first edit on a saved board supports Undo/Redo and a round trip is a no-op',async t=>{
+ const initial=identityBoard(identityImages()),f=await fixture(t,initial),p=await f.mount();
+ await imageMove(f,p,0,-5,13);await p.save();const moved=plain(f.data().board);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,initial);
+ const writes=f.posts().length;imageStart(p,0);
+ f.event('pointermove',{clientX:415,clientY:106});f.event('pointermove',{clientX:400,clientY:100});f.event('pointerup');
+ await f.timers(1200);assert.equal(f.posts().length,writes,'returning to the original position must not clear Redo or schedule a revision');
+ p.el('redo').click();await p.save();assert.deepEqual(f.data().board,moved);
+});
+test('transform history: autosaving an unrelated drop never leaks an unfinished move; undo steps retain that drop',async t=>{
+ const images=identityImages(),f=await fixture(t,identityBoard(images)),p=await f.mount(),pending=metadataImageIO(f);
+ imageStart(p,1);f.event('pointermove',{clientX:430,clientY:113});metadataDrop(p,'extra.png',32,41);
+ pending[0].onerror();await f.timers(1200);
+ const withDrop=plain(f.data().board);assert.deepEqual(withDrop.images.slice(0,2),images,'save should include the new image, not in-flight geometry');
+ assert.equal(withDrop.images.length,3);
+ f.event('pointermove',{clientX:451,clientY:125});f.event('pointerup');await f.timers(1200);
+ const finished=plain(withDrop);finished.images[1].x+=51;finished.images[1].y+=25;assert.deepEqual(f.data().board,finished);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,withDrop);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,identityBoard(images));
+ p.el('redo').click();await p.save();p.el('redo').click();await p.save();assert.deepEqual(f.data().board,finished);
+});
 
 test('image records including IDs and unknown metadata survive ordinary Save and reload unchanged',async t=>{
  const images=identityImages(),f=await fixture(t,identityBoard(images)),p=await f.mount();
@@ -950,4 +985,106 @@ test('a suppressed Art save cannot acknowledge an unchanged board and explicit r
  assert.equal(f.data().board.strokes.length,before.board.strokes.length+1);
  assert.equal(f.posts().length,2,'no automatic extra mutation');
  assert.match(page.el('savedFlag').textContent,/Saved to project/);
+});
+
+// The browser gives every physical pointer a distinct ID. Exercise complete
+// persisted board records, not internal draft state or just a painted pixel.
+const freshInkBoard = () => ({version:1,strokes:[],images:[]});
+function ink(p, event, id, x, y, type='touch') {
+  p.el('board').dispatch(event,{pointerId:id,pointerType:type,clientX:x,clientY:y});
+}
+function pickInk(p, name) {
+  p.tools.find(n=>n.getAttribute('data-tool')===name).click();
+}
+for (const ending of ['pointerup','pointercancel']) test('ink ownership: unrelated '+ending+' cannot settle or corrupt the pen path',async t=>{
+  const f=await fixture(t,freshInkBoard()),p=await f.mount();pickInk(p,'pen');
+  ink(p,'pointerdown',41,10,20,'pen');ink(p,'pointermove',41,15,25,'pen');
+  ink(p,'pointermove',77,430,225);ink(p,ending,77,430,225);
+  await f.timers(1200);
+  assert.equal(f.posts().length,0,'lifting a different finger must not flush an unfinished mark');
+  ink(p,'pointermove',41,29,31,'pen');ink(p,'pointerup',41,29,31,'pen');await f.timers(1200);
+  const first=f.data().board;
+  assert.equal(f.posts().length,1);assert.equal(first.strokes.length,1);
+  assert.deepEqual(first.strokes[0].points,[{x:10,y:20},{x:15,y:25},{x:29,y:31}]);
+  assert.equal(Object.hasOwn(first.strokes[0],'pointerId'),false,'pointer IDs are not part of the saved board format');
+});
+test('ink ownership: second finger cannot replace the rectangle origin or add a phantom undo step',async t=>{
+  const f=await fixture(t,freshInkBoard()),p=await f.mount();pickInk(p,'rect');
+  ink(p,'pointerdown',0,20,30);ink(p,'pointermove',0,32,41);
+  ink(p,'pointerdown',57,500,340);ink(p,'pointermove',57,540,370);
+  ink(p,'pointermove',0,80,95);ink(p,'pointerup',0,80,95);ink(p,'pointerup',57,540,370);
+  await p.save();const first=f.data().board;
+  assert.equal(first.strokes.length,1);
+  const {id,...shape}=first.strokes[0];assert.ok(id);
+  assert.deepEqual(shape,{tool:'rect',width:3,color:'#ffd40d',x1:20,y1:30,x2:80,y2:95});
+  p.el('undo').click();await p.save();assert.deepEqual(f.data().board,freshInkBoard());
+  const n=f.posts().length;p.el('undo').click();await p.save();
+  assert.equal(f.posts().length,n,'one rectangle must consume only one undo slot');
+  p.el('redo').click();await p.save();assert.deepEqual(f.data().board,first);
+  const reopened=await f.resetDocument();await drain();pickInk(reopened,'pen');
+  ink(reopened,'pointerdown',9,5,6);ink(reopened,'pointerup',9,5,6);await reopened.save();
+  assert.deepEqual(f.data().board.strokes[0],first.strokes[0]);assert.equal(f.data().board.strokes.length,2);
+});
+test('ink ownership: explicit Save and owning cancel release the board for the next pointer',async t=>{
+  const f=await fixture(t,freshInkBoard()),p=await f.mount();pickInk(p,'pen');
+  ink(p,'pointerdown',2,13,17);ink(p,'pointermove',2,22,29);await p.save();
+  ink(p,'pointerdown',3,61,71);ink(p,'pointermove',2,20,88);ink(p,'pointerup',2,20,88);
+  ink(p,'pointermove',3,70,80);ink(p,'pointercancel',3,70,80);await f.timers(1200);
+  ink(p,'pointerdown',4,91,93);ink(p,'pointerup',4,91,93);await f.timers(1200);
+  assert.deepEqual(f.data().board.strokes.map(s=>s.points),[
+    [{x:13,y:17},{x:22,y:29}], [{x:61,y:71},{x:70,y:80}], [{x:91,y:93}]
+  ]);assert.equal(f.posts().length,3);
+});
+test('ink ownership: changing tools while the pen is down does not let another pointer drag a reference',async t=>{
+  const f=await fixture(t,imageBoard),p=await f.mount();pickInk(p,'pen');
+  ink(p,'pointerdown',41,10,20,'pen');pickInk(p,'select');touchImage(p,1,47);
+  f.event('pointermove',{pointerId:47,clientX:425,clientY:112});
+  f.event('pointerup',{pointerId:47});await f.timers(1200);
+  assert.equal(f.posts().length,0);
+  ink(p,'pointermove',41,20,30,'pen');ink(p,'pointerup',41,20,30,'pen');await p.save();
+  assert.deepEqual(f.data().board.images,imageBoard.images);
+  assert.deepEqual(f.data().board.strokes[0].points,[{x:10,y:20},{x:20,y:30}]);
+});
+test('ink ownership: changing to Brush while dragging a reference does not start a second edit',async t=>{
+  const f=await fixture(t,imageBoard),p=await f.mount();touchImage(p,1,31);
+  pickInk(p,'pen');ink(p,'pointerdown',47,20,30);ink(p,'pointerup',47,20,30);
+  f.event('pointermove',{pointerId:31,clientX:420,clientY:112});f.event('pointerup',{pointerId:31});
+  await p.save();const expected=plain(imageBoard);expected.images[1].x+=20;expected.images[1].y+=12;
+  assert.deepEqual(f.data().board,expected);
+});
+test('mark history: undo while the pen is down cannot resurrect the stroke on release',async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount();pickInk(p,'pen');
+ ink(p,'pointerdown',6,5,9);ink(p,'pointermove',6,19,22);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,freshInkBoard());
+ ink(p,'pointermove',6,40,54);ink(p,'pointerup',6,40,54);await f.timers(1200);
+ assert.deepEqual(f.data().board,freshInkBoard());
+ p.el('redo').click();await p.save();
+ assert.deepEqual(f.data().board.strokes.map(s=>s.points),[[{x:5,y:9},{x:19,y:22}]]);
+});
+test('mark history: Clear includes a held stroke but Undo can deliberately restore it',async t=>{
+ const f=await fixture(t,savedBoard),p=await f.mount();pickInk(p,'pen');
+ ink(p,'pointerdown',5,50,60);ink(p,'pointermove',5,71,82);p.el('clear').click();
+ ink(p,'pointermove',5,99,100);ink(p,'pointerup',5,99,100);await p.save();
+ assert.deepEqual(f.data().board.strokes,[]);
+ p.el('undo').click();await p.save();const marks=f.data().board.strokes;
+ assert.deepEqual(marks.slice(0,-1),savedBoard.strokes);
+ assert.deepEqual(marks.at(-1).points,[{x:50,y:60},{x:71,y:82}]);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,savedBoard);
+});
+test('mark history: a reference that landed before pen-up has its own independent undo step',async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount(),pending=metadataImageIO(f);
+ metadataDrop(p,'arriving.png',100,20);pickInk(p,'pen');
+ ink(p,'pointerdown',3,8,9);ink(p,'pointermove',3,15,18);pending[0].onerror();await f.timers(1200);
+ const withImage=plain(f.data().board);assert.equal(withImage.images.length,1);assert.deepEqual(withImage.strokes,[]);
+ ink(p,'pointerup',3,15,18);await p.save();const both=plain(f.data().board);
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,withImage,'Undo the gesture just completed; keep the earlier reference');
+ p.el('undo').click();await p.save();assert.deepEqual(f.data().board,freshInkBoard());
+ p.el('redo').click();await p.save();assert.deepEqual(f.data().board,withImage);
+ p.el('redo').click();await p.save();assert.deepEqual(f.data().board,both);
+});
+test('mark history: redo while drawing a fresh mark cannot revive the old branch',async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount();await p.draw();p.el('undo').click();await p.save();
+ pickInk(p,'pen');ink(p,'pointerdown',9,90,30);ink(p,'pointermove',9,100,40);
+ p.el('redo').click();ink(p,'pointerup',9,100,40);await p.save();
+ assert.deepEqual(f.data().board.strokes.map(s=>[s.tool,s.points]),[['pen',[{x:90,y:30},{x:100,y:40}]]]);
 });

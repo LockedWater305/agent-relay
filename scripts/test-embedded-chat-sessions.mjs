@@ -3,6 +3,7 @@
 // disposable SQLite (explicit PostgreSQL interval/cast adapter). DOM/auth/H3,
 // history compaction and model refusal are synthetic. No provider/network/media.
 // BZ_EMBEDDED_ROOT selects a frozen baseline; real PGlite/native are separate.
+import { eventEndings, eventWire, writeEventBytes } from './sse-framing-fixtures.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -20,7 +21,7 @@ export const tick=async()=>{for(let i=0;i<16;i++)await new Promise(r=>setImmedia
 export function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
 const response=(data,status=200)=>Response.json(data,{status});
 const selected=(job='job_b',id='sess_b',company='co_bbbbbbbb')=>({session:{id,jobId:job,companyId:company}});
-export async function backend(t){
+export async function backend(t, options={}){
  const db=new DatabaseSync(':memory:'),queries=[],requests=[],turnInputs=[],histories=[],effects=[];
  let user='owner',forbidden=0,failQuery=null;
  db.function('now',()=> '2026-11-15T12:00:00.000Z');
@@ -59,8 +60,16 @@ export async function backend(t){
  const memoryOutput=ts.transpileModule(read('src/lib/buzzy/memory.ts'),{fileName:'memory.ts',compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},reportDiagnostics:true});
  assert.deepEqual(memoryOutput.diagnostics??[],[],'actual memory.ts transpiles without diagnostics');
  const memory=new vm.SourceTextModule(memoryOutput.outputText,{context:ctx});await memory.link(id=>{throw Error(id);});await memory.evaluate();
+ // Exercise the current deterministic intent classifier, but never search or read the web.
+ const voiceTools=new vm.SourceTextModule(stripTypeScriptTypes(read('src/lib/buzzy/voiceTools.ts')),{context:ctx});
+ await voiceTools.link(id=>{
+  if(id==='./search')return synthetic({webSearch:unexpected('web search'),searchAvailable:unexpected('search availability')});
+  if(id==='./webpage')return synthetic({readWebPage:unexpected('web read')});
+  throw Error(id);
+ });await voiceTools.evaluate();
  const serverSource=stripTypeScriptTypes(read('src/lib/buzzy/server.ts'));
  const serverDeps={
+  './voiceTools':{needsWebLookup:voiceTools.namespace.needsWebLookup},
   '@/lib/db':{getSql:async()=>sql},'@/lib/runtime':{isLocalRuntime:()=>true},
   './honcho':{ensurePeer:async()=>{effects.push({kind:'memoryPeer'});}},'./studio':{musicContextForAgent:async()=>''},
   './context':{contextWindowFor:()=>128000,CONTEXT_COMPACT_AT:0.5,compactHistory:messages=>{histories.push(plain(messages));return {messages,compacted:false,droppedCount:0};}},
@@ -74,6 +83,8 @@ export async function backend(t){
   h3:{defineEventHandler:f=>f,getMethod:e=>e.req.method,getHeader:(e,k)=>e.req.headers.get(k),setResponseStatus:(e,n)=>e.status=n,setResponseHeader(){}},
   '@/lib/db':{getSql:async()=>sql},'@/lib/auth/verify.server':{getSessionUserFromHeaders:async()=>user?{id:user}:null},
   './server':{chatLoop:async req=>{turnInputs.push(plain({...req,onText:undefined,onTool:undefined,onStage:undefined,speech:undefined}));return server.namespace.chatLoop(req);}},
+  // A synthetic transport decision, not an inference provider: all completion and network paths remain forbidden.
+  './llm':{localChatTransportIssue:()=>options.transportIssue??null},
   './entitlements':{checkQuota:async value=>{effects.push({kind:'quota',value:plain(value)});return {ok:true};},recordUsage:async value=>{effects.push({kind:'usage',value:plain(value)});}},'./telemetry':{recordTelemetry:async(_sql,value)=>{effects.push({kind:'telemetry',value:plain(value)});}},
  };
  const route=new vm.SourceTextModule(source,{context:ctx});await route.link(id=>synthetic(Object.fromEntries(names(source,id).map(n=>[n,deps[id]?.[n]??unexpected('route '+id+'.'+n)]))));await route.evaluate();
@@ -185,6 +196,23 @@ for(const data of [{reply:'wrong session',sessionId:'sess_a'}, {reply:'wrong job
  const u=ui(async url=>url.endsWith('sessions')?response(selected()):response(data));u.page.send();await tick();assert.match(u.page.texts().at(-1),/turn failed/);assert.equal(u.storage.get('bz_session_id'),'sess_a');u.page.send('next');await tick();assert.deepEqual(u.calls.filter(r=>r.url.endsWith('sessions')).map(r=>r.body),[{jobId:'job_b'},{jobId:'job_b'}]);
 });
 function stream(){let c,cancelled=0;const body=new ReadableStream({start(controller){c=controller;},cancel(){cancelled++;}});return {response:new Response(body,{headers:{'content-type':'text/event-stream'}}),frame:(event,data)=>{try{c.enqueue(new TextEncoder().encode('event: '+event+'\ndata: '+JSON.stringify(data)+'\n\n'));}catch{}},close:()=>{try{c.close();}catch{}},cancelled:()=>cancelled};}
+for(const [line,ends] of eventEndings)for(const bytewise of [false,true]){
+ test('SSE framing: embedded '+line+(bytewise?' byte-by-byte':' in one chunk')+' paints non-ASCII text before the final reply',async()=>{
+  let c;const body=new ReadableStream({start(x){c=x;}});
+  const u=ui(async url=>url.endsWith('sessions')?response(selected()):new Response(body,{headers:{'content-type':'text/event-stream'}}));
+  u.page.send('question');await tick();
+  await writeEventBytes(b=>c.enqueue(b),eventWire('text',{t:'東京 🐝'},ends),bytewise);
+  await tick();assert.equal(u.page.texts().at(-1),'東京 🐝');
+  await writeEventBytes(b=>c.enqueue(b),eventWire('done',{ok:true,reply:'Finished 🐝',sessionId:'sess_b',jobId:'job_b'},ends),bytewise);
+  c.close();await tick();assert.equal(u.page.texts().at(-1),'Finished 🐝');
+  assert.equal(u.page.button.disabled,false);assert.equal(u.calls.length,2);assert.equal(u.storage.get('bz_session_id'),'sess_a');
+ });
+}
+for(const ending of ['\n','\r','\r\n'])test('SSE framing: an EOF without the blank line does not falsely accept embedded done '+JSON.stringify(ending),async()=>{
+ const u=ui(async url=>url.endsWith('sessions')?response(selected()):new Response('event: done'+ending+'data: {"reply":"should not paint"}'+ending,{headers:{'content-type':'text/event-stream'}}));
+ u.page.send('test');await tick();assert.match(u.page.texts().at(-1),/ended without a reply/);assert.equal(u.page.button.disabled,false);
+});
+
 test('matching live stream keeps stage, text and artifact behavior without Talk writes',async()=>{
  const s=stream(),u=ui(async url=>url.endsWith('sessions')?response(selected()):s.response);u.page.send();await tick();s.frame('stage',{label:'Reading'});s.frame('tool',{state:'running',name:'read_context'});s.frame('text',{t:'partial'});await tick();assert.equal(u.page.texts().at(-1),'partial');assert.match(u.page.stage.textContent,/read context/);s.frame('done',{reply:'final',jobId:'job_b',sessionId:'sess_b',artifacts:[{name:'Synthetic metadata',url:'/api/buzzy/assets/1',bytes:4}]});s.close();await tick();assert.equal(u.page.log.children[1].textContent,'final');assert.equal(u.page.log.children.length,3);assert.equal(u.storage.get('bz_session_id'),'sess_a');assert.equal(u.page.button.disabled,false);
 });
@@ -312,4 +340,125 @@ for(const table of ['buzzy_jobs','buzzy_sessions','buzzy_companies'])test('faile
 });
 for(const table of ['buzzy_jobs','buzzy_sessions'])test('stored company changed during resolver wait fails closed: '+table,async t=>{
  const h=await backend(t),gate=deferred();const u=ui(async(url,init)=>{const res=await h.fetch(url,init);if(url.endsWith('sessions')){const data=await res.json();return {ok:res.ok,json:async()=>{await gate.promise;return data;}};}return res;});u.page.send('keep original intent');await tick();const id=table==='buzzy_jobs'?'job_b':'sess_b';h.db.prepare('UPDATE '+table+' SET company_id=? WHERE id=?').run('co_aaaaaaaa',id);const before=h.snapshot();gate.resolve();await tick();try{assert.equal(h.requests.at(-1).status,409);assert.equal(h.turnInputs.length,0);assert.equal(h.effects.length,0);assert.deepEqual(h.snapshot(),before);assert.equal(u.page.input.value,'keep original intent');assert.equal(u.page.log.children.length,0);}finally{h.db.prepare('UPDATE '+table+' SET company_id=? WHERE id=?').run('co_bbbbbbbb',id);}
+});
+
+// IMEs use Enter to commit a candidate (and Escape to dismiss it), not to
+// submit or discard a draft. A legacy composition keydown may carry 229 after
+// isComposing becomes false. Exercise the shipped handlers, not copies of them.
+const compositionKeys=[
+ {name:'active composition',keyCode:13,isComposing:true},
+ {name:'finalization keyCode 229',keyCode:229,isComposing:false},
+];
+for (const surface of ['project','studio','nav']) for (const keys of compositionKeys) {
+ test(surface+' keeps an IME candidate on '+keys.name+' until a separate intentional Enter',async t=>{
+  const h=await backend(t),u=ui(h.fetch,{surface}),page=u.page;
+  page.input.value='とうきょう';
+  let prevented=0;
+  page.input.emit('keydown',{...keys,key:'Enter',preventDefault:()=>prevented++});
+  await tick();
+  assert.equal(prevented,0,'the IME receives the key');
+  assert.equal(h.requests.length,0,'not even the conversation resolver opens');
+  assert.equal(h.messages().length,0);assert.equal(h.effects.length,0);
+  assert.equal(page.input.value,'とうきょう');assert.equal(page.button.disabled,false);
+  page.enter('東京で会いましょう');await tick();
+  assert.equal(h.turnInputs.length,1);assert.equal(h.messages()[0].content,'東京で会いましょう');
+  assert.deepEqual(h.requests.map(r=>r.url),['/api/buzzy/sessions','/api/buzzy/chat']);
+  assert.equal(u.storage.get('bz_session_id'),'sess_a','global Talk selection unchanged');
+ });
+}
+function inlineBetween(src,start,end){
+ const i=src.indexOf(start),j=src.indexOf(end,i+start.length);
+ assert.ok(i>=0&&j>i,'shipped Talk binding exists: '+start);
+ assert.equal(src.indexOf(start,i+start.length),-1,'unambiguous binding: '+start);
+ return src.slice(i,j);
+}
+function talkKeys(which){
+ const src=read('public/buzzy/talk.html'),actions=[];
+ const field=new Element('textarea',()=>{});field.focus=field.select=()=>{};
+ if(which==='composer'){
+  const script=inlineBetween(src,'document.getElementById("chatInput").addEventListener("keydown"','document.getElementById("approveDraft").onclick');
+  vm.runInNewContext(script,{document:{getElementById:()=>field},sendChatMessage:()=>actions.push(['send',field.value])});
+ }else{
+  const script=inlineBetween(src,'function startEditSlot(slotId)','function setBriefEditWidth(on)');
+  const item={classList:{remove(){}},querySelector:s=>s==='.slot-edit-input'?field:new Element('button',()=>{})};
+  vm.runInNewContext(script+'\nstartEditSlot("audience");',{
+   document:{getElementById:()=>({querySelector:()=>item})},chatState:{slots:{}},SLOT_LABELS:{audience:'Audience'},
+   esc:v=>v,setBriefEditWidth(){},saveSlotEdit:(slot,v)=>actions.push(['save',slot,v]),cancelSlotEdit:()=>actions.push(['cancel'])
+  });
+ }
+ assert.equal(field.listeners.keydown.length,1);
+ const press=(key,extra={})=>{let prevented=false;field.emit('keydown',{key,...extra,preventDefault:()=>{prevented=true;}});return prevented;};
+ return {field,actions,press};
+}
+for(const keys of compositionKeys){
+ test('Talk composer keeps IME draft on '+keys.name+'; Shift+Enter and ordinary Enter behave normally',()=>{
+  const {field,actions,press}=talkKeys('composer');field.value='とうきょう';
+  assert.equal(press('Enter',keys),false);assert.deepEqual(actions,[]);assert.equal(field.value,'とうきょう');
+  field.value='東京';assert.equal(press('Enter',{shiftKey:true}),false);assert.deepEqual(actions,[]);
+  assert.equal(press('Enter'),true);assert.deepEqual(actions,[['send','東京']]);
+ });
+ test('Talk brief editor lets the IME use Enter and Escape on '+keys.name+' without saving or canceling',()=>{
+  const {field,actions,press}=talkKeys('brief');field.value='とうきょう';
+  assert.equal(press('Enter',keys),false);assert.equal(press('Escape',keys),false);
+  assert.deepEqual(actions,[]);assert.equal(field.value,'とうきょう');
+  field.value=' 東京 ';assert.equal(press('Enter',{shiftKey:true}),false);assert.deepEqual(actions,[]);
+  assert.equal(press('Enter'),true);assert.deepEqual(actions,[['save','audience','東京']]);
+  press('Escape');assert.deepEqual(actions,[['save','audience','東京'],['cancel']]);
+ });
+}
+for (const code of ['no_inference_config','managed_expired']) for (const surface of ['project','studio','nav']) {
+ test(surface+' preserves the untouched draft after the actual router refuses a '+code+' cold turn', async t=>{
+  const config={transportIssue:{code,error:'Synthetic unavailable transport'}};
+  const h=await backend(t,config),u=ui(h.fetch,{surface}),page=u.page,draft='  Keep this question exactly  ';
+  page.send(draft);await tick();
+  assert.equal(h.requests.at(-1).status,503);assert.equal(h.turnInputs.length,0);
+  assert.equal(h.messages().length,0);assert.equal(h.effects.length,0,'no quota, usage, telemetry or memory-peer effects');
+  assert.equal(page.input.value,draft);assert.equal(page.input.disabled,false);assert.equal(page.button.disabled,false);
+  assert.equal(page.log.children.length,0);assert.match(page.stage.textContent,/not sent.*kept/i);
+  assert.equal(h.requests.length,2,'no automatic retry or later provider work');
+  config.transportIssue=null;page.button.emit('click');await tick();
+  assert.equal(h.turnInputs.length,1);assert.equal(h.messages()[0].content,draft.trim());
+ });
+}
+test('cold chat refusal keeps a newer draft, labels its original question unsent, and never retries',async()=>{
+ const gate=deferred(),u=ui(async url=>url.endsWith('sessions')?response(selected()):gate.promise);
+ u.page.send('original');await tick();u.page.input.value='newer';
+ gate.resolve(response({ok:false,notSent:true,code:'no_inference_config',error:'No transport'},503));await tick();
+ assert.equal(u.page.input.value,'newer');assert.equal(u.calls.length,2);assert.match(u.page.stage.textContent,/newer draft/i);
+ assert.deepEqual(u.page.texts(),['original','Question not sent: No transport']);
+});
+for(const [name,status,data] of [
+ ['unknown code',503,{ok:false,notSent:true,code:'unknown'}],
+ ['missing marker',503,{ok:false,code:'no_inference_config'}],
+ ['wrong status',500,{ok:false,notSent:true,code:'no_inference_config'}],
+ ['missing refusal',503,{notSent:true,code:'managed_expired'}],
+]){
+ test('ambiguous failure ('+name+') never announces a safe retry or automatically retries',async()=>{
+  const u=ui(async url=>url.endsWith('sessions')?response(selected()):response({error:'Ambiguous',...data},status));
+  u.page.send('might have been accepted');await tick();
+  assert.equal(u.page.input.value,'');assert.equal(u.calls.length,2);
+  assert.deepEqual(u.page.texts(),['might have been accepted','That turn failed: Ambiguous']);
+ });
+}
+test('a gateway serving a JSON-looking rejection as text cannot claim the turn was unsent',async()=>{
+ const u=ui(async url=>url.endsWith('sessions')?response(selected()):new Response(
+  JSON.stringify({ok:false,notSent:true,code:'no_inference_config',error:'Ambiguous gateway'}),
+  {status:503,headers:{'Content-Type':'text/plain; charset=utf-8'}}));
+ u.page.send('question');await tick();
+ assert.deepEqual(u.page.texts(),['question','That turn failed: Ambiguous gateway']);assert.equal(u.page.input.value,'');
+});
+test('editing then deliberately clearing the field during a refused turn does not resurrect the old question',async()=>{
+ const gate=deferred(),u=ui(async url=>url.endsWith('sessions')?response(selected()):gate.promise);
+ u.page.send('old question');await tick();
+ u.page.input.value='new draft';u.page.input.emit('input');u.page.input.value='';u.page.input.emit('input');
+ gate.resolve(response({ok:false,notSent:true,code:'managed_expired',error:'Expired'},503));await tick();
+ assert.equal(u.page.input.value,'');assert.deepEqual(u.page.texts(),['old question','Question not sent: Expired']);
+ assert.equal(u.calls.length,2);
+});
+test('identical visible text edited during a pending resolver is still a newer draft',async()=>{
+ const gate=deferred(),u=ui(async url=>url.endsWith('sessions')?gate.promise:response({reply:'ok'}));
+ u.page.send('question');u.page.input.value='question!';u.page.input.emit('input');
+ u.page.input.value='question';u.page.input.emit('input');
+ gate.resolve(response(selected()));await tick();
+ assert.equal(u.page.input.value,'question');assert.deepEqual(u.page.texts(),['question','ok']);assert.equal(u.calls.length,2);
 });

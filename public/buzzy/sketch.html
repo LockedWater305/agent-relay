@@ -182,7 +182,16 @@
     function snapshotJson() {
       // Selection belongs to this exact ordered snapshot, not a reused live
       // array index or a legacy ID that another entry may share.
-      return JSON.stringify({ strokes: strokes, images: images, selectedImage: images.indexOf(selected) });
+      return JSON.stringify({ strokes: strokes, images: committedImages(), selectedImage: images.indexOf(selected) });
+    }
+    function committedImages() {
+      // Geometry updates live for the preview. Until that pointer is settled,
+      // other undo entries and autosaves must see the last committed geometry.
+      if (!drag || !drag.changed) return images;
+      return images.map(function (im) {
+        if (im !== drag.image) return im;
+        return Object.assign({}, im, drag.mode === "move" ? { x: drag.ox, y: drag.oy } : { w: drag.ow, h: drag.oh });
+      });
     }
     function snapshot() {
       undoStack.push(snapshotJson());
@@ -317,6 +326,7 @@
     }
     function undo() {
       if (!editable()) return;
+      finishStroke(); // Undo the current mark, not an older edit underneath it.
       if (!undoStack.length) { setStatus("Nothing to undo."); return; }
       redoStack.push(snapshotJson());
       applySnapshot(undoStack.pop());
@@ -325,6 +335,7 @@
     }
     function redo() {
       if (!editable()) return;
+      finishStroke(); // Newly drawn ink starts a new history branch.
       if (!redoStack.length) { setStatus("Nothing to redo."); return; }
       undoStack.push(snapshotJson());
       applySnapshot(redoStack.pop());
@@ -333,6 +344,7 @@
     }
     var drag = null;
     var draft = null;
+    var draftPointerId = null; // transient; never serialize device identity into a board
     var scale = 1;           // canvas pixels per CSS pixel
 
     function resize() {
@@ -500,9 +512,8 @@
 
     var selectedStroke = null;
     canvas.addEventListener("pointerdown", function (e) {
-      if (!editable()) return;
+      if (!editable() || draft || drag) return;
       if (tool === "select") {
-        if (drag) return;
         selectedStroke = hitTest(pt(e));
         if (selected) { selected = null; renderImages(); }
         redraw();
@@ -524,24 +535,30 @@
         }
         return;
       }
-      snapshot();
+      draftPointerId = e.pointerId;
       draft = tool === "pen"
         ? { tool: "pen", color: color, width: 3, points: [p] }
         : { tool: tool, color: color, width: 3, x1: p.x, y1: p.y, x2: p.x, y2: p.y };
       redraw();
     });
     canvas.addEventListener("pointermove", function (e) {
-      if (!draft || !editable()) return;
+      if (!draft || e.pointerId !== draftPointerId || !editable()) return;
       var p = pt(e);
       if (draft.tool === "pen") draft.points.push(p);
       else { draft.x2 = p.x; draft.y2 = p.y; }
       redraw();
     });
-    function finishStroke() {
-      if (!draft || !hydrated || !ownsPage()) return;
+    function finishStroke(e) {
+      // Save, page departure, and desktop drain intentionally settle the
+      // current pointer without an event. Native events can settle only their own.
+      if (!draft || (e && e.pointerId !== draftPointerId) || !hydrated || !ownsPage()) return;
+      // A reference may have arrived while the pen was down. Record Undo in
+      // commit order so discarding this stroke does not discard that image.
+      snapshot();
       draft.id = newId();
       strokes.push(draft);
       draft = null;
+      draftPointerId = null;
       redraw();
       changed();
       setStatus(strokes.length + " marks on the board");
@@ -590,7 +607,7 @@
         wrap.addEventListener("pointerdown", function (e) {
           if (tool !== "select" || !editable() || !wrap.isConnected || images.indexOf(im) < 0) return;
           e.stopPropagation();
-          if (drag) return;
+          if (drag || draft) return;
           selected = im;
           if (selectedStroke) { selectedStroke = null; redraw(); }
           drag = { image: im, pointerId: e.pointerId, mode: e.target === handle ? "resize" : "move", sx: e.clientX, sy: e.clientY, ox: im.x, oy: im.y, ow: im.w, oh: im.h };
@@ -624,8 +641,14 @@
     });
     function finishImageDrag(e) {
       if (!drag || (e && e.pointerId !== drag.pointerId)) return;
-      if (drag.changed && images.indexOf(drag.image) >= 0 && hydrated && ownsPage()) changed();
+      var im = drag.image;
+      var didChange = drag.changed && images.indexOf(im) >= 0 && hydrated && ownsPage() &&
+        (drag.mode === "move" ? im.x !== drag.ox || im.y !== drag.oy : im.w !== drag.ow || im.h !== drag.oh);
+      // One history entry per committed gesture, including an explicit Save or
+      // document drain. An excursion back to the origin leaves Redo untouched.
+      if (didChange) snapshot();
       drag = null;
+      if (didChange) changed();
     }
     window.addEventListener("pointerup", finishImageDrag);
     window.addEventListener("pointercancel", finishImageDrag);
@@ -702,6 +725,7 @@
     $("clear").addEventListener("click", function () {
       if (!editable()) return;
       if (!confirm("Clear every mark you drew? (images stay)")) return;
+      finishStroke();
       snapshot();
       strokes = []; redraw();
       changed();
@@ -805,7 +829,7 @@
       // Images are data-only records, just like strokes. Retain their existing
       // IDs/metadata exactly; legacy absent or duplicate IDs are not rewritten.
       // Live selection/drag use the entry itself, never first-match ID lookup.
-      return { version: 1, strokes: strokes, images: images };
+      return { version: 1, strokes: strokes, images: committedImages() };
     }
 
     $("save").addEventListener("click", function () {

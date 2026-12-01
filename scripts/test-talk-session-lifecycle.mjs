@@ -210,3 +210,125 @@ test('legacy null-company compatibility still rejects foreign company and missin
   const h=await routeHarness(),r=await h.request('/api/buzzy/sessions',{method:'POST',body:JSON.stringify(body)});assert.ok([400,404].includes(r.status));assert.equal(h.reads.some(q=>q.text.includes('INSERT INTO buzzy_sessions')),false);
  }
 });
+
+// Exercise the actual Talk work-search and recent-list bindings with reorderable
+// GETs, a deterministic debounce clock and replaceable shell panels. No live IO.
+function searchFixture() {
+ const start=html.indexOf('    var rwSearchQuery ='),end=html.indexOf('    function ensureChatSession',start);
+ assert.ok(start>=0&&end>start);
+ const calls=[],timers=new Map(),doc={activeElement:null},other={};
+ let tickId=0,company=null,wrapper=null,cache=null,panel=null;
+ class Input{
+  constructor(value=''){this.value=value;this.handlers={};this.selectionStart=this.selectionEnd=value.length;}
+  addEventListener(name,cb){(this.handlers[name]??=[]).push(cb);}
+  focus(){doc.activeElement=this;}
+  setSelectionRange(a,b){this.selectionStart=a;this.selectionEnd=b;}
+  emit(name,e={}){for(const cb of this.handlers[name]||[])cb({type:name,preventDefault(){},...e});}
+ }
+ class Panel{
+  constructor(){this.nodes={};this.isConnected=true;}
+  set innerHTML(v){
+   this.raw=v;this.nodes={};
+   if(/id="rwSearch"/.test(v))this.nodes['#rwSearch']=new Input((v.match(/id="rwSearch"[^>]*?value="([^"]*)"/)||[])[1]||'');
+   if(/id="rwSearchStatus"/.test(v))this.nodes['#rwSearchStatus']={textContent:'Searching…'};
+   if(/id="rwSearchResults"/.test(v))this.nodes['#rwSearchResults']={innerHTML:'',querySelectorAll:()=>[]};
+  }
+  querySelector(k){return this.nodes[k]??null;}
+  querySelectorAll(){return [];}
+ }
+ panel=new Panel();
+ doc.getElementById=(id)=>id==='recentBelow'?panel:id==='bzPage'?wrapper:id==='bzPageCache'?cache:null;
+ const window={location:{pathname:'/buzzy/talk',href:'/buzzy/talk'},BeeZillaShell:{navigationEpoch:3}};
+ const ctx=vm.createContext({document:doc,window,activeCompanyId:()=>company,SESSIONS_BASE:'/api/buzzy/sessions',
+  esc:s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'),timeAgo:()=>'',rowSub:()=>'',rwShowAll:false,
+  setTimeout:(cb)=>{const id=++tickId;timers.set(id,cb);return id;},clearTimeout:id=>timers.delete(id),
+  fetch:(url,opts)=>{assert.equal(opts.credentials,'same-origin');assert.equal(opts.method??'GET','GET');
+   assert.ok(/^\/api\/buzzy\/(search\?q=|jobs(?:\?|$)|sessions(?:\?|$))/.test(url));
+   let resolve,reject;const p=new Promise((a,b)=>{resolve=a;reject=b;});
+   const c={url,resolve,reject,finish:(data,status=200)=>resolve({ok:status===200,status,json:async()=>data})};calls.push(c);return p;},
+ });
+ vm.runInContext(html.slice(start,end),ctx);
+ const input=()=>panel.querySelector('#rwSearch'),status=()=>panel.querySelector('#rwSearchStatus')?.textContent??'',results=()=>panel.querySelector('#rwSearchResults')?.innerHTML??'';
+ const settle=()=>new Promise(r=>setImmediate(r));
+ function draw(q){ctx.rwSearchQuery=q;ctx.renderWorkSearch(q);}
+ function type(s,props){input().value=s;input().emit('input',props);}
+ function clock(){const batch=[...timers];timers.clear();for(const [,f] of batch)f();}
+ return {calls,input,status,results,draw,type,clock,settle,doc,other,window,
+  recent:()=>{ctx.rwSearchQuery='';ctx.showRecentWork();},panel:()=>panel,company:v=>company=v,
+  remount:()=>{panel.isConnected=false;panel=new Panel();wrapper={querySelector:k=>k==='#recentBelow'?panel:null,contains:n=>n===panel};cache={};}
+ };
+}
+const searchJobs=title=>({ok:true,jobs:[{id:'job',title,companyName:'Example'}],sessions:[]});
+for(const phase of ['headers','body','error','401']){
+ test('Talk work search: late '+phase+' from an older query cannot paint or redirect a newer result',async()=>{
+  const h=searchFixture();h.draw('old');
+  let body;if(phase==='body'){body=deferred();h.calls[0].resolve({ok:true,status:200,json:()=>body.promise});await h.settle();}
+  h.draw('new');h.calls[1].finish(searchJobs('New result'));await h.settle();
+  if(phase==='body')body.resolve(searchJobs('Old result'));
+  else if(phase==='error')h.calls[0].reject(Error('offline'));
+  else h.calls[0].finish(searchJobs('Old result'),phase==='401'?401:200);
+  await h.settle();assert.match(h.status(),/for "new"/);assert.match(h.results(),/New result/);assert.doesNotMatch(h.results(),/Old result/);
+  assert.equal(h.window.location.href,'/buzzy/talk');
+ });
+}
+test('Talk work search: an active 401 still takes the signed-out user to landing',async()=>{
+ const h=searchFixture();h.draw('work');h.calls[0].finish({},401);await h.settle();assert.equal(h.window.location.href,'/buzzy/landing');
+});
+test('Talk work search: Escape cancels a pending debounce as well as clearing the search',async()=>{
+ const h=searchFixture();h.draw('old');h.type('stale');h.input().emit('keydown',{key:'Escape'});
+ h.clock();await h.settle();assert.deepEqual(h.calls.map(c=>c.url),['/api/buzzy/search?q=old','/api/buzzy/jobs','/api/buzzy/sessions']);
+ h.calls[0].finish({},401);h.calls[1].finish({jobs:[]});h.calls[2].finish({sessions:[]});await h.settle();
+ assert.equal(h.window.location.href,'/buzzy/talk');assert.equal(h.input().value,'');assert.match(h.panel().raw,/Recent work/);
+});
+test('Talk work search: a typed newer query invalidates the old result immediately, even during debounce',async()=>{
+ const h=searchFixture();h.draw('old');h.type('later');h.calls[0].finish({},401);await h.settle();
+ assert.equal(h.window.location.href,'/buzzy/talk');assert.deepEqual(h.calls.map(c=>c.url),['/api/buzzy/search?q=old']);
+ h.clock();h.calls[1].finish(searchJobs('latest'));await h.settle();assert.match(h.results(),/latest/);
+});
+test('Talk work search: deleting to one character removes previous results and never sends a one-character query',async()=>{
+ const h=searchFixture();h.draw('wide');h.calls[0].finish(searchJobs('old job'));await h.settle();assert.match(h.results(),/old job/);
+ h.type('w');h.clock();await h.settle();assert.doesNotMatch(h.results(),/old job/);assert.match(h.status(),/two|2/i);assert.equal(h.calls.length,1);
+});
+test('Talk work search: IME input and Escape do not query or throw away an unfinished candidate',async()=>{
+ const h=searchFixture();h.draw('old');const field=h.input();field.emit('compositionstart');h.type('とうきょう',{isComposing:true});
+ field.emit('keydown',{key:'Escape',isComposing:true,keyCode:27});h.clock();await h.settle();assert.equal(h.calls.length,1);assert.equal(field.value,'とうきょう');
+ field.value='東京';field.emit('compositionend');h.type('東京');h.clock();await h.settle();
+ assert.deepEqual(h.calls.map(c=>c.url),['/api/buzzy/search?q=old','/api/buzzy/search?q='+encodeURIComponent('東京')]);
+});
+test('Talk work search: a result repaint does not steal focus from the chat composer or reset the search cursor',async()=>{
+ const h=searchFixture();h.draw('old');const old=h.input();old.focus();h.type('abcd');old.setSelectionRange(2,2);h.clock();
+ assert.equal(h.input(),old);assert.equal(h.input().selectionStart,2);
+ h.type('abcde');h.doc.activeElement=h.other;h.clock();assert.equal(h.doc.activeElement,h.other);
+});
+for(const replacement of ['company','route','shell navigation','panel']){
+ test('Talk work search: old '+replacement+' cannot redirect or issue a queued search after departure',async()=>{
+  const h=searchFixture();h.draw('old');h.type('queued');
+  if(replacement==='company')h.company('other');else if(replacement==='route')h.window.location.pathname='/buzzy/library';
+  else if(replacement==='shell navigation')h.window.BeeZillaShell.navigationEpoch++;
+  else h.remount();
+  h.clock();h.calls[0].finish({},401);await h.settle();
+  assert.equal(h.calls.length,1);assert.equal(h.window.location.href,'/buzzy/talk');
+ });
+}
+test('Talk work search: slow recent-work jobs and sessions cannot overwrite an active search',async()=>{
+ const h=searchFixture();h.recent();h.draw('new');h.calls[2].finish(searchJobs('Search item'));await h.settle();
+ h.calls[0].finish({jobs:[]});h.calls[1].finish({sessions:[]});await h.settle();assert.match(h.status(),/for "new"/);assert.match(h.results(),/Search item/);
+});
+test('Talk work search: current query errors remain actionable and a retry can show results',async()=>{
+ const h=searchFixture();h.draw('draft');h.calls[0].reject(Error('offline'));await h.settle();
+ assert.match(h.status(),/couldn.t search/i);h.draw('draft');h.calls[1].finish(searchJobs('Recovered'));await h.settle();
+ assert.match(h.results(),/Recovered/);assert.equal(h.window.location.href,'/buzzy/talk');
+});
+test('Talk work search: switching out of Recent keeps the draft and selection without focusing a different field',async()=>{
+ const h=searchFixture();h.recent();h.calls[0].finish({jobs:[]});h.calls[1].finish({sessions:[]});await h.settle();
+ const field=h.input();field.focus();h.type('  ship work  ');field.setSelectionRange(3,5);h.clock();
+ assert.notEqual(h.input(),field);assert.equal(h.input().value,'  ship work  ');assert.equal(h.doc.activeElement,h.input());
+ assert.equal(h.input().selectionStart,3);assert.equal(h.input().selectionEnd,5);
+ assert.equal(h.calls.at(-1).url,'/api/buzzy/search?q=ship%20work');
+});
+test('Talk work search: callbacks from a retired field cannot cancel or replace a newly mounted query',async()=>{
+ const h=searchFixture();h.draw('old');const retired=h.input();h.remount();h.draw('new');
+ retired.value='unexpected';retired.emit('compositionstart');retired.emit('compositionend');retired.emit('input');retired.emit('keydown',{key:'Escape'});
+ h.clock();h.calls[1].finish(searchJobs('New view'));await h.settle();
+ assert.deepEqual(h.calls.map(c=>c.url),['/api/buzzy/search?q=old','/api/buzzy/search?q=new']);assert.match(h.results(),/New view/);
+});

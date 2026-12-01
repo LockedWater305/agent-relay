@@ -8,9 +8,9 @@
  *
  * Run: npx tsx scripts/test-recipe-trust.ts
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync, cpSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, win32, posix } from "node:path";
 import { RECIPES } from "../src/lib/buzzy/recipes";
 import { compileRecipeChecks } from "../src/lib/recipe-checks";
 import {
@@ -132,6 +132,44 @@ check("cache lists the verified recipe", listed.valid.length === 1 && listed.rej
 
 const read = readRecipe(dataDir, recipe.id, undefined, anchors);
 check("cache read returns bytes", read.ok && (read.bytes?.length ?? 0) > 0);
+
+// Ordinary backup/restore and moving the app data folder must not require a download.
+const restored = mkdtempSync(join(tmpdir(), "bz-recipe-restore-"));
+const movedParent = mkdtempSync(join(tmpdir(), "bz-recipe-moved-"));
+try {
+  cpSync(cacheDir(dataDir), cacheDir(restored), { recursive: true });
+  const copied = readRecipe(restored, recipe.id, "1.0.0", anchors);
+  check("copied cache reads exact bundled bytes from the restored root",
+    copied.ok && dirname(copied.entry?.file ?? "") === cacheDir(restored) &&
+    Buffer.from(copied.bytes ?? []).equals(Buffer.from(good.bytes)));
+  const moved = join(movedParent, "application");
+  renameSync(restored, moved);
+  const reopened = readRecipe(moved, recipe.id, "1.0.0", anchors);
+  check("moved cache still opens the expected offline recipe",
+    reopened.ok && dirname(reopened.entry?.file ?? "") === cacheDir(moved) &&
+    Buffer.from(reopened.bytes ?? []).equals(Buffer.from(good.bytes)));
+  const reinstall = putRecipe(moved, good.bytes, anchors);
+  check("reinstall after restore leaves one entry and the original cache unchanged",
+    reinstall.ok && listRecipes(moved, anchors).valid.length === 1 &&
+    readRecipe(dataDir, recipe.id, "1.0.0", anchors).ok);
+
+  const indexFile = join(cacheDir(moved), "index.json");
+  const row = JSON.parse(readFileSync(indexFile, "utf8"))[0];
+  const archivedName = basename(row.file);
+  for (const [system, archivedPath] of [
+    ["Windows", win32.join("D:", win32.sep, "BeeZilla", "recipes", archivedName)],
+    ["POSIX", posix.join("/", "previous-home", "recipes", archivedName)],
+  ]) {
+    writeFileSync(indexFile, JSON.stringify([{ ...row, file: archivedPath }]));
+    const imported = readRecipe(moved, recipe.id, "1.0.0", anchors);
+    check(`restore from a ${system} backup verifies and reads exact local bytes`,
+      imported.ok && dirname(imported.entry?.file ?? "") === cacheDir(moved) &&
+      Buffer.from(imported.bytes ?? []).equals(Buffer.from(good.bytes)));
+  }
+} finally {
+  rmSync(restored, { recursive: true, force: true });
+  rmSync(movedParent, { recursive: true, force: true });
+}
 
 // A file on disk can be rewritten — the cache must not trust it blindly.
 writeFileSync(cachedFile, tampered);

@@ -6,6 +6,7 @@
  * Only the shipped functions execute; all browser IO is deterministic and fake.
  * No browser, audio device, network, provider, dependencies or source snapshots.
  */
+import { eventEndings, eventWire, writeEventBytes } from './sse-framing-fixtures.mjs';
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -1161,6 +1162,25 @@ function streamFixture(request) {
     frame(event, data) { reads.at(-1).resolve({ done: false, value: new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`) }); },
   };
 }
+for(const lane of ['text','voice'])for(const [line,ends] of eventEndings)for(const bytewise of [false,true]){
+ test('SSE framing: '+lane+' '+line+(bytewise?' byte-by-byte':' in one chunk')+' renders partial and final UTF-8',async()=>{
+  const h=thinkingHarness({lane}),first=await startThinking(h);
+  const stream=streamFixture(first.request);await settle();
+  async function write(bytes){stream.reads.at(-1).resolve({done:false,value:bytes});await settle();}
+  await writeEventBytes(write,eventWire('text',{t:'東京 🐝'},ends),bytewise);
+  assert.equal(h.streaming().length,1);assert.equal(h.streaming()[0].textContent,'東京 🐝');
+  await writeEventBytes(write,eventWire('done',{ok:true,reply:'Finished 🐝'},ends),bytewise);
+  stream.reads.at(-1).resolve({done:true});await first.sending;
+  assertTurnSettled(h);assert.match(h.container.innerHTML,/Finished 🐝/);
+ });
+}
+for(const lane of ['text','voice'])test('SSE framing: '+lane+' ignores an incomplete final frame rather than inventing a reply',async()=>{
+ const h=thinkingHarness({lane}),first=await startThinking(h),stream=streamFixture(first.request);await settle();
+ stream.reads.at(-1).resolve({done:false,value:new TextEncoder().encode('event: done\r\ndata: {"ok":true,"reply":"incomplete reply"}\r\n')});await settle();
+ stream.reads.at(-1).resolve({done:true});await first.sending;assertTurnSettled(h);assert.doesNotMatch(h.container.innerHTML,/incomplete reply/);
+ assert.match(h.node('chatError').textContent,/reach/);
+});
+
 for (const outcome of ["JSON parse", "transport", "timeout", "abort"]) {
   test(`thinking cleanup: buffered ${outcome} releases its indicator and permits retry`, async () => {
     const h = thinkingHarness(); const first = await startThinking(h);
