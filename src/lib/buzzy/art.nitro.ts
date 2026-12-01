@@ -104,7 +104,7 @@ export default defineEventHandler(async (event) => {
           jsonb_set(COALESCE(data, '{}'::jsonb), '{board}', ${JSON.stringify(board)}::jsonb, true),
           '{sources}',
           COALESCE((SELECT jsonb_agg(x) FROM jsonb_array_elements(COALESCE(data->'sources', '[]'::jsonb)) x
-                    WHERE x->>'kind' <> 'board'), '[]'::jsonb) || ${JSON.stringify([source])}::jsonb,
+                    WHERE x->>'kind' IS DISTINCT FROM 'board'), '[]'::jsonb) || ${JSON.stringify([source])}::jsonb,
           true),
         updated_at = now()
       WHERE id = ${jobId} AND user_id = ${user.id}
