@@ -51,6 +51,7 @@ export async function fixture(t,board=savedBoard){
  const provider=()=>{providerCalls++;throw Error('Provider/generation activity forbidden');};
  const route=new vm.SourceTextModule(stripTypeScriptTypes(read('src/lib/buzzy/art.nitro.ts')),{context});
  await route.link(id=>{
+  if(id==='node:crypto')return dependency({createHash});
   if(id==='h3')return dependency({defineEventHandler:f=>f,getMethod:e=>e.req.method,setResponseStatus(){}});
   if(id==='@/lib/db')return dependency({getSql:async()=>sql});
   if(id==='@/lib/auth/verify.server')return dependency({getSessionUserFromHeaders:async()=>user?{id:user}:null});
@@ -83,6 +84,7 @@ export async function fixture(t,board=savedBoard){
  f.h=h;f.uiRequests=[];
  f.defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});holds.push(resolve);return {promise,resolve,reject};};
  function prepareDocument(){
+ h.context.crypto=globalThis.crypto;
  const create=h.document.createElement.bind(h.document);
  h.document.createElement=function(tag){
   const el=create(tag);el.disabled=false;el.classList={add(){},remove(){},toggle(){}};
@@ -981,7 +983,8 @@ test('a suppressed Art save cannot acknowledge an unchanged board and explicit r
  f.db.exec('DROP TRIGGER suppress_sketch_save');
  await page.save();
  assert.equal(f.posts()[1].status,200);
- assert.deepEqual(f.posts()[1].response,{ok:true,saved:true});
+ assert.equal(f.posts()[1].response.ok,true);assert.equal(f.posts()[1].response.saved,true);
+ assert.match(f.posts()[1].response.boardVersion,/^[a-f0-9]{64}$/);
  assert.equal(f.data().board.strokes.length,before.board.strokes.length+1);
  assert.equal(f.posts().length,2,'no automatic extra mutation');
  assert.match(page.el('savedFlag').textContent,/Saved to project/);
@@ -1087,4 +1090,37 @@ test('mark history: redo while drawing a fresh mark cannot revive the old branch
  pickInk(p,'pen');ink(p,'pointerdown',9,90,30);ink(p,'pointermove',9,100,40);
  p.el('redo').click();ink(p,'pointerup',9,100,40);await p.save();
  assert.deepEqual(f.data().board.strokes.map(s=>[s.tool,s.points]),[['pen',[{x:90,y:30},{x:100,y:40}]]]);
+});
+
+async function produceConflict(f,p) {
+ const remote={version:1,images:[],strokes:[{id:'accepted-other',tool:'pen',color:'#ffd40d',width:3,points:[{x:300,y:88}]}]};
+ assert.equal((await f.api('/api/buzzy/art',{method:'POST',body:JSON.stringify({action:'save',jobId:'job_board',board:remote})})).status,200);
+ await p.draw();await p.save();assert.match(p.el('savedFlag').textContent,/another editor/);return remote;
+}
+for(const fault of ['creation-ack','write-ack'])test('separate copy: lost '+fault+' can recover without overwriting either original or later edits',async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount(),remote=await produceConflict(f,p);
+ let injected=false;
+ f.transport=async(req,next)=>{
+   const r=await next();if(!injected&&((fault==='creation-ack'&&req.url==='/api/buzzy/jobs')||
+     (fault==='write-ack'&&req.body?.action==='save'&&req.body.jobId!=='job_board'))){injected=true;throw Error('lost ACK after commit');}
+   return r;
+ };
+ p.el('saveCopy').click();await drain();assert.equal(injected,true);assert.match(p.el('savedFlag').textContent,/Copy not confirmed/);
+ assert.deepEqual(f.data().board,remote);
+ await p.draw();p.el('saveCopy').click();await drain();
+ const jobs=f.uiRequests.filter(r=>r.url==='/api/buzzy/jobs');
+ assert.equal(jobs.length,1,'retries must not upsert empty project data or create duplicate jobs');
+ const id=jobs[0].body.id;assert.equal(f.h.location.search,'?job='+id);
+ assert.equal(f.data(id).board.strokes.length,2);assert.deepEqual(f.data().board,remote);
+ assert.equal(p.el('saveCopy').hidden,true);
+});
+test('a lost save ACK cannot authorize overwriting another editor who subsequently changed the board',async t=>{
+ const f=await fixture(t,freshInkBoard()),p=await f.mount();await p.draw();
+ let lost=false;f.transport=async(req,next)=>{const r=await next();if(!lost&&req.method==='POST'){lost=true;throw Error('lost acknowledgement');}return r;};
+ await p.save();assert.equal(f.data().board.strokes.length,1);
+ f.transport=null;const other=await produceConflict(f,p);
+ assert.deepEqual(f.data().board,other);
+ const writes=f.posts().length;await p.draw();await f.timers(1200);await p.save();assert.equal(f.posts().length,writes,'no repeated contested writes');
+ assert.equal(await f.h.shell.go('/buzzy/memory'),false,'remain on the recoverable unsaved copy');
+ assert.equal(p.stage.isConnected,true);
 });

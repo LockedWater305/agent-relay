@@ -253,11 +253,15 @@ async function createPgliteSql(): Promise<Sql> {
     const doneRows = await pg.query<{ name: string }>(
       "select name from _migrations",
     );
-    const done = new Set(doneRows.rows.map((r) => r.name));
+    // Bundled keys use '/', disk fallback uses the platform separator. Older
+    // Windows installs recorded the full path; compare those historical rows by
+    // filename too, without rewriting their original names or timestamps.
+    const migrationName = (key: string) => key.split(/[/\\]/).pop()!;
+    const done = new Set(doneRows.rows.map((r) => migrationName(r.name)));
     for (const [path, text] of Object.entries(migrations).sort(([a], [b]) =>
       a.localeCompare(b),
     )) {
-      const name = path.split("/").pop() as string;
+      const name = migrationName(path);
       if (done.has(name)) continue;
       // Apply + record atomically (parity with scripts/migrate.mjs) so a failed
       // statement can't leave a file half-applied but untracked.

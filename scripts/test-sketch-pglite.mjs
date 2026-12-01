@@ -3,6 +3,7 @@
 // adapter. Real file-backed PGlite executes the production SQL untranslated.
 // Auth, H3 and project-title I/O are doubles; provider calls are forbidden.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -18,7 +19,7 @@ const migrations=['0019_buzzy_jobs.sql','0048_buzzy_assets.sql','0052_buzzy_proj
 const initialBoard={version:1,strokes:[],images:[{id:'ref',x:15,y:21,w:160,h:90,url:'/synthetic/reference.png'}]};
 const query=(job='job_board')=>'/api/buzzy/art?job='+job;
 
-async function openStore(directory) {
+async function openStore(directory, {afterOwnedRead} = {}) {
  const context=vm.createContext({Response,Request,Headers,URLSearchParams,Buffer,console,
    process:{env:{BZ_DATA_DIR:directory},cwd:()=>directory}});
  const bundled=Object.fromEntries(await Promise.all(migrations.map(async name=>[name,await read('migrations/'+name)])));
@@ -35,13 +36,19 @@ async function openStore(directory) {
  const sql=await db.namespace.getSql();
  const blocked=()=>assert.fail('board save must not call a provider');
  const deps={
+   'node:crypto':{createHash},
    h3:{defineEventHandler:fn=>fn,getMethod:e=>e.req.method,setResponseStatus(){}},
    '@/lib/auth/verify.server':{getSessionUserFromHeaders:async headers=>({id:headers.get('x-test-owner')})},
    './modelPrefs':{readLocalOnlyPreference:blocked},'./entitlements':{checkQuota:blocked,recordUsage:blocked},
    './art':{generateImage:blocked,storeImage:blocked,artConfigured:()=>false,imageModel:()=>'test-no-provider'},
  };
  const art=new vm.SourceTextModule(stripTypeScriptTypes(await read('src/lib/buzzy/art.nitro.ts')),{context});
- await art.link(id=>{if(id==='@/lib/db')return db;assert.ok(Object.hasOwn(deps,id),id);return synth(deps[id]);});await art.evaluate();
+ const traced=afterOwnedRead&&synth({getSql:async()=>async(strings,...params)=>{
+   const rows=await sql(strings,...params);
+   if(strings.join('?').includes('SELECT id, data FROM buzzy_jobs'))await afterOwnedRead();
+   return rows;
+ }});
+ await art.link(id=>{if(id==='@/lib/db')return traced||db;assert.ok(Object.hasOwn(deps,id),id);return synth(deps[id]);});await art.evaluate();
  const request=(url,method='GET',body,owner='owner')=>art.namespace.default({path:url,req:new Request('http://fixture.invalid'+url,{
    method,headers:{'x-test-owner':owner,'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})
  })});
@@ -97,4 +104,68 @@ test('real PGlite: Sketch survives a closed/reopened database and preserves unre
  const declined=await s.request('/api/buzzy/art','POST',{action:'save',jobId:'job_board',board:initialBoard});
  assert.equal(declined.status,409);assert.equal((await declined.json()).code,'conflict');
  assert.deepEqual((await (await s.request(query())).json()).board,moved);
+});
+
+test('real PGlite two editors: a stale document must not silently overwrite an accepted mark',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'bz-sketch-multieditor-'));
+ let store;
+ t.after(async()=>{try{if(store)await store.close();}finally{await rm(dir,{recursive:true,force:true});}});
+ store=await openStore(dir);
+ await store.sql`INSERT INTO buzzy_jobs(id,user_id,data) VALUES('job_board','owner',${JSON.stringify({board:initialBoard})}::jsonb)`;
+ const freshProjects=[];
+ async function editor() {
+   const f=await fixture(t,initialBoard),wait=[];
+   f.transport=req=>{
+     // Job-creation endpoint is a seam. All actual Art traffic still goes
+     // through its production handler and the real database.
+     const op=req.url==='/api/buzzy/jobs'?(async()=>{
+       assert.match(req.body.id,/^job_art_[a-f0-9]{32}$/);freshProjects.push(req.body.id);
+       await store.sql`INSERT INTO buzzy_jobs(id,user_id,title,data) VALUES(${req.body.id},'owner',${req.body.title},'{}'::jsonb)`;
+       return new Response('{"ok":true}',{status:200});
+     })():store.request(req.url,req.method,req.body);wait.push(op);return op;};
+   async function settled(){await drain();while(wait.length){await Promise.all(wait.splice(0));await drain();}}
+   const p=await f.mount();await settled();p.tools.find(n=>n.getAttribute('data-tool')==='pen').click();
+   return {p,settled,async mark(x){const el=p.el('board');el.dispatch('pointerdown',{pointerId:1,clientX:x,clientY:55});
+     el.dispatch('pointerup',{pointerId:1,clientX:x,clientY:55});await p.save();await settled();}};
+ }
+ const a=await editor(),b=await editor();await a.mark(20);
+ assert.match(a.p.el('savedFlag').textContent,/Saved to project/);
+ const first=(await (await store.request(query())).json()).board;
+ assert.deepEqual(first.strokes.map(s=>s.points[0].x),[20]);
+ await b.mark(70);
+ const last=(await (await store.request(query())).json()).board;
+ assert.deepEqual(last,first,'a stale editor must not overwrite the accepted mark');
+ assert.match(b.p.el('savedFlag').textContent,/another editor/);assert.equal(b.p.el('saveCopy').hidden,false);
+ assert.equal(freshProjects.length,0,'never fork silently');b.p.el('saveCopy').click();b.p.el('saveCopy').click();await b.settled();
+ assert.equal(freshProjects.length,1);
+ const copy=(await (await store.request(query(freshProjects[0]))).json()).board;
+ assert.deepEqual(copy.strokes.map(s=>s.points[0].x),[70]);
+ assert.deepEqual((await (await store.request(query())).json()).board,first);
+ assert.equal(b.p.el('saveCopy').hidden,true);assert.match(b.p.el('savedFlag').textContent,/separate project/);
+ await b.mark(80);assert.deepEqual((await (await store.request(query(freshProjects[0]))).json()).board.strokes.map(s=>s.points[0].x),[70,80]);
+ assert.deepEqual((await (await store.request(query())).json()).board,first);
+});
+
+test('real PGlite two concurrent writes: only one can commit after both readers saw the same base',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'bz-sketch-cas-'));
+ let store, reads=0, release;const both=new Promise(r=>{release=r;});
+ t.after(async()=>{release();try{if(store)await store.close();}finally{await rm(dir,{recursive:true,force:true});}});
+ store=await openStore(dir,{afterOwnedRead:async()=>{
+   reads++;if(reads===2)release();if(reads<=2)await both;
+ }});
+ await store.sql`INSERT INTO buzzy_jobs(id,user_id,data) VALUES('job_board','owner',${JSON.stringify({board:initialBoard})}::jsonb)`;
+ const initial=(await (await store.request(query())).json());
+ const update=(x,token=initial.boardVersion)=>store.request('/api/buzzy/art','POST',{action:'save',jobId:'job_board',baseVersion:token,board:{
+   ...initialBoard,strokes:[{id:'m'+x,tool:'pen',color:'#ffd40d',width:3,points:[{x,y:8}]}]
+ }});
+ const replies=await Promise.all([update(12),update(26)]);assert.deepEqual(replies.map(r=>r.status).sort(),[200,409]);
+ const winner=replies[0].status===200?12:26;
+ const kept=(await (await store.request(query())).json());
+ assert.deepEqual(kept.board.strokes.map(s=>s.points[0].x),[winner]);
+ assert.equal((await replies.find(r=>r.status===409).json()).code,'board_conflict');
+ // Benign project metadata updates must not create a board conflict. An invalid
+ // precondition may not silently degrade into an unguarded legacy write.
+ await store.sql`UPDATE buzzy_jobs SET title='other project activity' WHERE id='job_board'`;
+ assert.equal((await update(44,kept.boardVersion)).status,200);
+ assert.equal((await update(45,'invalid')).status,400);
 });

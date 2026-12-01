@@ -5416,9 +5416,6 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               if (c) c.insertBefore(liveBubble, c.firstChild);
             }
             liveBubble.textContent = liveText;
-          } else if (ev === "stage") {
-            var stage = publishStage || window.__bzStage;
-            if (stage) stage(payload);
           } else if (ev === "tool") {
             if (owner && !owner.mounted()) return;
             // Name the work instead of leaving a bare clock: "running
@@ -5491,7 +5488,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Typed turns stream for the same reason the voice lane does: a buffered
     // reply paints nothing until the whole answer exists. Same SSE contract,
     // no audio.
-    function streamTextTurn(sendBody, metrics, sendStarted, owner) {
+    function streamTextTurn(sendBody, metrics, sendStarted, owner, publishStage) {
       var conversation = chatContextSnapshot();
       var liveBubble = null;
       var liveText = "";
@@ -5530,7 +5527,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           if (!dataLines.length) return;
           var payload;
           try { payload = JSON.parse(dataLines.join("\n")); } catch (_) { return; }
-          if (ev === "text") {
+          if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
+          if (ev === "stage") {
+            if (publishStage) publishStage(payload);
+          } else if (ev === "tool") {
+            if (!publishStage) return;
+            if (payload.state === "running") {
+              var tool = typeof payload.name === "string" ? payload.name.replace(/_/g, " ").trim() : "";
+              publishStage({ label: tool ? "Working: " + tool : "Running a step" });
+            } else if (payload.state === "done") publishStage({ label: "Step complete" });
+            else if (payload.state === "failed") publishStage({ label: "That step failed" });
+          } else if (ev === "text") {
             if (metrics.ttftMs == null) metrics.ttftMs = Math.round(performance.now() - sendStarted);
             liveText += payload.t || "";
             if (!liveBubble) {
@@ -6840,36 +6847,44 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const thinkingEl = document.createElement("div");
       thinkingEl.className = "thinking-bubble";
       thinkingEl.id = "thinkingIndicator";
-      // Elapsed time, not just dots. A tool turn is buffered server-side (a tool
-      // call needs the whole assistant message before it can run), so there is no
-      // Stage events: name the work, then fill a bar toward the declared ETA.
-      // Both lanes call this — voice and typed share one indicator.
+      // Bind progress to this exact request and indicator. A cached page or a
+      // drained older stream must not paint the current turn's labels or bar.
+      function ownsIndicator() {
+        if (!canPaint() || chatNavigation.turn !== turn || thinkingEl.parentNode !== messagesContainer) return false;
+        if (window.BeeZillaShell) {
+          var page = document.getElementById("bzPage");
+          if (page && !page.contains(thinkingEl)) return false;
+        }
+        return true;
+      }
+      function stopStageTimer(timer) {
+        if (timer == null) return;
+        clearInterval(timer);
+        if (turn.stageTimer === timer) turn.stageTimer = null;
+        if (window.__bzStageTimer === timer) window.__bzStageTimer = null;
+      }
       const publishStage = window.__bzStage = function (payload) {
-        if (!canPaint()) return;
-        var label = document.getElementById("bzStageLabel");
-        var fill = document.querySelector("#bzStageBar > i");
+        if (!ownsIndicator() || !payload || typeof payload.label !== "string" || !payload.label.trim()) return;
+        var label = thinkingEl.querySelector("#bzStageLabel");
+        var fill = thinkingEl.querySelector("#bzStageBar > i");
         if (!label || !fill) return;
-        label.textContent = payload && payload.label ? String(payload.label) : "";
-        var eta = (payload && payload.etaMs) || 0;
-        if (!eta) { fill.style.width = "0%"; return; }
+        label.textContent = payload.label;
+        stopStageTimer(turn.stageTimer);
+        var eta = payload.etaMs;
+        if (!Number.isFinite(eta) || eta <= 0) { fill.style.width = "0%"; return; }
         var startedAt = Date.now();
-        const oldTimer = owner ? turn.stageTimer : window.__bzStageTimer;
-        if (oldTimer) clearInterval(oldTimer);
         fill.style.width = "6%";
-        const stageTimer = setInterval(function () {
+        const timer = setInterval(function () {
+          if (turn.stageTimer !== timer || !ownsIndicator()) { stopStageTimer(timer); return; }
           var pct = Math.min(96, ((Date.now() - startedAt) / eta) * 92 + 6);
-          if (canPaint()) fill.style.width = pct.toFixed(1) + "%";
-          if (!canPaint() || pct >= 96) {
-            clearInterval(stageTimer);
-            if (window.__bzStageTimer === stageTimer) window.__bzStageTimer = null;
-          }
+          fill.style.width = pct.toFixed(1) + "%";
+          if (pct >= 96) stopStageTimer(timer);
         }, 250);
-        if (owner) turn.stageTimer = stageTimer;
-        else window.__bzStageTimer = stageTimer;
+        turn.stageTimer = timer;
+        window.__bzStageTimer = timer;
       };
 
-      // mid-turn stream to show — an honest clock is the next best thing, and it
-      // tells the owner the difference between "working" and "hung".
+      // Report actual stages when supplied; otherwise retain the elapsed clock.
       var thinkingStart = Date.now();
       thinkingEl.innerHTML =
         '<img class="thinking-mascot" src="/buzzy/brand/revision6_expressions_08-thinking.png" alt="" />' +
@@ -6880,12 +6895,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       messagesContainer.appendChild(thinkingEl);
       messagesContainer.scrollTop = messagesContainer.scrollHeight;
       var elapsedTimer = setInterval(function () {
-        if (!canPaint()) return;
-        var el = document.getElementById("thinkingElapsed");
+        if (!ownsIndicator()) return;
+        var el = thinkingEl.querySelector("#thinkingElapsed");
         if (!el) return;
         var secs = Math.round((Date.now() - thinkingStart) / 1000);
         // Say what is likely happening rather than a bare number.
-        var staged = document.getElementById("bzStageLabel");
+        var staged = thinkingEl.querySelector("#bzStageLabel");
         if (staged && staged.textContent) { el.textContent = secs + "s"; return; }
         el.textContent = secs < 3 ? "" : secs + "s" + (secs > 8 && (chatState.mode || "chat") === "work" ? " · working" : "");
       }, 500);
@@ -6963,9 +6978,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         let data;
         if (useVoiceLane) {
-          data = await streamVoiceTurn(sendBody, metrics, sendStarted, myTurn, owner, owner ? publishStage : null);
+          data = await streamVoiceTurn(sendBody, metrics, sendStarted, myTurn, owner, publishStage);
         } else if (typeof ReadableStream !== "undefined") {
-          data = await streamTextTurn(sendBody, metrics, sendStarted, owner);
+          data = await streamTextTurn(sendBody, metrics, sendStarted, owner, publishStage);
           metrics.turnMs = Math.round(performance.now() - sendStarted);
         } else {
           let resp;
@@ -7131,7 +7146,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // turn owns the shared state; a stale finally that cleared it re-armed
         // the mic over its own follow-up and re-enabled the composer mid-turn.
         clearInterval(elapsedTimer);
-        if (turn.stageTimer) clearInterval(turn.stageTimer);
+        stopStageTimer(turn.stageTimer);
+        if (window.__bzStage === publishStage) delete window.__bzStage;
         // A rejected request/JSON body never re-renders the transcript. The
         // captured node belongs to this turn even after a newer turn starts.
         if (thinkingEl.parentNode) thinkingEl.parentNode.removeChild(thinkingEl);

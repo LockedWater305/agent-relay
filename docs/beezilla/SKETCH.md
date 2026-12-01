@@ -60,6 +60,14 @@ One prompt with `google/gemini-3-pro-image` returned 5.2 MB of PNG.
 | `POST {"action":"save","jobId","board"}` | persist the board |
 | `POST {"action":"render","prompt","jobId","refs":[dataUrl]}` | render and store |
 
+### Simultaneous editors and save preconditions
+
+The current editor sends the `boardVersion` from its last confirmed read or save as `baseVersion` on the next save. `null` means no board exists yet. The validator covers board content only: updating a project's title does not create a conflict. The Art handler checks the previous board again in the SQL update, so two editors reading the same base cannot both replace it. The project may of course change again after any one successful save.
+
+A conflicting editor keeps its draft on screen. **Save my version as a separate project** is an explicit choice: it leaves the original untouched and switches this editor to the new project only after its board write is confirmed. Nothing is automatically merged or forked. A copy retains the board's current reference URLs; it is not an embedded backup of externally referenced or browser-local image bytes.
+
+Direct legacy callers that omit `baseVersion` still use the old unguarded API. To receive concurrency protection, read the board, include its validator on every write, and act on HTTP 409 `board_conflict` rather than retrying blindly. A 409 `conflict` without `board_conflict` means the requested database write was not confirmed, not permission to overwrite.
+
 ## Phases
 
 | Phase | Scope | State |

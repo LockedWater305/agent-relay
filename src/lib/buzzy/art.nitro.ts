@@ -10,6 +10,7 @@
  * in buzzy_assets with job_id set, so the project page and the Library show the same
  * file and nothing is orphaned.
  */
+import { createHash } from "node:crypto";
 import { defineEventHandler, getMethod, setResponseStatus } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
@@ -20,6 +21,16 @@ import { readLocalOnlyPreference } from "./modelPrefs";
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+// A content validator changes only when the board does, not when a project's
+// title or other metadata changes. PostgreSQL may reorder JSONB object keys.
+function boardVersion(value: unknown): string | null {
+  if (value == null) return null;
+  const canonical = JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(k => [k, item[k]]))
+      : item);
+  return createHash("sha256").update(canonical).digest("hex");
+}
 // Matches chat.nitro.ts: h3 hands us node headers, and the auth helper wants a Headers.
 function headersFromEvent(event: any): Headers {
   const rawHeaders = event.node?.req?.headers ?? event.req?.headers;
@@ -58,6 +69,7 @@ export default defineEventHandler(async (event) => {
       configured: artConfigured(),
       model: imageModel(),
       board: data.board ?? null,
+      boardVersion: boardVersion(data.board),
       images: images.map((a: Record<string, unknown>) => ({
         id: String(a.id),
         url: `/api/buzzy/assets/${a.id}`,
@@ -84,8 +96,28 @@ export default defineEventHandler(async (event) => {
     const board = body.board && typeof body.board === "object" ? body.board : null;
     if (!board) return json(400, { error: "board is required", code: "bad_request" });
     const sql = await getSql();
-    const owned = await sql`SELECT id FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${user.id} LIMIT 1`;
-    if (!owned.length) return json(404, { error: "No such project", code: "not_found" });
+    const guarded = Object.prototype.hasOwnProperty.call(body, "baseVersion");
+    if (guarded && body.baseVersion !== null &&
+        !(typeof body.baseVersion === "string" && /^[a-f0-9]{64}$/.test(body.baseVersion))) {
+      return json(400, { error: "Invalid board version", code: "bad_request" });
+    }
+    const readBoard = async () => {
+      const owned = await sql<{ data: {board?: unknown} }>`SELECT id, data FROM buzzy_jobs WHERE id = ${jobId} AND user_id = ${user.id} LIMIT 1`;
+      return owned.length ? { board: owned[0]?.data?.board ?? null } : null;
+    };
+    const conflict = (stored: {board: unknown}) => json(409, {
+      error: "This board changed in another editor.", code: "board_conflict",
+      boardVersion: boardVersion(stored.board), board: stored.board,
+    });
+    const prior = await readBoard();
+    if (!prior) return json(404, { error: "No such project", code: "not_found" });
+    const nextVersion = guarded ? boardVersion(board) : null;
+    const priorVersion = guarded ? boardVersion(prior.board) : null;
+    if (guarded && priorVersion !== body.baseVersion) {
+      // A previous write may have committed even if its response was lost.
+      if (priorVersion === nextVersion) return json(200, { ok: true, saved: true, boardVersion: nextVersion });
+      return conflict(prior);
+    }
     // The board is the project's source, so it lives beside its brief and survives
     // every reload — not in the browser's memory.
     const count = (k: string) => (Array.isArray((board as Record<string, unknown>)[k]) ? ((board as Record<string, unknown>)[k] as unknown[]).length : 0);
@@ -108,12 +140,17 @@ export default defineEventHandler(async (event) => {
           true),
         updated_at = now()
       WHERE id = ${jobId} AND user_id = ${user.id}
+        AND (${guarded ? 1 : 0} = 0 OR COALESCE(data->'board', 'null'::jsonb) = ${JSON.stringify(prior.board)}::jsonb)
       RETURNING id`;
     // An earlier ownership read alone cannot prove the write changed a row.
     if (updated.length !== 1 || updated[0]?.id !== jobId) {
+      if (guarded) {
+        const current = await readBoard();
+        if (current && boardVersion(current.board) !== body.baseVersion) return conflict(current);
+      }
       return json(409, { error: "Board save was not applied", code: "conflict" });
     }
-    return json(200, { ok: true, saved: true });
+    return json(200, guarded ? { ok: true, saved: true, boardVersion: nextVersion } : { ok: true, saved: true });
   }
 
   // Rendering is a separate provider path. The cached session above only
