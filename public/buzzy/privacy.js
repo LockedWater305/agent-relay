@@ -136,6 +136,26 @@
     }).catch(function () { return { ok: false, status: 0 }; });
   }
 
+  // An account read can have taken its snapshot before a user changed the control.
+  // Keep its availability/confirmation metadata, but do not repaint an older mode
+  // over a successful save. If a save is still in flight, wait for its outcome.
+  var savedChoiceSinceLoad = false;
+  var choiceSaves = 0;
+  var deferredAccountMode = null;
+  function saveChoice(body) {
+    choiceSaves++;
+    return save(body).then(function (res) {
+      if (res.ok) savedChoiceSinceLoad = true;
+      choiceSaves--;
+      if (!choiceSaves && deferredAccountMode) {
+        var applyInitial = deferredAccountMode;
+        deferredAccountMode = null;
+        if (!savedChoiceSinceLoad) applyInitial();
+      }
+      return res;
+    });
+  }
+
   function apply(mode) {
     write(mode);
     paint();
@@ -171,10 +191,10 @@
     hideConfirm();
     var was = read();
     apply(mode);
-    save({ mode: mode }).then(function (res) {
+    saveChoice({ mode: mode }).then(function (res) {
       if (res.confirmNeeded) { showConfirm(res.confirm); return; }
       if (res.ok) return;
-      if (was === "open") {
+      if (was === "open" || read() === "open") {
         // Leaving Open did not reach the account, so the boards are still shared: say so
         // plainly and show Open again rather than a mode that isn't true.
         apply("open");
@@ -187,7 +207,7 @@
 
   function yes() {
     if (yesBtn) yesBtn.disabled = true;
-    save({ mode: "open", confirm: true }).then(function (res) {
+    saveChoice({ mode: "open", confirm: true }).then(function (res) {
       if (yesBtn) yesBtn.disabled = false;
       if (res.ok) {
         hideConfirm();
@@ -222,14 +242,19 @@
       if (j.openAvailable === false && j.openSays) openSays = String(j.openSays);
       // Open without sharing cannot happen any more; if it does, this page treats it as Advocate.
       if (j.mode === "open" && j.sharing === false) j.mode = "advocate";
-      var local = null;
-      try { local = localStorage.getItem(KEY); } catch (_) { /* best effort */ }
-      if (j.saved) { if (j.mode !== read()) apply(j.mode); }
-      else if (local === "open") { apply(j.mode); } // an Open kept only in this browser is not a yes
-      else if (MODES[local]) { if (local !== j.mode) save({ mode: local }); }
-      // A browser-only "open" is never carried up: Open needs a yes on the confirm panel.
-      // Nothing chosen yet: show the default (Advocate), without saving it as a choice.
-      else if (j.mode !== read()) paintDefault(j.mode);
+      function applyInitialMode() {
+        var local = null;
+        try { local = localStorage.getItem(KEY); } catch (_) { /* best effort */ }
+        if (j.saved) { if (j.mode !== read()) apply(j.mode); }
+        else if (local === "open") { apply(j.mode); } // an Open kept only in this browser is not a yes
+        else if (MODES[local]) { if (local !== j.mode) save({ mode: local }); }
+        // A browser-only "open" is never carried up: Open needs a yes on the confirm panel.
+        // Nothing chosen yet: show the default (Advocate), without saving it as a choice.
+        else if (j.mode !== read()) paintDefault(j.mode);
+      }
+      if (savedChoiceSinceLoad) return;
+      if (choiceSaves) deferredAccountMode = applyInitialMode;
+      else applyInitialMode();
     })
     .catch(function () {});
 
