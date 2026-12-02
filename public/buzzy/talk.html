@@ -1387,7 +1387,7 @@
               <span class="vt-icon" aria-hidden="true">&#128266;</span><span class="vt-label">Voice</span>
             </button>
             <button id="newSessionBtn" class="secondary sessions-toggle" type="button" title="Start a clean conversation">New session</button>
-            <button id="sessionsToggle" class="secondary sessions-toggle" type="button">History</button>
+            <button id="sessionsToggle" class="secondary sessions-toggle" type="button" aria-controls="sessionsDrawer" aria-haspopup="dialog" aria-expanded="false">History</button>
           </div>
           <p id="chatCompany" class="muted" style="margin:0.15rem 0 0.6rem;font-size:0.9rem"></p>
 
@@ -1496,7 +1496,7 @@
 
     <!-- Sessions drawer -->
     <div id="sessionsOverlay" class="sessions-overlay hidden" aria-hidden="true"></div>
-    <aside id="sessionsDrawer" aria-label="History" aria-hidden="true">
+    <aside id="sessionsDrawer" role="dialog" aria-modal="true" aria-label="History" aria-hidden="true" inert>
       <div class="drawer-header">
         <h3>History</h3>
         <button id="sessionsClose" class="drawer-close" type="button">Close</button>
@@ -7716,15 +7716,35 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     };
     document.getElementById("downloadPdf").onclick = onDownloadPdf;
     // ── Sessions drawer ───────────────────────────────────────
-    var sessionsCloseTimer = null;
-    function openSessionsDrawer() {
+    var sessionsCloseTimer = null, sessionsFocus = null;
+    function openSessionsDrawer(opener) {
       clearTimeout(sessionsCloseTimer);
       sessionsCloseTimer = null;
       const drawer = document.getElementById("sessionsDrawer");
       const overlay = document.getElementById("sessionsOverlay");
+      const confirmation = document.getElementById("sessionDeleteConfirm");
+      const wasOpen = drawer.classList.contains("open");
       overlay.classList.remove("hidden");
       drawer.classList.add("open");
+      drawer.inert = false;
       drawer.setAttribute("aria-hidden", "false");
+      if (!wasOpen) {
+        const control = opener || document.getElementById("sessionsToggle");
+        const outside = [];
+        sessionsFocus = { drawer, control, outside };
+        control?.setAttribute("aria-expanded", "true");
+        document.getElementById("sessionsClose")?.focus({ preventScroll: true });
+        // In a soft-mounted Talk, never make another page or cached Talk inert.
+        // Exclude the overlay and the real secondary Delete confirmation dialog.
+        const page = drawer.closest("#bzPage") || document.body;
+        for (let child = drawer; child && child !== page; child = child.parentElement) {
+          for (const sibling of child.parentElement?.children || []) {
+            if (sibling === child || sibling === overlay || sibling === confirmation || sibling.inert) continue;
+            sibling.inert = true;
+            outside.push(sibling);
+          }
+        }
+      }
       const notice = document.getElementById("sessionsNotice");
       if (notice) notice.textContent = "";
       loadSessions();
@@ -7735,12 +7755,38 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const confirmation = document.getElementById("sessionDeleteConfirm");
       if (confirmation?.open) confirmation.close("cancel");
       drawer.classList.remove("open");
+      if (sessionsFocus?.drawer === drawer) {
+        const previous = sessionsFocus;
+        sessionsFocus = null;
+        for (const sibling of previous.outside) sibling.inert = false;
+        previous.control?.setAttribute("aria-expanded", "false");
+        if (previous.control?.isConnected) previous.control.focus({ preventScroll: true });
+      }
+      drawer.inert = true;
       drawer.setAttribute("aria-hidden", "true");
       clearTimeout(sessionsCloseTimer);
       sessionsCloseTimer = setTimeout(function () {
         sessionsCloseTimer = null;
         overlay.classList.add("hidden");
       }, 180);
+    }
+    function handleSessionsDrawerKeys(event) {
+      const drawer = event.currentTarget;
+      if (!drawer.classList.contains("open") || event.defaultPrevented ||
+          document.getElementById("sessionDeleteConfirm")?.open) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeSessionsDrawer();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const stops = Array.from(drawer.querySelectorAll("button:not([disabled])")).filter(node => node.getClientRects().length);
+      const first = stops[0], last = stops[stops.length - 1];
+      if (!first) return;
+      if (event.shiftKey ? document.activeElement !== first : document.activeElement !== last) return;
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
     }
     // Handle auth/errors with plain-language notes; 401 → sign in.
     function sessionsError(msg) {
@@ -7756,6 +7802,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var company = activeCompanyId() || null;
       function current() { return historyRequest === chatNavigation.history && company === (activeCompanyId() || null); }
       const list = document.getElementById("sessionsList");
+      if (list.contains(document.activeElement)) document.getElementById("sessionsClose")?.focus();
       list.innerHTML = '<p class="sessions-empty">Loading…</p>';
       try {
         var sessionsCo = window.BZCompanies && BZCompanies.ready && BZCompanies.ready() ? BZCompanies.activeId() : null;
@@ -7902,10 +7949,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           chatNavigation.deleting.has(session.id) || blocked()) return;
       const current = session.id === chatState.sessionId;
       chatNavigation.deleting.add(session.id);
+      const focusedDelete = document.activeElement;
       if (button) button.disabled = true;
       sessionDeleteNotice("Deleting conversation…");
       const list = document.getElementById("sessionsList");
-      const focusedDelete = document.activeElement;
       if (list?.contains(focusedDelete) && focusedDelete?.classList.contains("sc-delete")) {
         // Give keyboard focus a visible home before replacing History cards.
         document.getElementById("sessionsClose")?.focus();
@@ -8054,7 +8101,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       return request.promise;
     }
     document.getElementById("newChatBtn").onclick = () => { startNewChat(); };
-    document.getElementById("sessionsToggle").onclick = () => { openSessionsDrawer(); };
+    document.getElementById("sessionsToggle").onclick = event => { openSessionsDrawer(event.currentTarget); };
+    document.getElementById("sessionsDrawer").addEventListener("keydown", handleSessionsDrawerKeys);
     document.getElementById("backToRecent").onclick = goBackToRecent;
     document.getElementById("sessionsClose").onclick = () => { closeSessionsDrawer(); };
     document.getElementById("drawerNewChat").onclick = () => { startNewChat(); };

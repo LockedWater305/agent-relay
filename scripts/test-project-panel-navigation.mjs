@@ -270,24 +270,50 @@ for (const desktop of [false, true]) {
 }
 
 function drawerHarness() {
-  function control(initial = []) {
+  const controls = new Map(), document = { activeElement: null };
+  function control(id, parentElement = null, initial = []) {
     const classes = new Set(initial), attributes = {};
-    return { attributes, classList: {
-      add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, has(name) { return classes.has(name); },
-      contains(name) { return classes.has(name); },
-    }, setAttribute(name, value) { attributes[name] = value; } };
+    const element = { id, children: [], parentElement, attributes, inert: false, isConnected: true,
+      classList: {
+        add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, has(name) { return classes.has(name); },
+        contains(name) { return classes.has(name); },
+      },
+      setAttribute(name, value) { attributes[name] = value; },
+      focus() { document.activeElement = element; },
+      closest(selector) { return selector === "#bzPage" ? controls.get("bzPage") : null; },
+      querySelectorAll() { return element.children.filter(child => !child.disabled); },
+      getClientRects() { return [{}]; },
+    };
+    parentElement?.children.push(element);
+    controls.set(id, element);
+    return element;
   }
-  const drawer = control(), overlay = control(["hidden"]);
+  const body = control("body"), page = control("bzPage", body), cache = control("bzPageCache", body);
+  const header = control("header", page), main = control("main", page), chat = control("chat", main);
+  const opener = control("sessionsToggle", chat), drawer = control("sessionsDrawer", main);
+  const overlay = control("sessionsOverlay", main, ["hidden"]), confirmation = control("sessionDeleteConfirm", main);
+  const preservedInert = control("preInert", main), close = control("sessionsClose", drawer), last = control("testDelete", drawer);
+  const disabled = control("disabled", drawer);
+  drawer.inert = preservedInert.inert = disabled.disabled = true;
+  document.body = body;
+  document.getElementById = id => controls.get(id) || null;
   const timers = new Map();
   let next = 0, loads = 0;
   const context = vm.createContext({
-    document: { getElementById(id) { return id === "sessionsDrawer" ? drawer : overlay; } },
+    document,
     loadSessions() { loads++; },
     setTimeout(fn, delay) { assert.equal(delay, 180); timers.set(++next, fn); return next; },
     clearTimeout(id) { timers.delete(id); },
   });
   vm.runInContext(drawerHandlers, context, { filename: "talk.html:sessions-drawer", timeout: 1000 });
-  return { context, drawer, overlay, timers, get loads() { return loads; },
+  return { context, document, drawer, overlay, timers, opener, cache, header, chat, confirmation, preservedInert, close, last,
+    get loads() { return loads; },
+    key(key, shiftKey = false) {
+      const e = { currentTarget: drawer, key, shiftKey, defaultPrevented: false,
+        preventDefault() { e.defaultPrevented = true; }, stopPropagation() {} };
+      context.handleSessionsDrawerKeys(e);
+      return e.defaultPrevented;
+    },
     runTimers() { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } },
     assertOpen() {
       assert.equal(drawer.classList.contains("open"), true);
@@ -329,4 +355,24 @@ test("History open-close-open-close keeps only the final close and can reopen ag
   h.runTimers();
   h.context.openSessionsDrawer();
   h.assertOpen();
+});
+
+test("History contains keyboard focus, restores its opener, and preserves pre-existing inert state", () => {
+  const h = drawerHarness();
+  h.opener.focus(); h.context.openSessionsDrawer(h.opener);
+  assert.equal(h.document.activeElement, h.close);
+  assert.equal(h.opener.attributes["aria-expanded"], "true");
+  assert.equal(h.header.inert, true); assert.equal(h.chat.inert, true);
+  assert.equal(h.overlay.inert, false); assert.equal(h.confirmation.inert, false); assert.equal(h.cache.inert, false);
+  assert.equal(h.key("Tab", true), true); assert.equal(h.document.activeElement, h.last);
+  assert.equal(h.key("Tab"), true); assert.equal(h.document.activeElement, h.close);
+  h.confirmation.open = true;
+  assert.equal(h.key("Escape"), false); assert.equal(h.key("Tab", true), false);
+  h.confirmation.open = false;
+  h.context.openSessionsDrawer(h.opener);
+  assert.equal(h.key("Escape"), true); assert.equal(h.document.activeElement, h.opener);
+  assert.equal(h.opener.attributes["aria-expanded"], "false"); assert.equal(h.drawer.inert, true);
+  assert.equal(h.header.inert, false); assert.equal(h.chat.inert, false); assert.equal(h.preservedInert.inert, true);
+  h.runTimers();
+  assert.equal(h.overlay.classList.contains("hidden"), true);
 });
