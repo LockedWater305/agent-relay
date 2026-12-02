@@ -29,13 +29,15 @@ for (const name of realModules) {
   }).outputText);
 }
 
-async function harness({ prefs = {}, missingRow = false, endpoint = "https://cloud.example.invalid/v1", stream = false } = {}) {
+async function harness({ prefs = {}, missingRow = false, endpoint = "https://cloud.example.invalid/v1", stream = false, policyFixture, providerFixture, desktop = true, voice = false, factsFixture } = {}) {
+  let factsReads = 0;
   const requests = [], queries = [], auxiliary = [];
   const sql = async (strings, ...values) => {
     const query = strings.join("?");
     queries.push({ query, values });
     if (/select prefs from ar_operator_prefs/.test(query)) {
       assert.equal(values[0], "fixture-user", "preferences stay scoped to the turn owner");
+      if (policyFixture) return policyFixture();
       return missingRow ? [] : [{ prefs }];
     }
     if (/coalesce\(sum\(cost_usd\)/.test(query)) return [{ usd: 0 }];
@@ -55,7 +57,12 @@ async function harness({ prefs = {}, missingRow = false, endpoint = "https://clo
     setTimeout: (callback, ms) => setTimeout(callback, ms).unref(),
     fetch: async (url, init) => {
       const body = JSON.parse(init.body);
-      requests.push({ url: String(url), redirect: init.redirect, body });
+      const sent = { url: String(url), redirect: init.redirect, body };
+      requests.push(sent);
+      if (providerFixture) {
+        const result = await providerFixture(sent);
+        if (result) return result;
+      }
       const content = body.max_tokens === 200 ? "{}" : "The number four is even.";
       if (body.stream) {
         return new Response(`data: ${JSON.stringify({ model: body.model, choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
@@ -65,9 +72,9 @@ async function harness({ prefs = {}, missingRow = false, endpoint = "https://clo
   });
   const deps = {
     "@/lib/db": { getSql: async () => sql },
-    "@/lib/runtime": { isLocalRuntime: () => true },
+    "@/lib/runtime": { isLocalRuntime: () => desktop },
     "./money": { budgetVerdict() { throw new Error("Budget is outside this fixture"); } },
-    "./memory": { DbMemory: class { async get_facts() { return []; } async remember() {} } },
+    "./memory": { DbMemory: class { async get_facts() { return factsFixture ? factsFixture(++factsReads) : []; } async remember() {} } },
     "./honcho": { ensurePeer: async () => {}, honchoAvailable: () => false },
     "./studio": { musicContextForAgent: async () => "" },
     "./music": { musicConfigured: () => false },
@@ -112,6 +119,7 @@ async function harness({ prefs = {}, missingRow = false, endpoint = "https://clo
     userId: "fixture-user", sessionId: "fixture-session", jobId: null,
     message: "Explain the number four.", mode: "chat",
     ...(stream ? { onText() {} } : {}),
+    ...(voice ? { surface: "voice", speech: { onAudio() {} } } : {}),
   });
   return { result, requests, queries, auxiliary };
 }
@@ -337,4 +345,115 @@ test("desktop rejects malformed or unverified Local Only write receipts", async 
   assert.equal((await unreachable.request({ prefs: { localOnly: true } })).data.code, "model_policy_unavailable");
   const mismatch = await routeFixture({ readBackMismatch: true });
   assert.equal((await mismatch.request({ prefs: { localOnly: true } })).data.code, "model_policy_changed");
+});
+
+
+function pause() {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  return { pending, release };
+}
+
+for (const scenario of ["buffered after extraction", "streaming after extraction", "retry after transport error", "follow-up after tool echo", "follow-up after local calculator"]) {
+  test("desktop Local Only stops new inference: " + scenario, async () => {
+    const started = pause();
+    const finishSent = pause();
+    let localOnly = false;
+    let sentAtSwitch = null;
+    let sent = 0;
+    const blockingExtraction = scenario.endsWith("after extraction");
+    const run = harness({
+      stream: scenario.startsWith("streaming"),
+      policyFixture: () => [{ prefs: { localOnly } }],
+      providerFixture: async ({ body }) => {
+        sent++;
+        const extract = body.max_tokens === 200;
+        if (sentAtSwitch === null && extract === blockingExtraction) {
+          sentAtSwitch = sent;
+          started.release();
+          await finishSent.pending;
+          if (scenario.startsWith("retry")) return new Response("synthetic busy", { status: 500 });
+          if (scenario === "follow-up after local calculator") {
+            return new Response(JSON.stringify({ choices: [{ message: { content: "", tool_calls: [{
+              id: "fixture-calc", type: "function", function: { name: "calculate", arguments: '{"expression":"2+2"}' },
+            }] } }] }));
+          }
+          if (scenario === "follow-up after tool echo") {
+            return new Response(JSON.stringify({ choices: [{ message: { content: "web_search: fixture only" } }] }));
+          }
+        }
+      },
+    });
+    await started.pending;
+    localOnly = true;
+    finishSent.release();
+    const actual = await run;
+    // The harness observes but never sends model traffic. An already started
+    // request stays in the trace; nothing new may be admitted after the change.
+    assert.equal(actual.requests.length, sentAtSwitch);
+    assert.equal(actual.result.code, "model_policy_changed");
+    assert.match(actual.result.reply, /Local Only/);
+  });
+}
+
+test("desktop follow-up fails closed if saved privacy becomes unreadable", async () => {
+  let unreadable = false;
+  const actual = await harness({
+    policyFixture: () => {
+      if (unreadable) throw new Error("Synthetic policy storage unavailable");
+      return [{ prefs: { localOnly: false } }];
+    },
+    providerFixture: ({ body }) => {
+      if (body.max_tokens === 200) unreadable = true;
+    },
+  });
+  assert.equal(actual.requests.length, 1);
+  assert.equal(actual.result.code, "model_policy_error");
+  assert.match(actual.result.reply, /couldn't check your model settings/i);
+});
+
+test("hosted turns do not acquire desktop rechecks", async () => {
+  let reads = 0;
+  const actual = await harness({
+    desktop: false,
+    policyFixture: () => {
+      if (++reads > 1) throw new Error("Hosted policy unexpectedly rechecked");
+      return [{ prefs: { localOnly: false } }];
+    },
+  });
+  assert.equal(actual.result.ok, true);
+  assert.equal(reads, 1);
+  assert.ok(actual.requests.length >= 2);
+});
+
+
+test("desktop voice reply does not start after the pending extractor and a Local Only change", async () => {
+  const started = pause();
+  const finishSent = pause();
+  let localOnly = false;
+  let policyObserved = false;
+  const run = harness({
+    voice: true,
+    policyFixture: () => {
+      policyObserved = true;
+      return [{ prefs: { localOnly } }];
+    },
+    factsFixture: async () => {
+      if (policyObserved) await finishSent.pending;
+      return [];
+    },
+    providerFixture: async ({ body }) => {
+      if (body.max_tokens === 200) {
+        started.release();
+        await finishSent.pending;
+      }
+    },
+  });
+  await started.pending;
+  localOnly = true;
+  finishSent.release();
+  const actual = await run;
+  assert.equal(actual.requests.length, 1);
+  assert.deepEqual(actual.auxiliary, [], "the audio model must not be called after the change");
+  assert.equal(actual.result.code, "model_policy_changed");
 });
