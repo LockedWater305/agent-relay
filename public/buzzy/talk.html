@@ -2586,7 +2586,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
                   renderChatMessages();
                   return;
                 }
-                if (p.status === "FAILED" || p.status === "error" || tries > 60) {
+                if (p.code === "local_only" || p.code === "model_policy_error" ||
+                    p.status === "FAILED" || p.status === "error" || tries > 60) {
                   clearInterval(tick);
                   note.content = p.error || "The model did not finish.";
                   renderChatMessages();

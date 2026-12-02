@@ -834,7 +834,21 @@ export default defineEventHandler(async (event) => {
 
     if (method === "GET" && !taskId) return { ok: true, configured: threeDConfigured() };
 
+    const check3DPrivacy = async () => {
+      if (!isLocalRuntime()) return null;
+      try {
+        if (!await readLocalOnlyPreference(await getSql(), user.id)) return null;
+        setResponseStatus(event, 403);
+        return { ok: false, error: "The 3D maker is off in Local Only.", code: "local_only" };
+      } catch {
+        setResponseStatus(event, 503);
+        return { ok: false, error: "Could not verify Local Only. The 3D provider was not contacted for this step.", code: "model_policy_error" };
+      }
+    };
+
     if (method === "GET" && taskId) {
+      const beforeStatus = await check3DPrivacy();
+      if (beforeStatus) return beforeStatus;
       const state = await readModelTask(taskId);
       if (!state) {
         setResponseStatus(event, 503);
@@ -843,6 +857,9 @@ export default defineEventHandler(async (event) => {
       if (state.status !== "SUCCEEDED" || !state.glbUrl) {
         return { ok: true, taskId, status: state.status, progress: state.progress, error: state.error };
       }
+      // A user can turn on Local Only while a status request is outstanding.
+      const beforeDownload = await check3DPrivacy();
+      if (beforeDownload) return beforeDownload;
       const name = `model-${taskId.slice(0, 8)}.glb`;
       const stored = await storeModel(user.id, state.glbUrl, name);
       if (!stored) {
@@ -868,6 +885,8 @@ export default defineEventHandler(async (event) => {
         setResponseStatus(event, 400);
         return { ok: false, error: "Send JSON: { prompt }.", code: "bad_json" };
       }
+      const beforeCreate = await check3DPrivacy();
+      if (beforeCreate) return beforeCreate;
       const r = await createModelTask(String(body.prompt || ""));
       if (!r.ok) {
         setResponseStatus(event, r.code === "not_configured" ? 503 : r.code === "no_credits" ? 402 : 502);
