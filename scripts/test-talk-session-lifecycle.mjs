@@ -503,6 +503,40 @@ test('Talk work search: callbacks from a retired field cannot cancel or replace 
  assert.deepEqual(h.calls.map(c=>c.url),['/api/buzzy/search?q=old','/api/buzzy/search?q=new']);assert.match(h.results(),/New view/);
 });
 
+test('Talk History identifies equal titles from creation metadata without reading chat content', () => {
+ const ctx = vm.createContext({});
+ const source = ['sessionHistoryTitle','labelSessionHistoryCards'].map(fn).join('\n');
+ assert.ok(source.trim(), 'exercise the shipped History disambiguation');
+ vm.runInContext(source,ctx);
+ const make = (title,createdAt) => {
+  const metadata = { hidden:true, textContent:'' }, remove = { setAttribute(name,value){ this[name]=value; } };
+  return {session:{ title,createdAt,preview:'private fixture text' },card:{querySelector:()=>metadata},remove,metadata};
+ };
+ const a=make('Repeated','2026-12-01T01:23:45Z'), b=make('Repeated','2026-12-01T01:23:45Z'), c=make('Unique',null);
+ ctx.labelSessionHistoryCards([a,b,c]);
+ assert.match(a.identity,/^Chat 1 of 2 with this title · Started /);
+ assert.match(b.identity,/^Chat 2 of 2 with this title · Started /);
+ assert.equal(b.metadata.textContent,b.identity);
+ assert.equal(b.metadata.hidden,false);
+ assert.equal(b.remove['aria-label'],'Delete conversation: Repeated, '+b.identity);
+ assert.equal(c.metadata.hidden,true);
+ assert.equal(c.remove['aria-label'],'Delete conversation: Unique');
+ assert.doesNotMatch(a.identity+b.identity,/private fixture text/);
+ b.session.title='Renamed';
+ ctx.labelSessionHistoryCards([a,b,c]);
+ assert.equal(a.identity,'');
+ assert.equal(b.metadata.hidden,true);
+ assert.equal(b.metadata.textContent,'');
+ assert.equal(b.remove['aria-label'],'Delete conversation: Renamed');
+});
+test('Talk passes the selected History row identity into confirmation before sending any request', async () => {
+ const label='Chat 2 of 2 with this title · Started Dec 1, 2026, 1:23:45 AM'; let confirmation;
+ const u=ui(()=>{ throw Error('must not send'); },{confirm(title,identity){confirmation=[title,identity];return false;}});
+ await u.ctx.deleteSession({...old,title:'Repeated'},undefined,label);
+ assert.deepEqual(confirmation,['Repeated',label]);
+ assert.equal(u.calls.length,0);
+});
+
 test('Talk History deletion asks first, and Cancel changes nothing', async () => {
   let question;
   const u = ui(() => { throw Error('must not send'); }, { confirm(q) { question = q; return false; } });

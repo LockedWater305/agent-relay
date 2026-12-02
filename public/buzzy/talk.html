@@ -1005,6 +1005,11 @@
       -webkit-box-orient: vertical;
       overflow: hidden;
     }
+    .session-card .sc-identity {
+      color: #c7c7c7;
+      font-size: 0.78rem;
+      margin: 0 0 0.4rem;
+    }
     .session-card .sc-meta {
       color: #555;
       font-size: 0.75rem;
@@ -1508,8 +1513,9 @@
       <p id="sessionsNotice" class="drawer-note" role="status"></p>
       <div id="sessionsList"></div>
     </aside>
-    <dialog id="sessionDeleteConfirm" aria-labelledby="sessionDeleteTitle" aria-describedby="sessionDeleteDetail">
+    <dialog id="sessionDeleteConfirm" aria-labelledby="sessionDeleteTitle" aria-describedby="sessionDeleteIdentity sessionDeleteDetail">
       <h3 id="sessionDeleteTitle">Delete conversation?</h3>
+      <p id="sessionDeleteIdentity" hidden></p>
       <p id="sessionDeleteDetail">Its messages and conversation log will be removed. Projects, saved files, and remembered details will stay. This can’t be undone.</p>
       <form method="dialog">
         <button type="submit" value="cancel" autofocus>Cancel</button>
@@ -7797,6 +7803,38 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const list = document.getElementById("sessionsList");
       list.innerHTML = '<p class="sessions-error">' + msg + "</p>";
     }
+    function sessionHistoryTitle(session) {
+      return session.title || "Untitled session";
+    }
+    function labelSessionHistoryCards(entries) {
+      const totals = new Map();
+      const positions = new Map();
+      for (const entry of entries) {
+        const title = sessionHistoryTitle(entry.session);
+        totals.set(title, (totals.get(title) || 0) + 1);
+      }
+      for (const entry of entries) {
+        const title = sessionHistoryTitle(entry.session);
+        const total = totals.get(title);
+        let identity = "";
+        if (total > 1) {
+          const position = (positions.get(title) || 0) + 1;
+          positions.set(title, position);
+          // Position distinguishes even conversations started in the same second.
+          // Use the existing creation time, not chat content or internal IDs.
+          identity = "Chat " + position + " of " + total + " with this title";
+          const created = typeof entry.session.createdAt === "string" ? new Date(entry.session.createdAt) : null;
+          if (created && Number.isFinite(created.getTime())) {
+            identity += " · Started " + created.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+          }
+        }
+        entry.identity = identity;
+        const detail = entry.card.querySelector(".sc-identity");
+        detail.textContent = identity;
+        detail.hidden = !identity;
+        entry.remove.setAttribute("aria-label", "Delete conversation: " + title + (identity ? ", " + identity : ""));
+      }
+    }
     async function loadSessions() {
       var historyRequest = ++chatNavigation.history;
       var company = activeCompanyId() || null;
@@ -7822,14 +7860,16 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
         list.innerHTML = "";
+        const entries = [];
         sessions.forEach(function (s) {
           const card = document.createElement("div");
           card.className = "session-card" + (s.id === chatState.sessionId ? " active" : "");
-          const title = s.title || "Untitled session";
+          const title = sessionHistoryTitle(s);
           const summary = s.summary || "No summary yet.";
           const mc = (s.messageCount != null ? s.messageCount : 0) + " message" + (s.messageCount === 1 ? "" : "s");
           card.innerHTML =
             '<p class="sc-title">' + title.replace(/</g, "&lt;") + "</p>" +
+            '<p class="sc-identity" hidden></p>' +
             '<p class="sc-summary">' + summary.replace(/</g, "&lt;") + "</p>" +
             '<p class="sc-meta">' + mc + "</p>" +
             '<div class="sc-actions">' +
@@ -7839,13 +7879,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             '<button type="button" class="sc-delete">Delete</button>' +
             "</div>";
           card.querySelector(".sc-open").addEventListener("click", function () { openSession(s); });
-          card.querySelector(".sc-rename").addEventListener("click", function () { renameSession(s, card); });
+          card.querySelector(".sc-rename").addEventListener("click", function () { renameSession(s, card, () => labelSessionHistoryCards(entries)); });
           card.querySelector(".sc-summarize").addEventListener("click", function () { summarizeSession(s); });
           const remove = card.querySelector(".sc-delete");
-          remove.setAttribute("aria-label", "Delete conversation: " + title);
-          remove.addEventListener("click", function () { deleteSession(s, remove); });
+          const entry = { session: s, card, remove, identity: "" };
+          entries.push(entry);
+          remove.addEventListener("click", function () { deleteSession(s, remove, entry.identity); });
           list.appendChild(card);
         });
+        labelSessionHistoryCards(entries);
       } catch (e) {
         if (current()) sessionsError("Couldn't reach the server. Check your connection and try again.");
       }
@@ -7900,10 +7942,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const notice = document.getElementById("sessionsNotice");
       if (notice) notice.textContent = message;
     }
-    function confirmSessionDeletion(title) {
+    function confirmSessionDeletion(title, identity) {
       const dialog = document.getElementById("sessionDeleteConfirm");
       if (!dialog || dialog.open || typeof dialog.showModal !== "function") return Promise.resolve(false);
       document.getElementById("sessionDeleteTitle").textContent = 'Delete “' + title + '”?';
+      const detail = document.getElementById("sessionDeleteIdentity");
+      if (detail) {
+        detail.textContent = identity || "";
+        detail.hidden = !identity;
+      }
       return new Promise(function (resolve) {
         // A browser queues "close"; a second dialog can open before that
         // event runs. Resolve from the actual submitter, never from the
@@ -7931,7 +7978,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         catch (_) { settle(false); }
       });
     }
-    async function deleteSession(session, button) {
+    async function deleteSession(session, button, identity) {
       if (!validChatSession(session) || chatNavigation.deleting?.has(session.id)) return;
       const owner = sendChatMessage.typedOwner;
       if (!owner?.mounted()) return;
@@ -7945,7 +7992,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
       if (blocked()) return;
       const title = (session.title || "Untitled conversation").slice(0, 200);
-      if (!await confirmSessionDeletion(title) || !owner.mounted() || !chatContextCurrent(scope) ||
+      if (!await confirmSessionDeletion(title, identity) || !owner.mounted() || !chatContextCurrent(scope) ||
           chatNavigation.deleting.has(session.id) || blocked()) return;
       const current = session.id === chatState.sessionId;
       chatNavigation.deleting.add(session.id);
@@ -8011,7 +8058,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (owner.mounted()) paintChatInputAvailability(owner);
       }
     }
-    function renameSession(s, card) {
+    function renameSession(s, card, onRename) {
       const current = s.title || "";
       const next = prompt("Rename this session:", current);
       if (!next || next.trim() === current) return;
@@ -8029,6 +8076,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         s.title = title;
         const t = card.querySelector(".sc-title");
         if (t) t.textContent = title;
+        if (card.isConnected) onRename?.();
       }).catch(function (e) {
         if (e && e.message === "signed_out") return;
         alert("Couldn't rename the session. Try again in a moment.");
