@@ -84,7 +84,7 @@ export async function fixture(t,board=savedBoard){
  f.h=h;f.uiRequests=[];
  f.defer=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});holds.push(resolve);return {promise,resolve,reject};};
  function prepareDocument(){
- h.context.crypto=globalThis.crypto;h.context.TextEncoder=TextEncoder;
+ h.context.crypto=globalThis.crypto;h.context.TextEncoder=TextEncoder;h.context.AbortController=AbortController;
  const create=h.document.createElement.bind(h.document);
  h.document.createElement=function(tag){
   const el=create(tag);el.disabled=false;el.classList={add(){},remove(){},toggle(){}};

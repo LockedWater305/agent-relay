@@ -151,10 +151,11 @@
     var lastRenderUrl = null;   // the newest rendered picture on this board
     var undoStack = [];
     var redoStack = [];
-    var hydrated = !jobId, loading = false, leaving = false, pageHidden = false;
+    var hydrated = !jobId, boardLoad = null, leaving = false, pageHidden = false;
     var createBusy = false, regionBusy = false, desktopLease = null;
     var boardCaptureGeneration = 0, pendingBoardCaptures = new Set();
     var BOARD_IMAGE_LOAD_TIMEOUT_MS = 10000;
+    var BOARD_LOAD_TIMEOUT_MS = 8000;
     var revision = 0, savedRevision = 0, saveTimer = null, pendingSave = null;
     var baseVersion = jobId ? undefined : null, uncertainBoards = [], saveConflict = false;
     var copyBusy = false, copyId = null, copyCreated = false, copyCreateAttempted = false, copyUncertain = null;
@@ -173,7 +174,7 @@
       ["undo", "redo", "clear", "shot", "svg"].forEach(function (id) { $(id).disabled = disabled; });
       $("create").disabled = disabled || createBusy;
       $("regionApply").disabled = disabled || regionBusy;
-      $("save").disabled = loading || leaving || Boolean(desktopLease);
+      $("save").disabled = Boolean(boardLoad || leaving || desktopLease);
       $("save").textContent = hydrated ? "Save" : "Retry load";
       $("saveCopy").hidden = !saveConflict;
       $("saveCopy").disabled = disabled || copyBusy;
@@ -307,6 +308,7 @@
       finishStroke();
       finishImageDrag();
       leaving = true;
+      cancelBoardLoad();
       retireBoardCaptures();
       enableControls();
       clearTimeout(saveTimer);
@@ -324,6 +326,7 @@
         if (!currentPage() || copyBusy || desktopLease && desktopLease !== nonce) throw new Error("Sketch owner changed or a copy is being saved.");
         finishStroke(); finishImageDrag();
         desktopLease = nonce;
+        cancelBoardLoad();
         retireBoardCaptures();
         clearTimeout(saveTimer); enableControls();
       },
@@ -345,6 +348,7 @@
       finishStroke(); finishImageDrag();
       flushSave();
       pageHidden = true;
+      cancelBoardLoad();
       retireBoardCaptures();
     });
     document.addEventListener("visibilitychange", function () {
@@ -1255,47 +1259,70 @@
         return im && typeof im.url === "string" && [im.x, im.y, im.w, im.h].every(Number.isFinite);
       });
     }
-    function load() {
-      if (loading || hydrated || !currentPage()) { resize(); return; }
+    function finishBoardLoad(attempt, abort) {
+      if (boardLoad !== attempt) return;
+      boardLoad = null;
+      clearTimeout(attempt.deadline);
+      if (abort) attempt.controller.abort();
+      if (ownsPage()) enableControls();
+    }
+
+    function cancelBoardLoad() {
+      if (boardLoad) finishBoardLoad(boardLoad, true);
+    }
+
+    async function load() {
+      if (boardLoad || hydrated || leaving || desktopLease || !currentPage()) { resize(); return; }
       var requestedJob = jobId;
-      loading = true;
+      var attempt = { controller: new AbortController(), deadline: null };
+      boardLoad = attempt;
+      function current() {
+        return boardLoad === attempt && !leaving && !desktopLease && currentPage() && requestedJob === jobId;
+      }
       enableControls();
       setStatus("Loading saved board…");
-      fetch("/api/buzzy/art?job=" + encodeURIComponent(requestedJob), { credentials: "same-origin" })
-        .then(function (r) {
-          if (!r.ok) throw new Error("Could not load the board.");
-          return r.json();
-        }).then(function (d) {
-          if (!currentPage() || requestedJob !== jobId) return;
-          if (!d || d.ok !== true || !Object.prototype.hasOwnProperty.call(d, "board") || !validBoard(d.board) ||
-              !Array.isArray(d.images) || !d.images.every(function (im) { return im && typeof im.url === "string"; })) throw new Error("Invalid board response.");
-          baseVersion = recognizedVersion(d.boardVersion) ? d.boardVersion : undefined;
-          strokes = d.board ? d.board.strokes : [];
-          images = d.board ? d.board.images : [];
-          if (d.images.length) {
-            var last = d.images[d.images.length - 1];
-            lastRenderUrl = last.url;
-            $("result").style.display = "block";
-            $("resultImg").src = last.url;
-            $("resultLink").href = last.url;
-          }
-          resize(); renderImages();
-          hydrated = true;
-          setStatus("Board loaded. Changes are saved to this project.");
-          // Title is presentation only; it cannot authorize hydration or writing.
-          fetch("/api/buzzy/projects/" + encodeURIComponent(requestedJob), { credentials: "same-origin" })
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (p) {
-              if (!currentPage() || requestedJob !== jobId) return;
-              var t = p && p.project && typeof p.project.title === "string" ? p.project.title : "";
-              if (t) { titleEl.textContent = t; document.title = t + " — BeeZilla Sketch"; }
-            }).catch(function () {});
-        }).catch(function () {
-          if (currentPage()) setStatus("Could not load this board. Use Retry load before editing; the saved board has not been changed.");
-        }).then(function () {
-          loading = false;
-          if (ownsPage()) enableControls();
+      // One deadline covers the full read, including a body stalled after headers.
+      // Retire the attempt ourselves even when the transport does not reject on abort.
+      attempt.deadline = setTimeout(function () {
+        if (current()) setStatus("This board took too long to load. Use Retry load before editing; the saved board has not been changed.");
+        finishBoardLoad(attempt, true);
+      }, BOARD_LOAD_TIMEOUT_MS);
+      try {
+        var r = await fetch("/api/buzzy/art?job=" + encodeURIComponent(requestedJob), {
+          credentials: "same-origin", signal: attempt.controller.signal,
         });
+        if (!current()) return;
+        if (!r.ok) throw new Error("Could not load the board.");
+        var d = await r.json();
+        if (!current()) return;
+        if (!d || d.ok !== true || !Object.prototype.hasOwnProperty.call(d, "board") || !validBoard(d.board) ||
+            !Array.isArray(d.images) || !d.images.every(function (im) { return im && typeof im.url === "string"; })) throw new Error("Invalid board response.");
+        baseVersion = recognizedVersion(d.boardVersion) ? d.boardVersion : undefined;
+        strokes = d.board ? d.board.strokes : [];
+        images = d.board ? d.board.images : [];
+        if (d.images.length) {
+          var last = d.images[d.images.length - 1];
+          lastRenderUrl = last.url;
+          $("result").style.display = "block";
+          $("resultImg").src = last.url;
+          $("resultLink").href = last.url;
+        }
+        resize(); renderImages();
+        hydrated = true;
+        setStatus("Board loaded. Changes are saved to this project.");
+        // Title is presentation only; it cannot authorize hydration or writing.
+        fetch("/api/buzzy/projects/" + encodeURIComponent(requestedJob), { credentials: "same-origin" })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (p) {
+            if (!currentPage() || requestedJob !== jobId) return;
+            var t = p && p.project && typeof p.project.title === "string" ? p.project.title : "";
+            if (t) { titleEl.textContent = t; document.title = t + " — BeeZilla Sketch"; }
+          }).catch(function () {});
+      } catch (_) {
+        if (current()) setStatus("Could not load this board. Use Retry load before editing; the saved board has not been changed.");
+      } finally {
+        finishBoardLoad(attempt, false);
+      }
     }
 
     // A board with no project gets one when the owner first PUTS something on it —

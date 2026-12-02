@@ -151,3 +151,142 @@ if (emit >= 0) {
     assert.ok(fixture.includes("measure('resized')"));
   });
 }
+
+// Keep fixture publication an HTML-only command, while the normal suite runs
+// the exact hydration and lifecycle functions with a deterministic clock.
+if (emit < 0) {
+  const hydrationCode = [
+    ...['enableControls', 'finishBoardLoad', 'cancelBoardLoad', 'validBoard', 'resumeLoad'].map(productionFunction),
+    html.match(/^    function setStatus\(.*$/m)?.[0],
+    html.match(/^    async function load\(\) \{[^]*?^    }/m)?.[0],
+    html.match(/^    stage\.bzBeforeLeave = function \(\) \{[^]*?(?=^    document\.addEventListener\("visibilitychange")/m)?.[0],
+    html.match(/^    window\.addEventListener\("pageshow".*$/m)?.[0],
+    html.match(/^    var BOARD_LOAD_TIMEOUT_MS = .*$/m)?.[0],
+  ];
+  assert.ok(hydrationCode.every(Boolean), 'load the shipped client and lifecycle hooks');
+  const defer = () => {
+    let resolve;
+    const promise = new Promise(r => { resolve = r; });
+    return { promise, resolve };
+  };
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const reply = value => ({ ok: true, json: async () => value });
+  const data = text => ({ ok: true, board: { version: 1, strokes: [{ tool:'text', x1:5, y1:20, text }], images: [] }, boardVersion: 7, images: [] });
+  const loaded = 'Board loaded. Changes are saved to this project.';
+  function hydration({ fresh = false } = {}) {
+    let now = 0, next = 1;
+    const clock = new Map(), calls = [], renders = [], controls = new Map(), events = new Map();
+    const element = id => {
+      if (!controls.has(id)) controls.set(id, { textContent: '', hidden: false, disabled: false, style: {} });
+      return controls.get(id);
+    };
+    const sameDoc = { title: '', getElementById() {} };
+    const pose = { current: true, owns: true };
+    const ctx = vm.createContext({
+      jobId: fresh ? null : 'fixture', boardLoad: null, hydrated: fresh, leaving: false, pageHidden: false,
+      desktopLease: null, copyBusy: false, createBusy: false, regionBusy: false, saveConflict: false,
+      revision: 0, savedRevision: 0, saveTimer: null, pendingSave: null, strokes: [], images: [], baseVersion: undefined,
+      toolButtons: [element('pen')], statusEl: element('status'), titleEl: element('title'), $: element,
+      AbortController, document: sameDoc, stage: {},
+      window: { addEventListener: (k, cb) => events.set(k, cb) },
+      ownsPage: () => pose.owns, currentPage: () => pose.current && pose.owns && !ctx.pageHidden,
+      recognizedVersion: n => Number.isInteger(n),
+      setTimeout: (fn, ms) => { const id=next++; clock.set(id, {fn, at:now+ms}); return id; },
+      clearTimeout: id => { clock.delete(id); },
+      resize: () => {}, renderImages: () => renders.push(ctx.strokes.map(s => s.text)),
+      finishStroke: () => {}, finishImageDrag: () => {}, retireBoardCaptures: () => {},
+      flushSave: async () => { assert.equal(ctx.hydrated, false); return true; },
+      fetch: (url, init) => {
+        const answer = defer();
+        calls.push({ url, init, answer });
+        if (url.startsWith('/api/buzzy/projects/')) return Promise.resolve(reply({ project:{title:'Named fixture'} }));
+        assert.equal(url, '/api/buzzy/art?job=fixture', 'load never sends writes');
+        assert.equal(init.signal instanceof AbortSignal, true);
+        return answer.promise; // intentionally ignores abort to exercise ownership guards
+      },
+    });
+    vm.runInContext(hydrationCode.join('\n'), ctx, { filename:'actual-sketch-hydration.js' });
+    function advance(ms) {
+      now += ms;
+      for (const [id, task] of clock) if (task.at <= now) { clock.delete(id); task.fn(); }
+    }
+    ctx.enableControls();
+    return { ctx, calls, renders, pose, element, advance, events };
+  }
+
+  test('Sketch gives Retry back at the deadline even if HTTP headers never arrive', async () => {
+    const h=hydration(), original=h.ctx.load();
+    void h.ctx.load(); h.events.get('pageshow')();
+    assert.equal(h.calls.length,1);
+    assert.equal(h.element('save').disabled,true);
+    h.advance(7999); assert.equal(h.element('save').disabled,true);
+    h.advance(1); assert.equal(h.calls[0].init.signal.aborted,true);
+    assert.equal(h.element('save').disabled,false);
+    assert.equal(h.element('pen').disabled,true);
+    assert.equal(h.element('create').disabled,true);
+    assert.match(h.element('status').textContent,/too long.*Retry load/);
+    h.calls[0].answer.resolve(reply(data('stale')));
+    await original;
+    assert.equal(h.renders.length,0); assert.equal(h.calls.length,1);
+  });
+
+  test('Sketch body timeout and late JSON cannot unlock or repaint during a new Retry', async () => {
+    const h=hydration(), old=h.ctx.load(), body=defer();
+    h.calls[0].answer.resolve({ok:true,json:()=>body.promise});
+    await settle();
+    h.advance(8000); assert.equal(h.calls[0].init.signal.aborted,true);
+    const retry=h.ctx.load();
+    body.resolve(data('stale old ink')); await old;
+    assert.equal(h.renders.length,0);
+    assert.equal(h.ctx.baseVersion,undefined);
+    assert.equal(h.element('save').disabled,true);
+    assert.equal(h.element('status').textContent,'Loading saved board…');
+    h.calls[1].answer.resolve(reply(data('only current ink')));
+    await retry;
+    assert.deepEqual(Array.from(h.renders[0]),['only current ink']);
+    assert.equal(h.ctx.baseVersion,7);
+    assert.equal(h.element('status').textContent,loaded);
+    assert.equal(h.element('pen').disabled,false);
+    h.advance(8000);
+    assert.equal(h.calls[1].init.signal.aborted,false,'success retires the deadline');
+  });
+
+  test('HTTP errors and malformed payloads stay read-only and an authorized blank board hydrates', async () => {
+    const h=hydration();
+    for (const response of [{ok:false},reply({ok:true,board:{strokes:[]},images:[]})]) {
+      const request=h.ctx.load();
+      h.calls.at(-1).answer.resolve(response);await request;
+      assert.equal(h.element('save').disabled,false);
+      assert.equal(h.element('pen').disabled,true);
+      assert.equal(h.renders.length,0);
+    }
+    const fresh=h.ctx.load();
+    h.calls.at(-1).answer.resolve(reply({ok:true,board:null,boardVersion:null,images:[]}));
+    await fresh;
+    assert.equal(h.ctx.hydrated,true);assert.equal(h.element('pen').disabled,false);
+  });
+
+  for (const kind of ['shell departure', 'page hide', 'desktop lease']) test('Sketch retires a board read on '+kind, async () => {
+    const h=hydration(), first=h.ctx.load();
+    if (kind==='shell departure') await h.ctx.stage.bzBeforeLeave();
+    else if (kind==='page hide') h.events.get('pagehide')();
+    else h.ctx.stage.bzDesktopSketch.begin('fixture');
+    assert.equal(h.calls[0].init.signal.aborted,true);
+    h.calls[0].answer.resolve(reply(data('retired ink')));await first;
+    assert.equal(h.renders.length,0);
+    if (kind==='shell departure') h.ctx.stage.bzResume();
+    else if (kind==='page hide') h.events.get('pageshow')();
+    else h.ctx.stage.bzDesktopSketch.release('fixture');
+    assert.equal(h.calls.length,2);
+    h.calls[1].answer.resolve(reply(data('reopened ink')));await settle();
+    assert.deepEqual(Array.from(h.renders[0]),['reopened ink']);
+    assert.equal(h.element('status').textContent,loaded);
+  });
+
+  test('A new Sketch opens empty without requesting or creating a project', async () => {
+    const h=hydration({fresh:true});
+    await h.ctx.load();
+    assert.equal(h.element('pen').disabled,false);
+    assert.equal(h.calls.length,0);
+  });
+}
