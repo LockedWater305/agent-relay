@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 import { getSql } from "@/lib/db";
+import { isLocalRuntime } from "../runtime";
+import { readLocalOnlyPreference } from "./modelPrefs";
 
 /**
  * Music, from ElevenLabs.
@@ -177,8 +179,26 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
   }
 }
 
+async function localMusicRefusal(userId: string): Promise<MusicResult | null> {
+  if (!isLocalRuntime()) return null;
+  try {
+    if (!await readLocalOnlyPreference(await getSql(), userId)) return null;
+    return {
+      ok: false,
+      code: "local_only",
+      error: "Music generation is off in Local Only. You can still edit and save your plan.",
+    };
+  } catch {
+    return {
+      ok: false,
+      code: "model_policy_error",
+      error: "Could not verify Local Only. No music was sent to a provider.",
+    };
+  }
+}
+
 /**
- * Music for a signed-in account, with the plan and the quota enforced HERE.
+ * Music for a signed-in account, with the privacy policy, plan and quota enforced HERE.
  *
  * The web app talks to ElevenLabs from OUR server, so it never passes through the
  * /api/inference gateway — which is exactly why a free account could still generate
@@ -187,6 +207,8 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
  * through this function so there is one place that can spend our music quota.
  */
 export async function gatedMusic(userId: string, prompt: string, lengthMs = 20000): Promise<MusicResult> {
+  const initialRefusal = await localMusicRefusal(userId);
+  if (initialRefusal) return initialRefusal;
   const seconds = Math.max(3, Math.round(lengthMs / 1000));
   const { checkQuota, recordUsage } = await import("./entitlements");
   const verdict = await checkQuota({ userId, scope: "music", units: seconds });
@@ -202,6 +224,10 @@ export async function gatedMusic(userId: string, prompt: string, lengthMs = 2000
     });
     return { ok: false, code: verdict.code ?? "quota_exhausted", error: verdict.error ?? "music quota reached" };
   }
+  // Account quota is asynchronous; the saved policy may have changed since
+  // this action started. Check again immediately before sending lyrics/prompts.
+  const currentRefusal = await localMusicRefusal(userId);
+  if (currentRefusal) return currentRefusal;
   const started = Date.now();
   const made = await generateMusic(prompt, lengthMs);
   await recordUsage({
