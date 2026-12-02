@@ -529,6 +529,31 @@ test('Talk History identifies equal titles from creation metadata without readin
  assert.equal(b.metadata.textContent,'');
  assert.equal(b.remove['aria-label'],'Delete conversation: Renamed');
 });
+test('Talk History same-title labels survive rename and recency changes', () => {
+ const ctx=vm.createContext({});
+ vm.runInContext(['sessionHistoryTitle','labelSessionHistoryCards'].map(fn).join('\n'),ctx);
+ const entry=(id,createdAt)=>({session:{id,title:'Repeat',createdAt},card:{querySelector:()=>({})},remove:{setAttribute(){}}});
+ const a=entry('sess_alpha','2026-12-01T01:23:45.200Z');
+ const z=entry('sess_zulu','2026-12-01T01:23:45.200Z');
+ const latest=entry('sess_recent','2026-12-01T01:23:45.600Z');
+ const missing=entry('sess_invalid','not available');
+ const rows=[z,missing,a,latest];
+ ctx.labelSessionHistoryCards(rows);
+ assert.deepEqual(rows,[z,missing,a,latest], 'leave the API list order unchanged');
+ assert.match(latest.identity,/^Chat 1 of 4 with this title · Started /);
+ assert.match(a.identity,/^Chat 2 of 4 with this title · Started /);
+ assert.match(z.identity,/^Chat 3 of 4 with this title · Started /);
+ assert.equal(missing.identity,'Chat 4 of 4 with this title');
+ const original=rows.map(r=>r.identity);
+ a.session.title='Temporary rename';
+ ctx.labelSessionHistoryCards(rows);
+ assert.equal(a.identity,'');
+ a.session.title='Repeat';
+ ctx.labelSessionHistoryCards([a,latest,z,missing]);
+ assert.deepEqual(rows.map(r=>r.identity),original);
+ assert.doesNotMatch(original.join(' '),/sess_/);
+});
+
 test('Talk passes the selected History row identity into confirmation before sending any request', async () => {
  const label='Chat 2 of 2 with this title · Started Dec 1, 2026, 1:23:45 AM'; let confirmation;
  const u=ui(()=>{ throw Error('must not send'); },{confirm(title,identity){confirmation=[title,identity];return false;}});

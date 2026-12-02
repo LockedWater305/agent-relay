@@ -7807,32 +7807,37 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       return session.title || "Untitled session";
     }
     function labelSessionHistoryCards(entries) {
-      const totals = new Map();
-      const positions = new Map();
+      const groups = new Map();
       for (const entry of entries) {
         const title = sessionHistoryTitle(entry.session);
-        totals.set(title, (totals.get(title) || 0) + 1);
+        let group = groups.get(title);
+        if (!group) groups.set(title, group = []);
+        const started = typeof entry.session.createdAt === "string" ? Date.parse(entry.session.createdAt) : NaN;
+        group.push({ entry, started: Number.isFinite(started) ? started : -Infinity });
       }
-      for (const entry of entries) {
-        const title = sessionHistoryTitle(entry.session);
-        const total = totals.get(title);
-        let identity = "";
-        if (total > 1) {
-          const position = (positions.get(title) || 0) + 1;
-          positions.set(title, position);
-          // Position distinguishes even conversations started in the same second.
-          // Use the existing creation time, not chat content or internal IDs.
-          identity = "Chat " + position + " of " + total + " with this title";
-          const created = typeof entry.session.createdAt === "string" ? new Date(entry.session.createdAt) : null;
-          if (created && Number.isFinite(created.getTime())) {
-            identity += " · Started " + created.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+      for (const [title, group] of groups) {
+        // Number same-title chats by when they started, not recent activity.
+        // A rename or reply may move the card, but must not swap its label.
+        // Break an exact timestamp tie by ID internally; never display the ID.
+        if (group.length > 1) group.sort((a, b) => {
+          if (a.started !== b.started) return b.started - a.started;
+          const left = a.entry.session.id, right = b.entry.session.id;
+          return left < right ? -1 : left > right ? 1 : 0;
+        });
+        group.forEach(({ entry, started }, index) => {
+          let identity = "";
+          if (group.length > 1) {
+            identity = "Chat " + (index + 1) + " of " + group.length + " with this title";
+            if (Number.isFinite(started)) {
+              identity += " · Started " + new Date(started).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+            }
           }
-        }
-        entry.identity = identity;
-        const detail = entry.card.querySelector(".sc-identity");
-        detail.textContent = identity;
-        detail.hidden = !identity;
-        entry.remove.setAttribute("aria-label", "Delete conversation: " + title + (identity ? ", " + identity : ""));
+          entry.identity = identity;
+          const detail = entry.card.querySelector(".sc-identity");
+          detail.textContent = identity;
+          detail.hidden = !identity;
+          entry.remove.setAttribute("aria-label", "Delete conversation: " + title + (identity ? ", " + identity : ""));
+        });
       }
     }
     async function loadSessions() {
