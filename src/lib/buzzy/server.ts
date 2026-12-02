@@ -18,7 +18,7 @@
 
 import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel } from "./llm";
 import { selectModel } from "./modelPolicy";
-import { readModelPrefs } from "./modelPrefs";
+import { readLocalOnlyPreference, readModelPrefs } from "./modelPrefs";
 import {
   renderDocument,
   renderPresentation,
@@ -176,6 +176,12 @@ function extractSystemPrompt(existing?: Record<string, string>): string {
  */
 const EXTRACT_MODEL = process.env.BZ_EXTRACT_MODEL?.trim() || "google/gemini-3.1-flash-lite";
 
+class TalkInferencePolicyError extends Error {
+  constructor(readonly code: "model_policy_changed" | "model_policy_error", message: string) {
+    super(message);
+  }
+}
+
 async function extractDecisions(
   userMessage: string,
   model?: string,
@@ -185,6 +191,7 @@ async function extractDecisions(
    *  "ignored what I already said" complaint. */
   transcript?: string,
   localOnly = false,
+  beforeDispatch?: () => Promise<void>,
 ): Promise<Record<string, string>> {
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
@@ -200,9 +207,10 @@ async function extractDecisions(
   );
   for (const candidate of candidates) {
     try {
-      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: 200, localOnly });
+      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: 200, localOnly, beforeDispatch });
       return parseExtracted(raw, userMessage);
-    } catch {
+    } catch (err) {
+      if (err instanceof TalkInferencePolicyError) break;
       // Try the next candidate; a failed extraction degrades to nothing rather
       // than blocking or inventing facts.
     }
@@ -616,6 +624,30 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     };
   }
 
+  // A non-Local Only desktop turn may outlive a setting change while it
+  // waits for the extractor, a tool or a provider. Recheck before any *new*
+  // model dispatch; a refusal stays in effect for the remainder of this turn.
+  // A turn that started Local Only already uses the constrained local route.
+  let inferenceRefusal: TalkInferencePolicyError | null = null;
+  const beforeDispatch = isLocalRuntime() && !savedPrefs.localOnly ? async () => {
+    if (inferenceRefusal) throw inferenceRefusal;
+    let localOnly: boolean;
+    try {
+      localOnly = await readLocalOnlyPreference(sql, userId);
+    } catch {
+      inferenceRefusal ??= new TalkInferencePolicyError(
+        "model_policy_error", "I couldn't check your model settings. No further model request was sent. Please try again.",
+      );
+      throw inferenceRefusal;
+    }
+    if (localOnly) {
+      inferenceRefusal ??= new TalkInferencePolicyError(
+        "model_policy_changed", "Local Only is now on. No further model request was sent. Send a new message to continue in Local Only.",
+      );
+    }
+    if (inferenceRefusal) throw inferenceRefusal;
+  } : undefined;
+
   // ── Extract this turn's newly-revealed decisions (fills the box) ────
   // Structural, separate from the reply turn: a dedicated JSON extraction
   // populates the Decisions Made box whether or not the reply model emits
@@ -638,6 +670,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     slotValues,
     ownerTurns,
     savedPrefs.localOnly,
+    beforeDispatch,
   );
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
@@ -982,6 +1015,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
     const llmStarted = Date.now();
     if (useVoiceLane) {
+      await beforeDispatch?.();
       const spoken = await voiceCompletion(
         messages,
         { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400 },
@@ -1009,7 +1043,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       let firstDelta = true;
       reply = await chatCompletionStream(
         messages,
-        { model: routedModel, maxTokens: undefined, localOnly: savedPrefs.localOnly },
+        { model: routedModel, maxTokens: undefined, localOnly: savedPrefs.localOnly, beforeDispatch },
         (delta) => {
           if (firstDelta) { ttftMs = Date.now() - llmStarted; firstDelta = false; }
           req.onText!(delta);
@@ -1017,7 +1051,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       );
       llmMs = Date.now() - llmStarted;
     } else {
-      reply = await chatCompletionFull(messages, { model: routedModel, tools: loopTools, toolChoice, maxTokens: loopTools ? 4096 : undefined, localOnly: savedPrefs.localOnly });
+      reply = await chatCompletionFull(messages, { model: routedModel, tools: loopTools, toolChoice, maxTokens: loopTools ? 4096 : undefined, localOnly: savedPrefs.localOnly, beforeDispatch });
       llmMs = Date.now() - llmStarted;
     }
 
@@ -1236,7 +1270,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
           bytes: out.bytes ?? null, path: out.path ?? null,
         });
       }
-      reply = await chatCompletionFull(followUpMessages, { model: routedModel, maxTokens: loopTools ? 4096 : undefined, localOnly: savedPrefs.localOnly });
+      reply = await chatCompletionFull(followUpMessages, { model: routedModel, maxTokens: loopTools ? 4096 : undefined, localOnly: savedPrefs.localOnly, beforeDispatch });
     }
     // ── Guard: a tool name is not an answer ────────────────────────────
     // Observed live: after a search the model returned
@@ -1260,7 +1294,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               "No tool names, no bare URLs, no JSON.",
           },
         ],
-        { model: routedModel, maxTokens: 1200, localOnly: savedPrefs.localOnly },
+        { model: routedModel, maxTokens: 1200, localOnly: savedPrefs.localOnly, beforeDispatch },
       );
       if (reply.toolCalls.length === 0 && (TOOL_ECHO.test(reply.content) || URL_ONLY.test(reply.content))) {
         console.error("[buzzy/chat] reply stayed a tool echo after retry");
@@ -1277,6 +1311,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // Limit-trip rule: if we exited on iterations with tool calls still pending,
     // reply.content holds the model's last text — surface it as-is below. Never silent.
   } catch (err) {
+    if (err instanceof TalkInferencePolicyError) {
+      return { ok: false, reply: err.message, error: err.message, code: err.code, context: ctx, ...lookupStatus() };
+    }
     console.error("[buzzy/chat] LLM request failed:", err instanceof Error ? err.message : err);
     const localFailure = "The local model couldn't finish the reply. Check that it's running, then try again.";
     return {
@@ -1467,6 +1504,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       const spokenText = deliversThisTurn
         ? `Saved it — the document is ready for your approval. ${cleanReply}`.slice(0, 700)
         : cleanReply.slice(0, 900);
+      await beforeDispatch?.();
       await voiceCompletion(
         [
           {

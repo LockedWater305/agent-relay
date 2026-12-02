@@ -604,7 +604,7 @@ async function loadMainPage(win, url) {
     console.log(`[desktop] loadURL ${loaded ? "resolved" : "TIMED OUT"} ${url}`);
     // The requested URL above is diagnostic; the fixture requires the actual
     // committed page of this still-owned main window and exact runtime binding.
-    if (loaded && openingBinding && !quitting && mainWindow === win && !win.isDestroyed() &&
+    if (loaded && mainPagesLoaded.has(win) && openingBinding && !quitting && mainWindow === win && !win.isDestroyed() &&
         openingBinding === currentRuntimeBinding(supervisor.runtime)) {
       const actual = webUrl(win.webContents.getURL());
       if (actual && isAppPage(actual.href, openingBinding.base)) {
@@ -613,8 +613,13 @@ async function loadMainPage(win, url) {
     }
     // A live server is not evidence that the first window has a usable page.
     // did-navigate may already have committed the app while a subresource hangs.
-    if (!loaded && !mainPagesLoaded.has(win)) {
-      throw new Error("The main page did not load within 30 seconds. Reopen BeeZilla to try again.");
+    // Electron can finish loading an HTML error page. Require the trusted
+    // 2xx did-navigate marker, except for the exact bundled unpackaged probe.
+    const bundledProbeLoaded = loaded && testPageUrl && url === testPageUrl && win.webContents.getURL() === testPageUrl;
+    if (!mainPagesLoaded.has(win) && !bundledProbeLoaded) {
+      throw new Error(loaded
+        ? "The local main page did not return a usable response. Reopen BeeZilla to try again."
+        : "The main page did not load within 30 seconds. Reopen BeeZilla to try again.");
     }
     return true;
   } catch (error) {
@@ -718,6 +723,9 @@ async function loadSettingsPage(win, url) {
     clearTimeout(timer);
     if (onClose) win.removeListener("closed", onClose);
   }
+  // A resolved loadURL also covers HTTP errors. Do not report a false
+  // first-run success, and let the existing Settings menu action retry.
+  if (result === "loaded" && !settingsPagesLoaded.has(win)) result = "failed";
   if (result === "loaded") {
     console.log(`[desktop] settings window opened ${url}`);
     // The observer in the dev test entry sees every window. Use only this

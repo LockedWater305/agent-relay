@@ -230,13 +230,14 @@ export async function chatCompletionFull(
  */
 export async function chatCompletionStream(
   messages: Array<{ role: string; content: string }>,
-  opts: { model?: string; temperature?: number; maxTokens?: number; localOnly?: boolean } | undefined,
+  opts: { model?: string; temperature?: number; maxTokens?: number; localOnly?: boolean; beforeDispatch?: () => Promise<void> } | undefined,
   onText: (delta: string) => void,
 ): Promise<FullCompletion> {
   assertLocalInference(opts?.localOnly);
   const headers = configuredChatHeaders();
   const model = opts?.model || DEFAULT_MODEL;
   const url = BASE_URL.replace(/\/+$/, "") + "/chat/completions";
+  if (opts?.beforeDispatch) await opts.beforeDispatch();
   const started = Date.now();
   const res = await fetch(url, {
     method: "POST",
@@ -392,7 +393,7 @@ async function postCompletionFull(body: Record<string, unknown>): Promise<FullCo
  */
 export async function chatCompletion(
   messages: Array<{ role: string; content: string }>,
-  opts?: { model?: string; temperature?: number; maxTokens?: number; localOnly?: boolean },
+  opts?: { model?: string; temperature?: number; maxTokens?: number; localOnly?: boolean; beforeDispatch?: () => Promise<void> },
 ): Promise<string> {
   const full = await chatCompletionFull(messages, opts);
   return full.content;
