@@ -921,6 +921,9 @@ test("the visible scope distinguishes local inference from an app-wide internet 
   const html = read("public/buzzy/settings.html");
   const policy = html.match(/<p\b[^>]*\bid="inference-scope"[^>]*>([^<]+)<\/p>/i)?.[1] || "";
   assert.match(policy, /Local Only.*not an app-wide internet block/i);
-  assert.match(policy, /Web search and Music have separate settings/i);
+  assert.match(policy, /Desktop Local Only sends chat only to a service on this computer/i);
+  assert.match(policy, /turns off web search, Music, and 3D creation/i);
+  assert.match(policy, /local chat service may still relay requests online/i);
+  assert.match(policy, /On the website, Lockdown still sends chat messages to the AI provider/i);
   assert.match(html, /id="inference-destination"[^>]*role="status"/i);
 });
