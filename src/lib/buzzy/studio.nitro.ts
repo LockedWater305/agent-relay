@@ -98,6 +98,8 @@ export default defineEventHandler(async (event: any) => {
     if (!out.ok) {
       const status = out.code === "plan_required" || out.code === "paid_plan_required" ? 402
         : out.code === "quota_exhausted" ? 429
+        : out.code === "local_only" ? 403
+        : out.code === "model_policy_error" ? 503
         : 502;
       return json(status, { ok: false, code: out.code, error: out.error });
     }
