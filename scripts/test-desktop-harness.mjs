@@ -329,12 +329,12 @@ test("generic events, prefixed relayed output and stderr don't prove owned Setti
 
 const mainSource = readFileSync(new URL("../desktop/main.mjs", import.meta.url), "utf8");
 const settingsLoader = mainSource.slice(mainSource.indexOf("async function loadSettingsPage("), mainSource.indexOf("\nfunction settingsWindowFor("));
-async function simulateSettingsCompletion({ committed, change, firstrun = true } = {}) {
+async function simulateSettingsCompletion({ committed, change, firstrun = true, status = 200, detailed = false } = {}) {
   let resolveLoad;
   const url = settingsUrl(12345);
   const base = new URL(url).origin;
   let binding = { base };
-  const lines = [];
+  const lines = [], failures = [];
   const win = Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
     webContents: { getURL: () => committed ?? url },
@@ -343,20 +343,22 @@ async function simulateSettingsCompletion({ committed, change, firstrun = true }
   const ctx = {
     process: { env: firstrun ? { BZ_FIRSTRUN_TEST: "1" } : {} },
     currentRuntimeBinding: () => binding, supervisor: { runtime: {} },
-    settingsWindow: win, settingsPagesToRetry: new WeakSet(), quitting: false,
+    settingsWindow: win, settingsPagesToRetry: new WeakSet(), settingsPagesLoaded: new WeakSet(), quitting: false,
     setTimeout: () => ({ unref() {} }), clearTimeout() {},
-    reportSettingsLoadProblem: () => assert.fail("fixture did not fail or time out"),
+    reportSettingsLoadProblem: (window, slow) => { failures.push(slow); ctx.settingsPagesToRetry.add(window); },
     console: { log: line => lines.push(line) },
   };
   const load = runInNewContext(settingsLoader + "\nloadSettingsPage", ctx);
   const pending = load(win, url);
+  if (status >= 200 && status < 300 && isAppPage(win.webContents.getURL(), base)) ctx.settingsPagesLoaded.add(win);
   if (change === "same-port-rebind") binding = { base };
   if (change === "retire-binding") binding = null;
   if (change === "replace-window") ctx.settingsWindow = {};
   if (change === "quit") ctx.quitting = true;
   resolveLoad();
   await pending;
-  return lines.filter(line => line.startsWith("[desktop-test]"));
+  const proof = lines.filter(line => line.startsWith("[desktop-test]"));
+  return detailed ? { proof, failures, retry: ctx.settingsPagesToRetry.has(win) } : proof;
 }
 test("Settings evidence requires actual committed route of the current owned window and binding", async () => {
   const expected = ownedSettingsLine(12345).trimEnd();
@@ -372,7 +374,7 @@ const mainLoader = mainSource.slice(mainSource.indexOf("async function loadMainP
 const activeMainMarker = "[desktop-test] owned main page loaded ";
 
 async function simulateMainCompletion({ request = "/buzzy/talk", committed = request, change = "",
-  probe = true, packaged = false, generic = false } = {}) {
+  probe = true, packaged = false, generic = false, status = 200, reopen = true, detailed = false } = {}) {
   const port = 12345;
   const base = "http://127.0.0.1:" + port;
   const requested = new URL(request, base).href;
@@ -389,7 +391,7 @@ async function simulateMainCompletion({ request = "/buzzy/talk", committed = req
   };
   const ctx = {
     runtimeBase: base, mainPagesToRetry: new WeakMap(), mainPagesLoaded: new WeakSet(),
-    canReopenMainWindow: true, mainWindow: win, quitting: false, app: { isPackaged: packaged },
+    canReopenMainWindow: reopen, mainWindow: win, quitting: false, app: { isPackaged: packaged }, testPageUrl: null,
     process: { env: probe ? { BZ_TEST_ROOT: "/fixture-only" } : {} },
     supervisor: { runtime: {} }, currentRuntimeBinding: () => binding, webUrl, isAppPage,
     setTimeout: () => 1, clearTimeout() {},
@@ -397,6 +399,7 @@ async function simulateMainCompletion({ request = "/buzzy/talk", committed = req
   };
   const load = runInNewContext(mainLoader + "\nloadMainPage", ctx);
   const finished = load(win, requested);
+  if (status >= 200 && status < 300 && isAppPage(win.webContents.getURL(), base)) ctx.mainPagesLoaded.add(win);
   if (change === "same-port-rebind") {
     binding = { base };
     lines.push(readyLine(port).trimEnd());
@@ -409,9 +412,12 @@ async function simulateMainCompletion({ request = "/buzzy/talk", committed = req
   if (change === "quit") ctx.quitting = true;
   if (generic) lines.push("[desktop-test] page loaded " + requested);
   resolveLoad();
-  assert.equal(await finished, true, "readiness instrumentation does not change product load semantics");
+  let success, error;
+  if (detailed) { try { success = await finished; } catch (err) { error = err.message; } }
+  else assert.equal(await finished, true, "a trusted 2xx commit retains the previous success behavior");
   const out = lines.join("\n") + "\n";
-  return result({ out, stdout: out, stderr: "" });
+  const receipt = result({ out, stdout: out, stderr: "" });
+  return detailed ? { receipt, success, error, retry: ctx.mainPagesToRetry.get(win) } : receipt;
 }
 
 test("a committed allowed same-origin redirect is evidence for the actual main route, not its request", async () => {
@@ -465,7 +471,7 @@ function slowMainWindow({ reopen = false, committed = false, closing = false, re
   const ctx = {
     runtimeBase: base, mainPagesToRetry: new WeakMap(), mainPagesLoaded: new WeakSet(),
     canReopenMainWindow: reopen, mainWindow: win, quitting: false,
-    app: { isPackaged: true }, process: { env: {} },
+    app: { isPackaged: true }, process: { env: {} }, testPageUrl: null,
     setTimeout(fn, ms) { assert.equal(ms, 30_000); deadline = fn; return token; },
     clearTimeout(handle) { assert.equal(handle, token); cleared = true; },
     console: { log: line => lines.push(line) },
@@ -510,4 +516,53 @@ test("an explicit first-launch navigation rejection is still fatal, even if an e
   const f = slowMainWindow({ committed:true, rejected:true });
   await assert.rejects(f.pending,/fixture navigation rejected/);
   assert.equal(f.cleared,true);
+});
+
+
+test("resolved HTML error documents do not prove or complete a first-run main page", async () => {
+  for (const status of [404, 503]) {
+    const first = await simulateMainCompletion({ status, reopen: false, detailed: true });
+    assert.match(first.error, /did not return a usable response.*Reopen BeeZilla/);
+    assert.equal(first.success, undefined);
+    assert.equal(first.retry, undefined);
+    assert.ok(!first.receipt.stdout.includes(activeMainMarker));
+    const reopened = await simulateMainCompletion({ status, detailed: true });
+    assert.match(reopened.error, /Open BeeZilla again to retry/);
+    assert.equal(reopened.retry?.url, "http://127.0.0.1:12345/buzzy/talk");
+    assert.ok(!reopened.receipt.stdout.includes(activeMainMarker));
+  }
+});
+
+test("resolved Settings errors arm the existing retry and do not emit an owned first-run receipt", async () => {
+  for (const status of [404, 503]) {
+    const outcome = await simulateSettingsCompletion({ status, detailed: true });
+    assert.deepEqual(outcome, { proof: [], failures: [false], retry: true });
+  }
+});
+
+test("a resolved redirect outside trusted app routes is not a usable main or Settings document", async () => {
+  for (const committed of ["/not-a-beezilla-page", "http://127.0.0.1:12346/buzzy/talk"]) {
+    const main = await simulateMainCompletion({ committed, detailed: true });
+    assert.match(main.error, /Open BeeZilla again to retry/);
+    assert.ok(!main.receipt.stdout.includes(activeMainMarker));
+    const settings = await simulateSettingsCompletion({ committed: new URL(committed, settingsUrl(12345)).href, detailed: true });
+    assert.deepEqual(settings, { proof: [], failures: [false], retry: true });
+  }
+});
+
+test("only the exact bundled file probe keeps its exception to the HTTP commit requirement", async () => {
+  const testPageUrl = "file:///isolated-fixture/test-settings.html";
+  let committed = testPageUrl;
+  const win = { isDestroyed: () => false, loadURL: async () => {}, webContents: { getURL: () => committed } };
+  const ctx = {
+    runtimeBase: "http://127.0.0.1:12345", mainPagesToRetry: new WeakMap(), mainPagesLoaded: new WeakSet(),
+    canReopenMainWindow: true, mainWindow: win, quitting: false, app: { isPackaged: false }, testPageUrl,
+    process: { env: {} }, setTimeout: () => 1, clearTimeout() {}, console: { log() {} },
+  };
+  const load = runInNewContext(mainLoader + "\nloadMainPage", ctx);
+  assert.equal(await load(win, testPageUrl), true);
+  assert.equal(ctx.mainPagesToRetry.has(win), false);
+  committed = "file:///isolated-fixture/unrelated.html";
+  await assert.rejects(load(win, testPageUrl), /Open BeeZilla again to retry/);
+  assert.equal(ctx.mainPagesToRetry.has(win), true);
 });
