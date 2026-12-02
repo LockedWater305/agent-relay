@@ -93,10 +93,12 @@ test('actual Library list/view/download keeps conflicting bodies distinct and es
  const name="a' autofocus onfocus='evil <img>.md",folder="folder' onclick='evil";
  const docs=[{name,md:'FIRST <img src=x onerror=evil>',_vaultRef:'vault_1',createdAt:1},{name,md:'SECOND <script>evil</script>',_vaultRef:'vault_2',createdAt:2}];
  const buttons=new Map(),downloads=[];let selectors={};
- const app={html:'',set innerHTML(value){this.html=value;selectors={};
+ const app={html:'',viewer:null,set innerHTML(value){this.html=value;selectors={};
+  this.viewer=value.includes("class='docviewer'")?{}:null;
   for(const attr of ['data-open','data-doc','data-dl','data-folder'])selectors[attr]=[...value.matchAll(new RegExp(attr+"='([^']*)'",'g'))].map(m=>({getAttribute:()=>m[1]}));
- },get innerHTML(){return this.html;},querySelectorAll(selector){return selectors[selector==='.di-name'?'data-doc':selector.match(/\[(data-[a-z]+)/)?.[1]]??[];}};
- const context=vm.createContext({window:{BeeZillaLibraryVault:{}},document:{getElementById:id=>{if(id==='app')return app;if(!buttons.has(id))buttons.set(id,{});return buttons.get(id);}},catalog:{jobs:[]},docsOpenFolder:folder,docsOpenDoc:null,docsOpenFromLink:folder,showRecoveredFolders:true,
+ },get innerHTML(){return this.html;},querySelector(selector){return selector==='.docviewer'?this.viewer:null;},
+  querySelectorAll(selector){return selectors[selector==='.di-name'?'data-doc':selector.match(/\[(data-[a-z]+)/)?.[1]]??[];}};
+ const context=vm.createContext({window:{BeeZillaLibraryVault:{status:()=>({storeId,generation:'0'})}},document:{getElementById:id=>{if(id==='app')return app;if(!buttons.has(id))buttons.set(id,{});return buttons.get(id);}},catalog:{jobs:[]},docsOpenFolder:folder,docsOpenDoc:null,docsOpenFromLink:folder,showRecoveredFolders:true,renderedVaultViewer:null,
   setPhase(){},syncJobDocs(){},loadDocs:()=>({[folder]:docs}),paintLibrarySync(){},docRef:d=>d._vaultRef||d.name,
   downloadText:(name,md)=>downloads.push({name,md}),downloadWord(){},renderServerFiles(){},loadArtifactShelf(){},state:{screen:'docs'},render(){},Date});
  const source=library.slice(library.indexOf('    function escHtml('),library.indexOf('    // ── Artifact shelf'));

@@ -11,7 +11,8 @@ import { stripTypeScriptTypes } from "node:module";
 import { test } from "node:test";
 import vm from "node:vm";
 
-const source = stripTypeScriptTypes(await readFile(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8"));
+// The production Talk policy error uses a TypeScript constructor parameter property.
+const source = stripTypeScriptTypes(await readFile(new URL("../src/lib/buzzy/server.ts", import.meta.url), "utf8"), { mode: "transform" });
 const real = new Map([["./server", source]]);
 for (const name of ["modelPrefs", "toolRegistry", "voiceTools"]) {
   real.set("./" + name, stripTypeScriptTypes(await readFile(new URL("../src/lib/buzzy/" + name + ".ts", import.meta.url), "utf8")));
@@ -355,12 +356,15 @@ test("a denied structured lookup gets a notice without an English keyword; two e
 
 test("Talk renders the server-owned lookup notice before assistant prose", async () => {
   const html = await readFile(new URL("../public/buzzy/talk.html", import.meta.url), "utf8");
-  const start = html.indexOf("    function renderChatMessages() {");
+  // Include the actual file-render helper on the same no-attachment path.
+  const files = html.indexOf("    function renderTurnFiles(m) {");
+  const start = html.indexOf("    function renderChatMessages() {", files);
   const stop = html.indexOf("      // BZ-F011: expert handoff suggestion", start);
   assert.ok(start >= 0 && stop > start);
+  assert.ok(files >= 0 && files < start, "actual file renderer is in the selected source slice");
   const node = { innerHTML: "" };
   const state = { messages: [] };
-  const render = vm.runInNewContext(html.slice(start, stop) + "\n}\nrenderChatMessages", {
+  const render = vm.runInNewContext(html.slice(files, stop) + "\n}\nrenderChatMessages", {
     document: { getElementById: () => node }, chatState: state,
   });
   state.messages = [{ role: "assistant", content: "Fixture answer.", onlineLookupSkipped: true }];
