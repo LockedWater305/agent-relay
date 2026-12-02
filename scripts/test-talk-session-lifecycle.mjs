@@ -617,6 +617,13 @@ test('Owned Talk DELETE works through the route and real desktop schema without 
   assert.equal((await api.request(target,{ method:'DELETE' })).status,404);
   assert.equal((await api.request(target+'/log')).status,404);
   assert.equal((await api.get('sess_keep')).status,200);
+  const project = await api.request('/api/buzzy/projects/job_one');
+  assert.equal(project.status, 200);
+  assert.equal(project.data.project.title, 'Retain this project');
+  assert.equal(project.data.session.id, 'sess_keep');
+  assert.deepEqual(plain(project.data.messages.map(m => m.content)), ['Same project other conversation']);
+  assert.deepEqual(plain(project.data.deliverables.map(d => d.name)), ['keep.txt']);
+  assert.equal(project.data.turns.length, 1);
   const fallback = await api.request('/api/buzzy/transcript?jobId=job_one');
   assert.equal(fallback.status,200);
   assert.ok(!fallback.data.messages.some(m => m.content==='Delete this'));
@@ -636,4 +643,36 @@ test('Owned Talk DELETE works through the route and real desktop schema without 
   await assert.rejects(pg.exec("INSERT INTO buzzy_chat_messages (user_id,job_id,session_id,role,content) VALUES ('owner','job_one','sess_delete','assistant','stale write')"),{code:'23503'});
   await assert.rejects(pg.exec("INSERT INTO buzzy_turn_log (user_id,session_id,job_id) VALUES ('owner','sess_delete','job_one')"),{code:'23503'});
   await pg.exec("INSERT INTO buzzy_chat_messages (user_id,job_id,session_id,role,content) VALUES ('owner','job_one','sess_keep','assistant','allowed')");
+});
+
+test('Talk History never reopens a removed conversation from an older in-flight open', async () => {
+  const held = deferred(), target = session('sess_remove', old.jobId);
+  let refreshes = 0;
+  const u = ui(async (_url, init) => init.method === 'DELETE'
+    ? response({ok:true, deletedSessionId:target.id}) : held.promise);
+  u.ctx.showRecentWork = () => { refreshes++; };
+  const opening = u.ctx.openSession(target);
+  await u.ctx.deleteSession(target);
+  held.resolve(response(transcript(target)));
+  assert.equal(await opening, null);
+  assert.equal(u.state().sessionId, old.id);
+  assert.equal(u.storage.get('bz_session_id'), old.id);
+  assert.equal(refreshes, 1, 'also refresh Recent work, not just the open drawer');
+});
+
+for (const result of ['sibling', 'new', 'unavailable']) test('Talk preserves a newer pending choice after deleting the active chat: '+result, async () => {
+  const drop = deferred(), select = deferred(), sibling = session('sess_next', old.jobId);
+  const u = ui((_url, init) => init.method === 'DELETE' ? drop.promise : select.promise);
+  u.set({sessionId:old.id, jobId:old.jobId, _signedOut:false});
+  const deleting = u.ctx.deleteSession(old);
+  await Promise.resolve();
+  const selecting = result === 'new' ? u.ctx.startNewChat() : u.ctx.openSession(sibling);
+  assert.equal(u.ctx.document.getElementById('chatInput').disabled, true, 'do not unlock the deleted conversation’s composer during navigation');
+  drop.resolve(response({ok:true, deletedSessionId:old.id}));
+  await new Promise(resolve=>setImmediate(resolve));
+  if (result === 'unavailable') select.resolve(response({}, 404));
+  else select.resolve(response(result === 'new' ? {session:sibling} : transcript(sibling)));
+  await Promise.all([deleting, selecting]);
+  assert.equal(u.state().sessionId, result === 'unavailable' ? null : sibling.id);
+  assert.equal(u.storage.get('bz_session_id'), result === 'unavailable' ? undefined : sibling.id);
 });

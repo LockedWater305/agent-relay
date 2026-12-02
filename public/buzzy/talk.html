@@ -2184,7 +2184,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       document.querySelectorAll("#thinkingIndicator, #chatMessages .streaming").forEach(function (node) { node.remove(); });
       if (window.__bzStageTimer) { clearInterval(window.__bzStageTimer); window.__bzStageTimer = null; }
       var input = document.getElementById("chatInput");
-      if (input) input.disabled = chatState._signedOut !== false;
+      if (input) input.disabled = chatState._signedOut !== false || !!chatNavigation.deleting?.has(chatState.sessionId);
       var send = document.getElementById("chatSend");
       if (send) send.disabled = true;
       var request = { kind: kind, key: key, context: chatContextSnapshot(), promise: null };
@@ -7925,12 +7925,33 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // Talk. Do not discard a different tab's or mount's newer selection.
         storeChatSession(null, session.id);
         if (!owner.mounted()) return;
+        // A read may have taken its snapshot BEFORE the delete committed.
+        // Retire just that pending Open so its late response cannot restore
+        // either the deleted transcript or its durable selection.
+        const open = chatNavigation.pending;
+        if (open?.kind === "history" && open.key === session.id) finishChatNavigation(open);
+        if (chatState.sessionId === session.id && chatNavigation.pending?.promise) {
+          // A newer Open or New chat has not received its response yet. Clear
+          // the deleted content now, but do not cancel the newer selection.
+          chatState.messages = [];
+          chatState.slots = {};
+          chatState.sessionVerified = false;
+          renderChatMessages();
+          renderSlotChecklist();
+          while (owner.mounted() && chatState.sessionId === session.id && chatNavigation.pending?.promise) {
+            await chatNavigation.pending.promise;
+          }
+          if (!owner.mounted()) return;
+        }
         if (chatState.sessionId === session.id) {
           goBackToRecent({ deleteExpectedSessionId: session.id });
           chatState.sessionVerified = false;
           resetContextMeter();
           renderChatMessages();
           renderSlotChecklist();
+        } else {
+          // Recent work and its active search can contain a deleted title or preview.
+          showRecentWork();
         }
         sessionDeleteNotice("Conversation deleted.");
         if (document.getElementById("sessionsDrawer")?.classList.contains("open")) loadSessions();
