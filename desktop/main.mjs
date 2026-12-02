@@ -1259,12 +1259,29 @@ app.whenReady().then(async () => {
   } catch (err) {
     const detail = err instanceof Error ? err.stack || err.message : String(err);
     console.error("[desktop] failed to start:", detail);
-    const { file } = logPaths();
-    dialog.showErrorBox(
-      "BeeZilla could not start",
-      `${err instanceof Error ? err.message : String(err)}\n\nLog file:\n${file ?? "(logging unavailable)"}\n\n` +
-        `Run \`beezilla doctor\` from a terminal for details.`,
-    );
+    if (err?.code === "local_database_migration") {
+      const { dir, file } = logPaths();
+      const message = "BeeZilla could not update its local database.";
+      const detail = "BeeZilla did not reset your data folder. Keep it intact and share the startup log with support before attempting recovery.";
+      try {
+        const { response } = await dialog.showMessageBox({
+          type: "error", title: "BeeZilla could not start", message, detail,
+          buttons: dir && file ? ["Close", "Open Logs"] : ["Close"], defaultId: 0, cancelId: 0, noLink: true,
+        });
+        if (response === 1 && dir && file && await shell.openPath(dir)) {
+          dialog.showErrorBox("BeeZilla could not open its log folder", detail);
+        }
+      } catch {
+        dialog.showErrorBox("BeeZilla could not start", [message, detail].join("\n\n"));
+      }
+    } else {
+      const { file } = logPaths();
+      dialog.showErrorBox(
+        "BeeZilla could not start",
+        `${err instanceof Error ? err.message : String(err)}\n\nLog file:\n${file ?? "(logging unavailable)"}\n\n` +
+          `Run \`beezilla doctor\` from a terminal for details.`,
+      );
+    }
     app.quit();
     return;
   }

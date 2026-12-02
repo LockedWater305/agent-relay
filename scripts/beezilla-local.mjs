@@ -191,6 +191,7 @@ const localEnv = Object.fromEntries(
 );
 
 if (shutdownRequested) await exitWithoutRuntime(0);
+const desktopIpc = typeof process.send === "function" && process.connected;
 const child = spawn(process.execPath, [entry], {
   cwd: ROOT,
   env: {
@@ -232,7 +233,7 @@ const child = spawn(process.execPath, [entry], {
       .filter(Boolean)
       .join(" "),
   },
-  stdio: ["ignore", "inherit", "inherit"],
+  stdio: desktopIpc ? ["ignore", "inherit", "inherit", "ipc"] : ["ignore", "inherit", "inherit"],
 });
 runtimeChild = child;
 if (Number.isInteger(child.pid)) notifyDesktop({ type: "beezilla:runtime-spawned", pid: child.pid });
@@ -257,6 +258,8 @@ const parentTimer = setInterval(() => {
 parentTimer.unref();
 
 let stopping = false;
+let startupConfirmed = false;
+let startupFailure = false;
 function stop(signal) {
   if (stopping) return;
   stopping = true;
@@ -271,6 +274,15 @@ function stop(signal) {
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(sig, () => stop(sig));
 }
+
+if (desktopIpc) child.on("message", (message) => {
+  if (stopping || startupConfirmed || startupFailure || !Number.isInteger(child.pid) ||
+      message?.type !== "beezilla:startup-failure" || message.cause !== "local_database_migration") return;
+  startupFailure = true;
+  // This channel belongs to the server we spawned. Forward only the allowlisted
+  // classification and that process's real PID, never a child-supplied PID.
+  notifyDesktop({ type: "beezilla:startup-failure", cause: "local_database_migration", pid: child.pid }, () => stop("SIGTERM"));
+});
 
 child.on("exit", (code) => {
   try {
@@ -287,7 +299,7 @@ const deadline = Date.now() + 60_000;
 // identical. Keep the last probe outcome and print it.
 let lastProbe = "no probe completed";
 for (;;) {
-  if (stopping) break;
+  if (stopping || startupFailure) break;
   if (Date.now() > deadline) {
     console.error(`[beezilla] server did not become ready within 60s — last probe: ${lastProbe}`);
     stop("SIGTERM");
@@ -309,7 +321,8 @@ for (;;) {
       return { ok: true, status: "tcp" };
     });
     lastProbe = `HTTP ${res.status}`;
-    if (res.ok && !stopping) {
+    if (res.ok && !stopping && !startupFailure) {
+      startupConfirmed = true;
       writeFileSync(
         runtimeFile,
         JSON.stringify(

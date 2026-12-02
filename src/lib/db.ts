@@ -218,6 +218,14 @@ async function loadMigrationFiles(): Promise<Record<string, string>> {
   return {};
 }
 
+/** A SQL migration failed while applying to the existing local profile. */
+export class LocalDatabaseMigrationError extends Error {
+  constructor(cause: unknown) {
+    super("Local database migration failed.", { cause });
+    this.name = "LocalDatabaseMigrationError";
+  }
+}
+
 async function createPgliteSql(): Promise<Sql> {
   // Embedded Postgres, imported on demand so it never loads on the Neon path.
   // One in-memory instance per process, shared across HMR module instances, so
@@ -265,10 +273,20 @@ async function createPgliteSql(): Promise<Sql> {
       if (done.has(name)) continue;
       // Apply + record atomically (parity with scripts/migrate.mjs) so a failed
       // statement can't leave a file half-applied but untracked.
-      await pg.transaction(async (tx) => {
-        await tx.exec(text);
-        await tx.query("insert into _migrations (name) values ($1)", [name]);
-      });
+      try {
+        await pg.transaction(async (tx) => {
+          await tx.exec(text);
+          await tx.query("insert into _migrations (name) values ($1)", [name]);
+        });
+      } catch (cause) {
+        // This channel is available only to the parent which spawned the
+        // desktop runtime. Keep the payload constant: no SQL, paths or tokens.
+        if (localRuntime && process.connected && typeof process.send === "function") {
+          try { process.send({ type: "beezilla:startup-failure", cause: "local_database_migration" }, () => {}); }
+          catch { /* still reject the migration if the parent has gone */ }
+        }
+        throw new LocalDatabaseMigrationError(cause);
+      }
     }
   };
   const pass = (globalRef.__pgliteMigrateChain__ ?? Promise.resolve())

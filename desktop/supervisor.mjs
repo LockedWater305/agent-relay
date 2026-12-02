@@ -128,7 +128,7 @@ export class RuntimeSupervisor {
     });
 
     const child = this.child;
-    const launch = { child, startedAt: launchedAt, serverPid: null, serverExited: false, noServer: false, controlReady: false, closed: false };
+    const launch = { child, startedAt: launchedAt, serverPid: null, serverExited: false, noServer: false, controlReady: false, closed: false, startupFailure: null };
     this.launch = launch;
     this.ownedRuntime = null;
     let spawnError = null;
@@ -153,6 +153,10 @@ export class RuntimeSupervisor {
         launch.serverPid = message.pid;
         launch.noServer = false;
         if (this.stopping || !alive(child)) this.exitingPid = message.pid;
+      }
+      if (message.type === "beezilla:startup-failure" && !this.runtime && !this.stopping &&
+          launch.serverPid && launch.serverPid === message.pid && message.cause === "local_database_migration") {
+        launch.startupFailure = message.cause;
       }
       if (message.type === "beezilla:runtime-exited" && launch.serverPid === message.pid) {
         launch.serverExited = true;
@@ -186,6 +190,9 @@ export class RuntimeSupervisor {
     if (signal.aborted) throw new Error("Local runtime startup canceled.");
     if (spawnError) throw new Error(`Could not start the local runtime: ${spawnError.message}`);
     const checkServerExit = () => {
+      if (launch.startupFailure === "local_database_migration") {
+        throw Object.assign(new Error("BeeZilla could not update its local database."), { code: launch.startupFailure });
+      }
       if (launch.serverExited) throw new Error("The local runtime server exited during startup.");
     };
     let lastProbe = { ok: false, error: "not attempted", code: null, ms: 0, rt: null };

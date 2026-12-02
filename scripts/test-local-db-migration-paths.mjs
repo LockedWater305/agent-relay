@@ -66,7 +66,12 @@ async function launch(pg, root, files, path = win32, bundled = false) {
   }
   await module.link(getDependency);
   await module.evaluate();
-  await module.namespace.ensureDbReady();
+  // Observe the same eager bootstrap the production runtime also observes.
+  // Otherwise a deliberate failure leaks a duplicate rejected promise from the VM.
+  const [explicit] = await Promise.allSettled([
+    module.namespace.ensureDbReady(), context.__pgBootstrapPromise__,
+  ]);
+  if (explicit.status === "rejected") throw explicit.reason;
 }
 
 const ledger = async pg => (await pg.query("SELECT name, applied_at::text AS stamp FROM _migrations ORDER BY name")).rows;
@@ -99,4 +104,25 @@ test("an existing absolute Windows key survives relocation and bundled or POSIX 
   await launch(pg, "/bundle", files, posix, true);
   assert.deepEqual(await ledger(pg), upgraded);
   assert.deepEqual(await runs(pg), [{ id: 1, runs: 1 },{ id: 2, runs: 1 }]);
+});
+
+test("a failed local SQL migration reports a safe class and rolls back only that migration", async t => {
+  const pg = new PGlite(); t.after(() => pg.close());
+  await launch(pg, "/local", { [first]: probe(1) }, posix, true);
+  const original = await ledger(pg);
+  const conflict = "INSERT INTO probe VALUES (1,99);";
+  await assert.rejects(
+    launch(pg, "/local", { [first]: probe(1), [second]: probe(2) + conflict }, posix, true),
+    (error) => {
+      assert.equal(error.name, "LocalDatabaseMigrationError");
+      assert.equal(error.message, "Local database migration failed.");
+      assert.equal(error.cause?.code, "23505");
+      return true;
+    },
+  );
+  assert.deepEqual(await ledger(pg), original);
+  assert.deepEqual(await runs(pg), [{ id: 1, runs: 1 }]);
+  await launch(pg, "/local", { [first]: probe(1), [second]: probe(2) }, posix, true);
+  assert.deepEqual((await ledger(pg)).find(row => row.name === first), original[0]);
+  assert.deepEqual(await runs(pg), [{ id: 1, runs: 1 }, { id: 2, runs: 1 }]);
 });
