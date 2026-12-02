@@ -70,6 +70,8 @@ export function ui(fetcher,options={}){
  const fetch=async(url,init)=>{calls.push({url,init});return url.includes('?limit=60')?fetcher(url,init):(options.otherFetch?options.otherFetch(url,init):json({items:[]}));};
  const ctx=vm.createContext({document,window,location,fetch,console,URLSearchParams,catalog:{jobs:[]},state:{screen:'docs'},docsOpenFolder:null,docsOpenDoc:null,docsOpenFromLink:null,showRecoveredFolders:false,setPhase(){},syncJobDocs(){},loadDocs:()=>({}),paintLibrarySync(){},render(){app.innerHTML='Jobs';}});
  const source=read('public/buzzy/library.html'),names=['escHtml','escAttr','goDocs','artifactKind','humanBytes','loadArtifactShelf','renderServerFiles'];
+ // Match the production empty-document path without stubbing its markup.
+ if(source.includes('    function libraryEmptyMarkup('))names.push('libraryEmptyMarkup');
  if(source.includes('    function artifactAssetUrl('))names.push('artifactAssetUrl');
  vm.runInContext(names.map(name=>extract(source,name)).join('\n'),ctx);
  const mount=()=>{ctx.goDocs();return document.getElementById('artifactShelf');};
