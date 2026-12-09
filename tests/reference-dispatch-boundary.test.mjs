@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { registerHooks } from "node:module";
 import test from "node:test";
+import { crc32, deflateSync } from "node:zlib";
 
 const hook = registerHooks({resolve(specifier,context,next) {
-  return next(specifier === "./referenceTransferConsent" ? "./referenceTransferConsent.ts" : specifier,context);
+  return next(["./referenceTransferConsent","./imageProviderProtocol","./pngDimensions"].includes(specifier) ? specifier+".ts" : specifier,context);
 }});
 const {createReferenceTransferConsent} = await import("../src/lib/buzzy/referenceTransferConsent.ts");
 const {bindReferenceDispatch,dispatchExactReference} = await import("../src/lib/buzzy/referenceDispatchBoundary.ts");
+const {createLockedReferenceImageAdapter} = await import("../src/lib/buzzy/lockedReferenceImageAdapter.ts");
 hook.deregister();
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -21,6 +23,22 @@ const pngs = [
   Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGOIAgAAXABb2LRWWgAAAABJRU5ErkJggg==","base64"),
   Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGMwAgAANAAzzoMkbwAAAABJRU5ErkJggg==","base64"),
 ];
+function outputPng(width, height) {
+  const chunk = (type, payload) => {
+    const data = Buffer.concat([Buffer.from(type), payload]);
+    const size = Buffer.alloc(4), checksum = Buffer.alloc(4);
+    size.writeUInt32BE(payload.length);
+    checksum.writeUInt32BE(crc32(data));
+    return Buffer.concat([size, data, checksum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.alloc((width + 1) * height))), chunk("IEND", Buffer.alloc(0))]);
+}
+const validOutput = outputPng(1672, 941);
 const request = {ownerId:"synthetic-owner",attemptId:"fixture-attempt"};
 function plan() {
   return {...request,purpose:"edit_with_references",providerId:"fixture-provider",
@@ -43,7 +61,7 @@ function fixture(current=plan(),currentTarget=target,currentInputs=inputs()) {
       claimed = true;
       return "won";
     },
-    sendOnce:async payload=>{sent.push(payload);return "accepted";},
+    sendOnce:async payload=>{sent.push(payload);return {status:"accepted",output:{contentType:"image/png",bytes:validOutput}};},
   };
   return {deps,sent,approval,claimCalls:()=>claimCalls};
 }
@@ -64,7 +82,7 @@ test("exact prepared bytes and order, canonical destination and model reach only
     return decision;
   };
   const answers=await Promise.all([dispatchExactReference(request,deps),dispatchExactReference(request,deps)]);
-  assert.deepEqual(answers.sort(),["accepted","reconcile_only"]);
+  assert.deepEqual(answers,[{status:"accepted",output:{contentType:"image/png",bytes:validOutput}},"reconcile_only"]);
   assert.equal(sent.length,1);
   assert.equal(sent[0].redirect,"error");
   assert.equal(sent[0].endpoint,target.endpoint);
@@ -139,4 +157,71 @@ test("an exact v1 approval cannot authorize the v2 payload",async()=>{
   deps.claimDurably=async binding=>binding.fingerprint===legacy?"won":"blocked";
   assert.equal(await dispatchExactReference(request,deps),"blocked");
   assert.equal(sent.length,0);
+});
+
+const withImage = (bytes, mime = "image/png") => new Response(JSON.stringify({ choices: [{ message: {
+  images: [{ image_url: { url: "data:" + mime + ";base64," + bytes.toString("base64") } }],
+} }] }));
+test("actual locked adapter sends only exact inputs and returns validated native PNG", async () => {
+  const f = fixture();
+  const calls = [];
+  const credential = "fixture-only-key";
+  f.deps.sendOnce = createLockedReferenceImageAdapter(async alias => {
+    assert.deepEqual(alias, inputs().credential);
+    return { ...alias, key: credential };
+  }, async (endpoint, options) => {
+    calls.push({ endpoint, options });
+    return withImage(validOutput);
+  });
+  const result = await dispatchExactReference(request, f.deps);
+  assert.deepEqual(result, { status:"accepted", output:{ contentType:"image/png", bytes:validOutput } });
+  assert.notEqual(result.output.bytes, validOutput);
+  assert.equal(await dispatchExactReference(request, f.deps), "reconcile_only");
+  assert.equal(calls.length, 1);
+  const [{endpoint, options}] = calls;
+  assert.equal(endpoint, target.endpoint);
+  assert.equal(options.redirect, "error");
+  assert.equal(options.headers.authorization, "Bearer " + credential);
+  const body = JSON.parse(options.body);
+  assert.equal(body.model, target.model);
+  const [prompt, ...refs] = body.messages[0].content;
+  assert.equal(prompt.text, inputs().effectivePrompt);
+  assert.deepEqual(refs.map(ref => ref.image_url.url), pngs.map(bytes => "data:image/png;base64," + bytes.toString("base64")));
+});
+
+test("adapter fails closed without redirect, timeout, status, bad PNG or credential resend", async () => {
+  for (const [describe, response, wantedCalls] of [
+    ["redirect", () => new Response(null, { status: 307, headers: { location: "https://other.invalid/" } }), 1],
+    ["server error", () => new Response("private provider body", { status: 503 }), 1],
+    ["timeout", () => { throw new DOMException("private timeout details", "TimeoutError"); }, 1],
+    ["small native result", () => withImage(pngs[0]), 1],
+    ["broken PNG", () => withImage(validOutput.subarray(0, 33)), 1],
+    ["wrong MIME", () => withImage(validOutput, "image/jpeg"), 1],
+    ["wrong credential version", () => { throw Error("transport must not run"); }, 0],
+    ["wrong credential identity", () => { throw Error("transport must not run"); }, 0],
+    ["missing credential", () => { throw Error("transport must not run"); }, 0],
+  ]) {
+    const f = fixture();
+    let calls = 0;
+    f.deps.sendOnce = createLockedReferenceImageAdapter(async alias => {
+      if (describe === "missing credential") return null;
+      return { identity: describe === "wrong credential identity" ? "other" : alias.identity,
+        version: describe === "wrong credential version" ? "other" : alias.version, key: "fake" };
+    }, async (_endpoint, options) => {
+      calls++;
+      assert.equal(options.redirect, "error");
+      return response();
+    });
+    assert.equal(await dispatchExactReference(request, f.deps), "reconcile_only", describe);
+    assert.equal(await dispatchExactReference(request, f.deps), "reconcile_only", describe);
+    assert.equal(calls, wantedCalls, describe);
+  }
+});
+
+test("dispatcher will not return a malformed or undersized typed acceptance from an adapter", async () => {
+  for (const bytes of [validOutput.subarray(0, 33), pngs[0]]) {
+    const f = fixture();
+    f.deps.sendOnce = async () => ({ status:"accepted",output:{contentType:"image/png",bytes} });
+    assert.equal(await dispatchExactReference(request,f.deps),"reconcile_only");
+  }
 });
