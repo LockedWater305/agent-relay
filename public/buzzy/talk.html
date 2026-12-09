@@ -605,6 +605,12 @@
     }
     .paper-toggle:hover { color: #FFC107; border-color: #B8860B; }
     .paper-toggle[aria-expanded="true"] { color: #FFC107; border-color: #FFC107; }
+    .chat-image-options { display: inline-block; vertical-align: middle; }
+    .chat-image-options[open] { display: block; margin-top: 0.4rem; }
+    .chat-image-options summary { width: fit-content; }
+    .chat-image-options summary:focus-visible { outline: 2px solid var(--bz-yellow); outline-offset: 2px; }
+    .chat-image-fields { display: flex; flex-wrap: wrap; gap: 0.5rem; border: 0; padding: 0; margin: 0.45rem 0; }
+    .chat-image-fields input { width: 7rem; max-width: 100%; }
     .media-card { flex-wrap: wrap; }
     .media-img { display: block; max-width: 100%; max-height: 220px; border-radius: 8px; margin-top: 0.4rem; }
     .media-audio { display: block; width: 100%; margin-top: 0.4rem; }
@@ -1415,6 +1421,17 @@
               <button type="button" id="paperToggle" class="paper-toggle" aria-expanded="false">📎 Attach a paper</button>
               <button type="button" id="makeMusic" class="paper-toggle" title="Ask BeeZilla to make a piece of music">&#9835; Music</button>
               <button type="button" id="make3d" class="paper-toggle" title="Ask BeeZilla to make a 3D model">&#9671; 3D</button>
+              <details id="chatImageOptions" class="chat-image-options">
+                <summary id="chatImageSummary" class="paper-toggle">Image options</summary>
+                <label><input id="chatPngEnabled" type="checkbox" autocomplete="off" aria-controls="chatPngFields"> Require a PNG for my next typed send</label>
+                <fieldset id="chatPngFields" class="chat-image-fields" aria-label="Minimum native PNG size" disabled>
+                  <label for="chatPngWidth">Minimum width (px)</label>
+                  <input id="chatPngWidth" type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" placeholder="1672">
+                  <label for="chatPngHeight">Minimum height (px)</label>
+                  <input id="chatPngHeight" type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" placeholder="941">
+                </fieldset>
+                <p id="chatPngError" class="muted" role="alert" hidden></p>
+              </details>
             </div>
           </div>
 
@@ -4831,11 +4848,64 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // than any phrasing the regexes have to guess at, so it sets execute: true and
     // the server skips the interview and plan-then-confirm entirely.
     var pendingExecute = false;
-    async function sendChatMessage() {
+    var strictPngPending = false;
+    var pngSettingsRevision = 0;
+    function syncChatImageOptions() {
+      var enabled = document.getElementById("chatPngEnabled").checked;
+      document.getElementById("chatPngFields").disabled = !enabled;
+      document.getElementById("chatImageSummary").textContent = enabled ? "Image options (on)" : "Image options";
+      document.getElementById("chatPngError").hidden = true;
+    }
+
+    function clearConfirmedChatImageOptions(data, revision) {
+      if (revision !== pngSettingsRevision || !Array.isArray(data.artifacts)) return;
+      if (!data.artifacts.some(function (file) {
+        return file && file.kind === "image" && String(file.contentType).toLowerCase() === "image/png"
+          && typeof file.url === "string" && file.url.length > 0;
+      })) return;
+      document.getElementById("chatPngEnabled").checked = false;
+      document.getElementById("chatPngWidth").value = "";
+      document.getElementById("chatPngHeight").value = "";
+      document.getElementById("chatImageOptions").open = false;
+      syncChatImageOptions();
+    }
+
+    async function sendChatMessage(useImageOptions) {
       const input = document.getElementById("chatInput");
       const text = input.value.trim();
-      if (!text) return;
-      var pastedPaper = readThisBody(text);
+      if (!text || strictPngPending) return;
+      var applyPng = useImageOptions === true && document.getElementById("chatPngEnabled").checked;
+      var imageRequirements;
+      var imageRevision;
+      if (applyPng) {
+        strictPngPending = true;
+        imageRevision = pngSettingsRevision;
+        var optionsError = document.getElementById("chatPngError");
+        var opts = {
+          enabled: true,
+          minimumWidth: document.getElementById("chatPngWidth").value,
+          minimumHeight: document.getElementById("chatPngHeight").value,
+        };
+        var pngRequest;
+        try {
+          var pngModule = await import("/buzzy/chat-image-requirements.mjs");
+          pngRequest = pngModule.buildChatImageRequest({}, opts);
+        } catch (_) {
+          pngRequest = { ok: false, error: "Image options could not load. Please try again." };
+        }
+        if (!pngRequest.ok) {
+          strictPngPending = false;
+          pendingExecute = false;
+          document.getElementById("chatImageOptions").open = true;
+          optionsError.textContent = pngRequest.error;
+          optionsError.hidden = false;
+          document.getElementById("chatPngWidth").focus();
+          return;
+        }
+        optionsError.hidden = true;
+        imageRequirements = pngRequest.body.imageRequirements;
+      }
+      var pastedPaper = applyPng ? null : readThisBody(text);
       if (pastedPaper !== null) {
         input.value = "";
         if (!pastedPaper) {
@@ -4851,7 +4921,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return;
       }
       try { await ensureChatSession(); } catch (e) {
-        if (e && e.message === "signed_out") return;
+        if (e && e.message === "signed_out") {
+          if (applyPng) strictPngPending = false;
+          return;
+        }
       }
 
       input.value = "";
@@ -4933,6 +5006,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           mode: chatState.mode || "chat",
           execute: pendingExecute === true,
           attemptId: attemptId,
+          ...(imageRequirements ? { imageRequirements } : {}),
         };
         // Abort after 60s so a slow LLM turn fails cleanly instead of reading
         // as a dead connection (dogfood 10018).
@@ -5009,6 +5083,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
 
+        if (applyPng) clearConfirmedChatImageOptions(data, imageRevision);
+
         // Hide error if present
         document.getElementById("chatError").classList.add("hidden");
 
@@ -5081,6 +5157,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             : "Couldn't reach the server. Check your connection and try again.";
         document.getElementById("chatError").classList.remove("hidden");
       } finally {
+        if (applyPng) strictPngPending = false;
         voice.sending = false;
         // A spoken turn ended without a reply: go back to listening.
         if (voice.mic && !voice.speaking) setTimeout(function () {
@@ -5122,13 +5199,24 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // Wire up chat events
-    document.getElementById("chatSend").onclick = sendChatMessage;
+    document.getElementById("chatSend").onclick = function () { sendChatMessage(true); };
+    document.getElementById("chatPngEnabled").addEventListener("change", function () {
+      pngSettingsRevision++;
+      syncChatImageOptions();
+    });
+    ["chatPngWidth", "chatPngHeight"].forEach(function (id) {
+      document.getElementById(id).addEventListener("input", function () {
+        pngSettingsRevision++;
+        document.getElementById("chatPngError").hidden = true;
+      });
+    });
+    syncChatImageOptions();
     var doItBtn = document.getElementById("chatDoIt");
     doItBtn.onclick = function () {
       var el = document.getElementById("chatInput");
       if (!el.value.trim()) { el.focus(); return; }
       pendingExecute = true;
-      sendChatMessage();
+      sendChatMessage(true);
     };
     // The button lives and dies with Send: same disabled state, no dead control.
     var sendObserver = new MutationObserver(function () {
@@ -5227,7 +5315,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     document.getElementById("chatInput").addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        sendChatMessage();
+        sendChatMessage(true);
       }
     });
     document.getElementById("approveDraft").onclick = onApproveDraft;
