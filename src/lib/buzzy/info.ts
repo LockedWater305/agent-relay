@@ -172,6 +172,97 @@ export async function searchKnowledge(
   ];
 }
 
+export interface KnowledgeScope {
+  /** Only the server may construct this from an authorized context. */
+  companyId: string | null;
+  jobId: string | null;
+  sessionId: string | null;
+}
+
+/**
+ * Resolve the active knowledge context from owned database rows. Raw routing
+ * hints are never authoritative, and the model cannot choose this scope.
+ */
+export async function resolveKnowledgeScope(
+  sql: any,
+  userId: string,
+  requestedJobId: string | null,
+  requestedSessionId: string | null,
+): Promise<KnowledgeScope | null> {
+  let session: { id: string; job_id: string | null; company_id: string | null } | undefined;
+  if (requestedSessionId) {
+    [session] = await sql`
+      SELECT id, job_id, company_id FROM buzzy_sessions
+      WHERE user_id = ${userId} AND id = ${requestedSessionId} LIMIT 1
+    `;
+    if (!session || (requestedJobId && requestedJobId !== session.job_id)) return null;
+  }
+
+  const jobId = session ? session.job_id : requestedJobId;
+  let job: { id: string; company_id: string | null } | undefined;
+  if (jobId) {
+    [job] = await sql`
+      SELECT id, company_id FROM buzzy_jobs
+      WHERE user_id = ${userId} AND id = ${jobId} LIMIT 1
+    `;
+    if (!job || (job.company_id && session?.company_id && job.company_id !== session.company_id)) return null;
+  }
+  if (!job && !session) return null;
+
+  const candidateCompanyId = job?.company_id ?? session?.company_id ?? null;
+  let companyId: string | null = null;
+  if (candidateCompanyId) {
+    const [company] = await sql`
+      SELECT id FROM buzzy_companies
+      WHERE user_id = ${userId} AND id = ${candidateCompanyId} LIMIT 1
+    `;
+    if (!company) return null;
+    companyId = company.id;
+  }
+
+  return { jobId: job?.id ?? null, sessionId: session?.id ?? null, companyId };
+}
+
+/** Scoped retrieval for a resolved company/job or an independent Talk session. */
+export async function searchScopedKnowledge(
+  sql: any,
+  userId: string,
+  query: string,
+  scope: KnowledgeScope,
+): Promise<Array<{ source: string; label: string; value: string }>> {
+  const term = query.trim().slice(0, 80);
+  if (!term) return [];
+  const like = `%${term}%`;
+  const { companyId, jobId, sessionId } = scope;
+  const memoryScopeId = jobId ?? sessionId;
+  const [companyRows, paperRows, memoryRows] = await Promise.all([
+    companyId ? sql`
+      SELECT label, value FROM buzzy_company_facts
+      WHERE user_id = ${userId} AND company_id = ${companyId} AND status = 'confirmed'
+        AND (label ILIKE ${like} OR value ILIKE ${like})
+      ORDER BY id LIMIT 6
+    ` : [],
+    companyId && jobId ? sql`
+      SELECT label, value FROM buzzy_paper_facts
+      WHERE user_id = ${userId} AND company_id = ${companyId}
+        AND job_id = ${jobId} AND status = 'confirmed'
+        AND (label ILIKE ${like} OR value ILIKE ${like})
+      ORDER BY id LIMIT 6
+    ` : [],
+    memoryScopeId ? sql`
+      SELECT key AS label, value FROM buzzy_user_memory
+      WHERE user_id = ${userId} AND job_id = ${memoryScopeId}
+        AND (key ILIKE ${like} OR value ILIKE ${like})
+      ORDER BY key LIMIT 6
+    ` : [],
+  ]);
+  return [
+    ...companyRows.map((r: any) => ({ source: "company facts", label: r.label, value: r.value })),
+    ...paperRows.map((r: any) => ({ source: "your documents", label: r.label, value: r.value })),
+    ...memoryRows.map((r: any) => ({ source: "remembered decisions", label: r.label, value: r.value })),
+  ];
+}
+
 /**
  * Planning heuristic: is this job complex enough to ask for a plan first?
  * Deliberately cheap — never always-on (plan doc 23, loop contract).
