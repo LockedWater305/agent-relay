@@ -18,6 +18,7 @@
 
 import { webSearch, searchAvailable, type SearchHit } from "./search";
 import { readWebPage } from "./webpage";
+import type { SourceEvent } from "./source-receipts";
 
 export interface VoiceToolCallRecord {
   tool: string;
@@ -32,7 +33,28 @@ export interface VoiceWebContext {
   /** System-prompt block to hand the audio model. Empty when nothing was done. */
   block: string;
   calls: VoiceToolCallRecord[];
+  /** Display provenance from structured prepass results only. Not telemetry. */
+  sourceEvents?: SourceEvent[];
 }
+
+function publicSourceReceiptUrl(raw: string): string | undefined {
+  if (typeof raw !== "string" || raw.length > 512 || /[\u0000-\u0020\u007f]/.test(raw)) return;
+  try {
+    const url = new URL(raw);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port ||
+        url.href.includes("?") || url.href.includes("#")) return;
+    const host = url.hostname.toLowerCase();
+    if (!/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(host) ||
+        /(?:^|\.)(?:localhost|local|lan|home|corp|internal|intranet|private|test|example|invalid|onion|arpa)(?:\.|$)/.test(host)) return;
+    if (!/^\/[a-zA-Z0-9/._~-]*$/.test(url.pathname) ||
+        url.pathname.split("/").some(part => part.length > 64 ||
+          /^(?:auth|login|logout|signin|callback|oauth2?|session|reset|private|token|share|secret|signed|invite|password|key)(?:[-_.]|$)/i.test(part))) return;
+    return url.href;
+  } catch {
+    return;
+  }
+}
+
 
 const SEARCH_INTENT =
   /\b(search|google|look ?up|look it up|find out|check online|on the web|online|browse|the internet|latest|current(ly)?|right now|today|news|price of|cost of|how much (is|does|are)|what does .* cost)\b/i;
@@ -132,9 +154,16 @@ export async function buildVoiceWebContext(message: string): Promise<VoiceWebCon
     return { block: "\n\nA web search was attempted and returned nothing usable. Say that plainly; do not invent a source.", calls };
   }
 
-  const ranked = rankHits(found.results);
+  const ranked = rankHits(found.results).slice(0, 5);
+  const publicSearchUrls = new Set<string>();
+  for (const hit of ranked) {
+    const publicUrl = publicSourceReceiptUrl(hit.url);
+    if (publicUrl) publicSearchUrls.add(publicUrl);
+  }
+  const sourceEvents: SourceEvent[] = publicSearchUrls.size
+    ? [{ kind: "search-leads", urls: [...publicSearchUrls] }]
+    : [];
   const leads = ranked
-    .slice(0, 5)
     .map((h, i) => `${i + 1}. ${h.title} — ${h.url}\n   ${h.snippet}`)
     .join("\n");
 
@@ -153,6 +182,12 @@ export async function buildVoiceWebContext(message: string): Promise<VoiceWebCon
       errorCode: page.ok ? undefined : "read_failed",
     });
     if (page.ok) {
+      const finalUrl = publicSourceReceiptUrl(page.finalUrl);
+      // The HTTP reader guards public destinations; managed browser fallback
+      // is not equivalent. Even a guarded redirect needs its own search hit.
+      if (page.path === "http" && page.text.trim() && finalUrl && publicSearchUrls.has(finalUrl)) {
+        sourceEvents.push({ kind: "page-read", outcome: "readable", finalUrl });
+      }
       pageBlock =
         `\n\nYou also read the top result:\nURL: ${page.finalUrl}\n` +
         clip(page.text, 5000);
@@ -168,5 +203,6 @@ export async function buildVoiceWebContext(message: string): Promise<VoiceWebCon
       `Rules: quote a number only from the page you read; if the page did not state it, say the figure is unconfirmed and name the URL a person should check. ` +
       `Never say you cannot search or browse — you just did.`,
     calls,
+    ...(sourceEvents.length ? { sourceEvents } : {}),
   };
 }
