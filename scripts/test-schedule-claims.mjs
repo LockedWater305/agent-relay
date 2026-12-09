@@ -139,6 +139,59 @@ test("missing, unassigned, other-owner, wrong-tenant and foreign-tenant claims f
   assert.equal(await finishScheduledDraft(sql, scope, claim, "Revoked"), null);
   assert.deepEqual((await db.query("SELECT id FROM buzzy_jobs")).rows, []);
   await db.exec("UPDATE buzzy_scheduler_agent_grants SET enabled = true WHERE agent_id = 'lane-1'");
-  assert.equal(await finishScheduledDraft(sql, scope, claim, "Authorized"), claim.draft_id);
+  assert.equal(await finishScheduledDraft(sql, scope, claim, "Old worker after restoration"), null);
+  const [restored] = await claimScheduledDrafts(sql, scope);
+  assert.equal(restored.draft_id, claim.draft_id);
+  assert.notEqual(restored.lease_token, claim.lease_token);
+  assert.equal(await finishScheduledDraft(sql, scope, claim, "Old worker after fresh claim"), null);
+  assert.equal(await finishScheduledDraft(sql, scope, restored, "Authorized fresh claim"), claim.draft_id);
   assert.equal((await db.query("SELECT user_id,company_id FROM buzzy_jobs")).rows[0].company_id, "own");
+});
+
+test("deleting and recreating the exact grant never revives its old live lease", async t => {
+  const { db, sql, add, grant } = await setup(t);
+  await grant("lane-1");
+  await add("single");
+  const [first] = await claimScheduledDrafts(sql, personal);
+  await db.exec("DELETE FROM buzzy_scheduler_agent_grants WHERE agent_id = 'lane-1'");
+  await grant("lane-1");
+  assert.equal(await finishScheduledDraft(sql, personal, first, "Old lease"), null);
+  const [fresh] = await claimScheduledDrafts(sql, personal);
+  assert.equal(fresh.draft_id, first.draft_id);
+  assert.notEqual(fresh.lease_token, first.lease_token);
+  assert.equal(await finishScheduledDraft(sql, personal, fresh, "Fresh lease"), first.draft_id);
+});
+
+test("a schedule pause is soft and keeps an unexpired lease with the same grant", async t => {
+  const { db, sql, add, grant } = await setup(t);
+  await grant("lane-1");
+  await add("single");
+  const [claim] = await claimScheduledDrafts(sql, personal);
+  await db.exec("UPDATE buzzy_scheduled_jobs SET enabled = false WHERE id = 'single'");
+  assert.equal(await finishScheduledDraft(sql, personal, claim, "While paused"), null);
+  assert.deepEqual(await claimScheduledDrafts(sql, personal), []);
+  await db.exec("UPDATE buzzy_scheduler_agent_grants SET enabled = true WHERE agent_id = 'lane-1'");
+  await db.exec("UPDATE buzzy_scheduled_jobs SET enabled = true WHERE id = 'single'");
+  assert.equal(await finishScheduledDraft(sql, personal, claim, "Soft pause released"), claim.draft_id);
+});
+
+test("a cancelled occurrence cannot finish and a new due instant permits deliberate reassignment", async t => {
+  const { db, sql, add, grant } = await setup(t);
+  await grant("lane-1");
+  await grant("lane-2");
+  await add("single");
+  const [original] = await claimScheduledDrafts(sql, personal);
+  // Synthetic administrative transaction, not a callable authorization path.
+  await db.transaction(async tx => {
+    await tx.query("SELECT id FROM buzzy_scheduled_jobs WHERE id = 'single' AND user_id = 'owner' FOR UPDATE");
+    await tx.query("UPDATE buzzy_schedule_occurrences SET cancelled_at=now() WHERE schedule_id='single' AND completed_at IS NULL");
+    await tx.query("UPDATE buzzy_scheduled_jobs SET agent_id='lane-2', next_run_at=now() WHERE id='single'");
+  });
+  assert.equal(await finishScheduledDraft(sql, personal, original, "Old owner"), null);
+  const scope = { ...personal, agentId: "lane-2" };
+  const [replacement] = await claimScheduledDrafts(sql, scope);
+  assert.notEqual(replacement.scheduled_for, original.scheduled_for);
+  assert.notEqual(replacement.draft_id, original.draft_id);
+  assert.equal(await finishScheduledDraft(sql, scope, replacement, "Reassigned"), replacement.draft_id);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM buzzy_schedule_occurrences WHERE cancelled_at IS NOT NULL")).rows[0].count, 1);
 });
