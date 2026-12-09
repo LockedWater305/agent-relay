@@ -88,7 +88,8 @@ async function harness(config = {}) {
     "./honcho": { ensurePeer: async () => {}, honchoAvailable: () => false },
     "./studio": { musicContextForAgent: async () => "" },
     "./music": { musicConfigured: () => false, GENERATE_MUSIC_TOOL: schema("generate_music") },
-    "./art": { artConfigured: () => false },
+    "./art": { artConfigured: () => !!config.imageQuotaRefused },
+    "./entitlements": { checkQuota: async () => ({ok:false,code:"fixture_quota_refusal",error:"Fixture refused the image."}) },
     "./info": {
       shouldPlanFirst: () => false, PLAN_FIRST_INSTRUCTION: "",
       LOOKUP_MARKET_RATE_TOOL: schema("lookup_market_rate"), FETCH_WEBSITE_TOOL: schema("fetch_website"),
@@ -263,3 +264,46 @@ for (const attestFinal of [false,true]) {
     ]);
   });
 }
+
+const researchedUrl = "https://fixture-source.org/public/notice";
+const searchableHit = {url:researchedUrl,title:"Synthetic",snippet:"Unconfirmed"};
+const modelLink = "https://fixture-source.org/only-in-model-prose";
+
+test("chat response keeps same-turn typed prepass receipts when the model does not call tools", async () => {
+  const {result,calls,toolEvents}=await harness({localOnly:false,searchHits:[searchableHit],
+    page:{path:"http",finalUrl:researchedUrl},
+    request:{message:"Look up the permit fee"},
+    replies:[{content:"Read this: "+modelLink}],
+  });
+  assert.equal(result.ok,true,result.error);
+  assert.equal(calls.filter(x=>x.kind==="web_search").length,1);
+  assert.equal(calls.filter(x=>x.kind==="read_web_page").length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.sourceReceipts)),[{url:researchedUrl,status:"opened"}]);
+  assert.ok(!JSON.stringify(toolEvents).includes(researchedUrl));
+});
+
+test("prepass opened evidence wins over a duplicate model-loop search lead", async () => {
+  const {result,calls}=await harness({localOnly:false,searchHits:[searchableHit],
+    page:{path:"http",finalUrl:researchedUrl},
+    request:{message:"Look up the permit fee"},
+    replies:[
+      {toolCalls:[tool("web_search",{query:"synthetic second search"})]},
+      {content:"Current information from the prepass."},
+    ],
+  });
+  assert.equal(result.ok,true,result.error);
+  assert.equal(calls.filter(x=>x.kind==="web_search").length,2);
+  assert.equal(calls.filter(x=>x.kind==="read_web_page").length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.sourceReceipts)),[{url:researchedUrl,status:"opened"}]);
+});
+
+test("strict PNG is image-only even with lookup terms and a URL", async () => {
+  const {result,calls,toolEvents}=await harness({localOnly:false,imageQuotaRefused:true,
+    request:{message:"Generate an image and look up the cost at " + researchedUrl,
+      imageRequirements:{format:"png",minimumWidth:1672,minimumHeight:941}},
+  });
+  assert.equal(result.code,"fixture_quota_refusal");
+  assert.equal(result.sourceReceipts,undefined);
+  assert.ok(!calls.some(x=>["lookup_helper","web_search","read_web_page","full","voice"].includes(x.kind)));
+  assert.ok(!toolEvents.length);
+});
