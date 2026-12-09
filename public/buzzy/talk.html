@@ -1426,9 +1426,9 @@
                 <label><input id="chatPngEnabled" type="checkbox" autocomplete="off" aria-controls="chatPngFields"> Require a PNG for my next typed send</label>
                 <fieldset id="chatPngFields" class="chat-image-fields" aria-label="Minimum native PNG size" disabled>
                   <label for="chatPngWidth">Minimum width (px)</label>
-                  <input id="chatPngWidth" type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" placeholder="1672">
+                  <input id="chatPngWidth" type="text" inputmode="numeric" aria-describedby="chatPngError" pattern="[0-9]+" autocomplete="off" placeholder="1672">
                   <label for="chatPngHeight">Minimum height (px)</label>
-                  <input id="chatPngHeight" type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" placeholder="941">
+                  <input id="chatPngHeight" type="text" inputmode="numeric" aria-describedby="chatPngError" pattern="[0-9]+" autocomplete="off" placeholder="941">
                 </fieldset>
                 <p id="chatPngError" class="muted" role="alert" hidden></p>
               </details>
@@ -4850,11 +4850,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var pendingExecute = false;
     var strictPngPending = false;
     var pngSettingsRevision = 0;
+    function clearChatImageFieldErrors() {
+      document.getElementById("chatPngWidth").removeAttribute("aria-invalid");
+      document.getElementById("chatPngHeight").removeAttribute("aria-invalid");
+      document.getElementById("chatPngError").hidden = true;
+    }
+
     function syncChatImageOptions() {
       var enabled = document.getElementById("chatPngEnabled").checked;
       document.getElementById("chatPngFields").disabled = !enabled;
       document.getElementById("chatImageSummary").textContent = enabled ? "Image options (on)" : "Image options";
-      document.getElementById("chatPngError").hidden = true;
+      clearChatImageFieldErrors();
     }
 
     function clearConfirmedChatImageOptions(data, revision) {
@@ -4881,15 +4887,30 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         strictPngPending = true;
         imageRevision = pngSettingsRevision;
         var optionsError = document.getElementById("chatPngError");
+        var widthInput = document.getElementById("chatPngWidth");
+        var heightInput = document.getElementById("chatPngHeight");
         var opts = {
           enabled: true,
-          minimumWidth: document.getElementById("chatPngWidth").value,
-          minimumHeight: document.getElementById("chatPngHeight").value,
+          minimumWidth: widthInput.value,
+          minimumHeight: heightInput.value,
         };
         var pngRequest;
+        var firstInvalid = null;
+        clearChatImageFieldErrors();
         try {
           var pngModule = await import("/buzzy/chat-image-requirements.mjs");
           pngRequest = pngModule.buildChatImageRequest({}, opts);
+          if (!pngRequest.ok) {
+            // Reuse the builder's rules to identify exactly which inputs failed.
+            if (!pngModule.buildChatImageRequest({}, { ...opts, minimumHeight: 1 }).ok) {
+              widthInput.setAttribute("aria-invalid", "true");
+              firstInvalid = widthInput;
+            }
+            if (!pngModule.buildChatImageRequest({}, { ...opts, minimumWidth: 1 }).ok) {
+              heightInput.setAttribute("aria-invalid", "true");
+              firstInvalid = firstInvalid || heightInput;
+            }
+          }
         } catch (_) {
           pngRequest = { ok: false, error: "Image options could not load. Please try again." };
         }
@@ -4899,7 +4920,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           document.getElementById("chatImageOptions").open = true;
           optionsError.textContent = pngRequest.error;
           optionsError.hidden = false;
-          document.getElementById("chatPngWidth").focus();
+          (firstInvalid || document.getElementById("chatPngEnabled")).focus();
           return;
         }
         optionsError.hidden = true;
@@ -5205,9 +5226,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       syncChatImageOptions();
     });
     ["chatPngWidth", "chatPngHeight"].forEach(function (id) {
-      document.getElementById(id).addEventListener("input", function () {
+      document.getElementById(id).addEventListener("input", function (event) {
         pngSettingsRevision++;
-        document.getElementById("chatPngError").hidden = true;
+        event.currentTarget.removeAttribute("aria-invalid");
+        var invalid = document.getElementById("chatPngWidth").hasAttribute("aria-invalid")
+          || document.getElementById("chatPngHeight").hasAttribute("aria-invalid");
+        document.getElementById("chatPngError").hidden = !invalid;
       });
     });
     syncChatImageOptions();
