@@ -172,6 +172,53 @@ export async function searchKnowledge(
   ];
 }
 
+export interface KnowledgeScope {
+  /** Only the server may construct this from an authorized context. */
+  companyId: string | null;
+  jobId: string | null;
+  sessionId: string | null;
+}
+
+/** Scoped retrieval for a resolved company/job or an independent Talk session. */
+export async function searchScopedKnowledge(
+  sql: any,
+  userId: string,
+  query: string,
+  scope: KnowledgeScope,
+): Promise<Array<{ source: string; label: string; value: string }>> {
+  const term = query.trim().slice(0, 80);
+  if (!term) return [];
+  const like = `%${term}%`;
+  const { companyId, jobId, sessionId } = scope;
+  const memoryScopeId = jobId ?? sessionId;
+  const [companyRows, paperRows, memoryRows] = await Promise.all([
+    companyId ? sql`
+      SELECT label, value FROM buzzy_company_facts
+      WHERE user_id = ${userId} AND company_id = ${companyId} AND status = 'confirmed'
+        AND (label ILIKE ${like} OR value ILIKE ${like})
+      ORDER BY id LIMIT 6
+    ` : [],
+    companyId && jobId ? sql`
+      SELECT label, value FROM buzzy_paper_facts
+      WHERE user_id = ${userId} AND company_id = ${companyId}
+        AND job_id = ${jobId} AND status = 'confirmed'
+        AND (label ILIKE ${like} OR value ILIKE ${like})
+      ORDER BY id LIMIT 6
+    ` : [],
+    memoryScopeId ? sql`
+      SELECT key AS label, value FROM buzzy_user_memory
+      WHERE user_id = ${userId} AND job_id = ${memoryScopeId}
+        AND (key ILIKE ${like} OR value ILIKE ${like})
+      ORDER BY key LIMIT 6
+    ` : [],
+  ]);
+  return [
+    ...companyRows.map((r: any) => ({ source: "company facts", label: r.label, value: r.value })),
+    ...paperRows.map((r: any) => ({ source: "your documents", label: r.label, value: r.value })),
+    ...memoryRows.map((r: any) => ({ source: "remembered decisions", label: r.label, value: r.value })),
+  ];
+}
+
 /**
  * Planning heuristic: is this job complex enough to ask for a plan first?
  * Deliberately cheap — never always-on (plan doc 23, loop contract).
