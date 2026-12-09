@@ -232,3 +232,34 @@ test("a successful read of a query-bearing link produces no public receipt",asyn
   assert.deepEqual(toolEvents.map(row=>[row.tool,row.ok]),[["read_web_page",true]]);
   assert.doesNotMatch(JSON.stringify(toolEvents),/credential|sensitive/);
 });
+
+test("a clean-looking owner-provided path is not a public source receipt", async () => {
+  const link = "https://public-fixture.com/workspaces/team-a/draft-17";
+  const {result,toolEvents} = await harness({localOnly:false,page:{path:"http",finalUrl:link},replies:[
+    {toolCalls:[tool("read_web_page",{url:link})]},
+    {content:"The page reports 17 visits."},
+  ],request:{message:"Could you explain this page? "+link}});
+  assert.equal(result.ok,true,result.error);
+  assert.equal(result.sourceReceipts,undefined);
+  assert.ok(toolEvents.some(event=>event.tool==="read_web_page" && event.ok));
+});
+
+for (const attestFinal of [false,true]) {
+  test(`guarded redirect ${attestFinal ? "promotes only separately searched final" : "does not expose unmatched final"}`, async () => {
+    const lead = "https://public-fixture.com/start";
+    const final = "https://public-fixture.com/workspaces/team-a/draft-17";
+    const {result,toolEvents} = await harness({localOnly:false,
+      searchHits:(attestFinal?[lead,final]:[lead]).map(url=>({url,title:"Synthetic source",snippet:"Search evidence only"})),
+      page:{path:"http",finalUrl:final},replies:[
+        {toolCalls:[tool("web_search",{query:"synthetic trail"})]},
+        {toolCalls:[tool("read_web_page",{url:lead})]},
+        {content:"The page reports 17 visits."},
+      ],request:{message:"Could you explain the trail?"}});
+    assert.equal(result.ok,true,result.error);
+    assert.deepEqual(toolEvents.map(event=>[event.tool,event.ok]),[["web_search",true],["read_web_page",true]]);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.sourceReceipts)),[
+      {url:lead,status:"search-lead"},
+      ...(attestFinal?[{url:final,status:"opened"}]:[]),
+    ]);
+  });
+}
