@@ -123,3 +123,49 @@ test("unexpected or repeated result IDs cannot substitute for a selected row", a
     assert.deepEqual(await prepareOwnedPngReferences(fakeStore(rows, { bypassSqlGate: true }), owner, [1, 2]), unavailable);
   }
 });
+
+test("PGlite enforces actual BYTEA ownership, ordering and caps on the real asset schema", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = new PGlite("memory://", { parsers: { 20: Number } });
+  try {
+    await db.exec(await readFile(new URL("../migrations/0048_buzzy_assets.sql", import.meta.url), "utf8"));
+    const insert = async (id, user, body, bytes = body.length, mime = "image/png") => {
+      await db.query(`
+        INSERT INTO buzzy_assets (id, user_id, sha256, filename, rel_path, bytes, body, content_type)
+        VALUES ($1, $2, $3, 'fixture.png', 'fixture.png', $4, $5, $6)
+      `, [id, user, "fixture-" + id, bytes, body, mime]);
+    };
+    const files = [a, b, png(19), png(20), png(21)];
+    for (let i = 0; i < files.length; i++) await insert(i + 1, owner, files[i]);
+    await insert(6, "other", png(22));
+    const observedRows = [];
+    const sql = {
+      async query(text, values) {
+        const { rows } = await db.query(text, values);
+        observedRows.push(rows);
+        return rows;
+      },
+    };
+    for (const selection of [[4], [2, 1], [3, 2, 4], [4, 2, 1, 3]]) {
+      assert.deepEqual(await prepareOwnedPngReferences(sql, owner, selection), {
+        ok: true,
+        referenceImages: selection.map((id) => "data:image/png;base64," + files[id - 1].toString("base64")),
+      });
+      const rows = observedRows.pop();
+      assert.deepEqual(rows.map(({ id }) => id).sort(), [...selection].sort());
+      assert.ok(rows.every(({ body }) => body instanceof Uint8Array));
+    }
+    const mib = 1024 * 1024;
+    await insert(10, owner, Buffer.alloc(6 * mib + 1));
+    await insert(11, owner, Buffer.alloc(6 * mib + 1), a.length);
+    for (const id of [12, 13, 14]) await insert(id, owner, Buffer.alloc(6 * mib));
+    await insert(15, owner, a, a.length, "image/svg+xml");
+    for (const selection of [[1, 6], [1, 99], [1, 10], [1, 11], [12, 13, 14], [1, 15]]) {
+      assert.deepEqual(await prepareOwnedPngReferences(sql, owner, selection), unavailable);
+      assert.deepEqual(observedRows.pop(), [], "rejected selection must return zero bodies from the database");
+    }
+  } finally {
+    await db.close();
+  }
+});
