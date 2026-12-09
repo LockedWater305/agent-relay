@@ -1924,21 +1924,22 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   if (toolLog.length) {
     response.tools = toolLog.map(({ sourceEvidence: _sourceEvidence, ...tool }) => tool);
     const events: SourceEvent[] = [];
-    const candidateUrls: string[] = [];
+    const publicSearchUrls = new Set<string>();
     for (const { sourceEvidence: evidence } of toolLog) {
       if (evidence?.kind === "search-leads") {
         const urls = evidence.urls.map(publicSourceReceiptUrl).filter((u): u is string => !!u);
         events.push({ kind: "search-leads", urls });
-        candidateUrls.push(...urls);
+        for (const url of urls) publicSearchUrls.add(url);
       } else if (evidence?.kind === "page-read") {
         const finalUrl = publicSourceReceiptUrl(evidence.finalUrl);
-        if (!finalUrl) continue;
+        // Guarded reachability is not public provenance. Only an exact final
+        // URL independently returned by this turn's search may be disclosed.
+        if (!finalUrl || !publicSearchUrls.has(finalUrl)) continue;
         events.push({ ...evidence, finalUrl });
-        candidateUrls.push(finalUrl);
       }
     }
     // Do not parse a citation from model prose: it cannot add a receipt.
-    if (candidateUrls.length) response.sourceReceipts = classifySourceCandidates(candidateUrls, events).slice(0, 20);
+    if (publicSearchUrls.size) response.sourceReceipts = classifySourceCandidates([...publicSearchUrls], events).slice(0, 20);
     // Honest empty state: when the reason a capability did not run is OUR
     // configuration, say so in one line the owner can act on instead of letting
     // the model phrase it vaguely.
