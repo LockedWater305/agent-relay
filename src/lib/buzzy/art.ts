@@ -11,7 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { getSql } from "@/lib/db";
-import { checkPngDimensions } from "./pngDimensions";
+import { buildImageProviderRequest, readImageProviderResponse } from "./imageProviderProtocol";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
 const BASE_URL = env("BZ_CHAT_BASE_URL") || "https://inference-api.nousresearch.com/v1";
@@ -55,25 +55,16 @@ export async function generateImage(prompt: string, opts?: ArtOptions): Promise<
 
   // Board references arrive as data URLs; the provider accepts them inline, so the
   // drawing the owner made IS the conditioning and not merely a description of it.
-  const content: Array<Record<string, unknown>> = [{ type: "text", text: prompt.slice(0, 4000) }];
-  for (const ref of (opts?.referenceImages ?? []).slice(0, 4)) {
-    if (typeof ref === "string" && ref.startsWith("data:image/")) {
-      content.push({ type: "image_url", image_url: { url: ref } });
-    }
-  }
-
   let res: Response;
   try {
-    res = await fetch(`${BASE_URL}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${API_KEY}` },
-      body: JSON.stringify({
-        model: IMAGE_MODEL,
-        messages: [{ role: "user", content }],
-        modalities: ["image", "text"],
-      }),
-      signal: AbortSignal.timeout(180_000),
-    });
+    const request = buildImageProviderRequest(
+      { mode: "legacy", endpoint: `${BASE_URL}/chat/completions`, model: IMAGE_MODEL },
+      API_KEY,
+      prompt,
+      opts?.referenceImages ?? [],
+      AbortSignal.timeout(180_000),
+    );
+    res = await fetch(request.endpoint, request.options);
   } catch (err) {
     return {
       ok: false,
@@ -83,45 +74,7 @@ export async function generateImage(prompt: string, opts?: ArtOptions): Promise<
     };
   }
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    return {
-      ok: false,
-      code: res.status === 402 ? "provider_plan_required" : "provider_error",
-      error: `provider ${res.status}: ${text.slice(0, 300)}`,
-      ms: Date.now() - started,
-    };
-  }
-
-  const body = (await res.json().catch(() => null)) as
-    | { choices?: Array<{ message?: { images?: Array<{ image_url?: { url?: string } }> } }> }
-    | null;
-  const url = body?.choices?.[0]?.message?.images?.[0]?.image_url?.url;
-  if (!url) {
-    return { ok: false, code: "no_image", error: "the provider answered without an image", ms: Date.now() - started };
-  }
-
-  const m = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(url);
-  if (!m) {
-    return { ok: false, code: "no_image", error: "image was not inlined as base64", ms: Date.now() - started };
-  }
-  const bytes = Buffer.from(m[2]!, "base64");
-  if (!bytes.byteLength) {
-    return { ok: false, code: "no_image", error: "decoded image was empty", ms: Date.now() - started };
-  }
-  if (minimum) {
-    if (m[1]!.toLowerCase() !== "image/png") {
-      return { ok: false, code: "invalid_png", error: "the provider did not return a PNG", ms: Date.now() - started };
-    }
-    const checked = checkPngDimensions(bytes, minimum);
-    if (!checked.ok) {
-      const error = checked.code === "image_too_small"
-        ? `the provider returned ${checked.width}×${checked.height}; this image requires at least ${minimum.width}×${minimum.height} native pixels`
-        : "the provider returned an invalid PNG header";
-      return { ok: false, code: checked.code, error, ms: Date.now() - started };
-    }
-  }
-  return { ok: true, bytes, contentType: m[1]!, ms: Date.now() - started, model: IMAGE_MODEL };
+  return readImageProviderResponse(res, minimum, IMAGE_MODEL, started);
 }
 
 /** Same storage the audio path uses: one asset table, one download route. */
