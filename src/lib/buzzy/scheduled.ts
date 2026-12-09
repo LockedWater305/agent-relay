@@ -12,12 +12,13 @@ export interface DueJob {
   company_id: string | null;
   name: string;
   prompt: string;
+  cadence: string;
 }
 
 /** Jobs due to run now. */
 export async function dueScheduledJobs(sql: any, limit = 5): Promise<DueJob[]> {
   return (await sql`
-    SELECT id, user_id, company_id, name, prompt
+    SELECT id, user_id, company_id, name, prompt, cadence
     FROM buzzy_scheduled_jobs
     WHERE enabled = true AND next_run_at <= now()
     ORDER BY next_run_at ASC
@@ -25,9 +26,14 @@ export async function dueScheduledJobs(sql: any, limit = 5): Promise<DueJob[]> {
   `) as DueJob[];
 }
 
+/** Both first run and subsequent runs use the same stored cadence. */
+export function scheduleCadenceDays(cadence: string): number {
+  return cadence === "daily" ? 1 : cadence === "monthly" ? 30 : 7;
+}
+
 /** Bump the schedule after a run (or a failed attempt — retry next cadence). */
 export async function markScheduledRun(sql: any, id: string, resultSummary: string | null, cadence: string): Promise<void> {
-  const days = cadence === "daily" ? 1 : cadence === "monthly" ? 30 : 7;
+  const days = scheduleCadenceDays(cadence);
   await sql`
     UPDATE buzzy_scheduled_jobs
     SET next_run_at = now() + (${days} || ' days')::interval,
