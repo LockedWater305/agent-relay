@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deflateSync } from "node:zlib";
-import { prepareOwnedPngReferences } from "../src/lib/buzzy/ownedPngReferences.ts";
+import { registerHooks } from "node:module";
+
+// Match the app bundler's extensionless local TS import in this Node fixture.
+const hook = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    return nextResolve(specifier === "./pngDimensions" && context.parentURL?.endsWith("/ownedPngReferences.ts")
+      ? "./pngDimensions.ts" : specifier, context);
+  },
+});
+const { prepareOwnedPngReferences } = await import("../src/lib/buzzy/ownedPngReferences.ts");
+hook.deregister();
 
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 function chunk(type, body) {
