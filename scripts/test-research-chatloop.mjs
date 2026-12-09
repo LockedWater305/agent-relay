@@ -94,7 +94,8 @@ async function harness(config = {}) {
       LOOKUP_MARKET_RATE_TOOL: schema("lookup_market_rate"), FETCH_WEBSITE_TOOL: schema("fetch_website"),
       SEARCH_KNOWLEDGE_TOOL: schema("search_knowledge"),
       fetchWebsitePage: async () => { calls.push({ kind: "fetch_website" }); return { ok: true, text: "Fixture result." }; },
-      searchKnowledge: async () => { calls.push({ kind: "local_knowledge" }); return [{ label: "Fixture note" }]; },
+      resolveKnowledgeScope: async (_sql, userId) => { assert.equal(userId, "test-user"); return { companyId: null, jobId: null, sessionId: "fixture-session" }; },
+      searchScopedKnowledge: async () => { calls.push({ kind: "local_knowledge" }); return [{ label: "Fixture note" }]; },
     },
     "./search": {
       WEB_SEARCH_TOOL: schema("web_search"), searchAvailable: () => true,
