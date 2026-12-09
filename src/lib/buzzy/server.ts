@@ -228,11 +228,53 @@ export interface ConfirmedCompanyFact {
   value: string;
 }
 
+export interface ChatPngRequirements {
+  format: "png";
+  minimumWidth: number;
+  minimumHeight: number;
+}
+
+type ChatImagePlan =
+  | { ok: true; requested: boolean; minimum?: { width: number; height: number } }
+  | { ok: false; error: string };
+
+/** An explicit, trusted request field only. Never infer a native pixel contract from prose. */
+export function resolveChatImagePlan(message: string, input: unknown): ChatImagePlan {
+  if (input === undefined) return { ok: true, requested: isImageRequest(message) };
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    return { ok: false, error: "Image requirements must specify PNG and positive minimum pixel dimensions." };
+  }
+  const value = input as Record<string, unknown>;
+  const width = value.minimumWidth;
+  const height = value.minimumHeight;
+  if (
+    value.format !== "png" || typeof width !== "number" || typeof height !== "number" ||
+    !Number.isInteger(width) || !Number.isInteger(height) ||
+    width < 1 || height < 1 || width > 0x7fffffff || height > 0x7fffffff
+  ) {
+    return { ok: false, error: "Image requirements must specify PNG and positive minimum pixel dimensions." };
+  }
+  return { ok: true, requested: true, minimum: { width, height } };
+}
+
+/** Existing consumers omit the option; strict requests pass it to the provider unchanged. */
+export function generateChatImage(
+  prompt: string,
+  plan: Extract<ChatImagePlan, { ok: true }>,
+  generate: typeof generateImage = generateImage,
+) {
+  return plan.minimum
+    ? generate(prompt, { minimumPngDimensions: plan.minimum })
+    : generate(prompt);
+}
+
 export interface ChatRequest {
   userId: string;
   jobId: string | null;
   sessionId: string | null;
   message: string;
+  /** Structured opt-in; no effect unless the trusted caller sets it. */
+  imageRequirements?: ChatPngRequirements;
   model?: string;
   /** BZ-F024: idempotency key for this send — a retry with the same key
    *  reconciles to the stored reply instead of re-calling the model. */
@@ -355,6 +397,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
 
   if (!message?.trim()) {
     return { ok: false, reply: "", error: "message is required", code: "bad_request" };
+  }
+
+  const imagePlan = resolveChatImagePlan(message, req.imageRequirements);
+  if (!imagePlan.ok) {
+    return { ok: false, reply: imagePlan.error, error: imagePlan.error, code: "invalid_image_requirements" };
+  }
+  if (imagePlan.minimum && !artConfigured()) {
+    const error = "Image generation is not configured. No PNG was generated or saved.";
+    return { ok: false, reply: error, error, code: "image_not_configured" };
   }
 
   // ── Validate model against catalog (client sends a label; resolve to id) ──
@@ -739,7 +790,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
-  if (!renderedImage && isImageRequest(message) && artConfigured()) {
+  if (!renderedImage && imagePlan.requested && artConfigured()) {
     const prompt = message.slice(0, 1000);
     const verdict = await checkQuota({ userId, scope: "image", units: 1 });
     if (!verdict.ok) {
@@ -749,7 +800,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         "Say exactly that. Do not claim any picture exists and do not offer to draw it later.";
     } else {
       req.onStage?.({ phase: "art", label: "Drawing your image", etaMs: 20_000 });
-      const made = await generateImage(prompt);
+      const made = await generateChatImage(prompt, imagePlan);
       await recordUsage({
         userId, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? 0,
         status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(),
@@ -1391,7 +1442,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const claimsImage = (text: string): boolean =>
     text.split(/(?<=[.!?])\s+/).some((sentence) =>
       IMAGE_NOUN.test(sentence) && IMAGE_CLAIM.test(sentence) && !/\b(can'?t|cannot|unable|failed|didn'?t)\b/i.test(sentence));
-  if (!renderedImage && claimsImage(finalReply)) {
+  if (!renderedImage && (claimsImage(finalReply) || (imagePlan.minimum && artRefusal))) {
     finalReply = artRefusal
       ? `I tried to draw that and it failed: ${artRefusal.error}.`
       : "I did not produce an image on that turn — nothing was rendered and nothing was saved. " +
