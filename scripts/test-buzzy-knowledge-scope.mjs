@@ -11,6 +11,13 @@ assert.ok(start >= 0 && end > start, 'knowledge helper definitions found');
 const mod=await import('data:text/javascript;base64,'+Buffer.from(stripTypeScriptTypes(source.slice(start,end))).toString('base64'));
 const db=new DatabaseSync(':memory:');
 db.exec(`
+  create table buzzy_sessions(id text, user_id text, job_id text, company_id text);
+  create table buzzy_jobs(id text, user_id text, company_id text);
+  create table buzzy_companies(id text, user_id text);
+  insert into buzzy_companies values ('c1','u1'), ('c2','u1'), ('foreign','u2');
+  insert into buzzy_jobs values ('a','u1','c1'), ('b','u1','c1'), ('other','u2','foreign'), ('badcompany','u1','foreign');
+  insert into buzzy_sessions values ('linked','u1','a','c1'), ('session1','u1',null,null),
+      ('companyTalk','u1',null,'c1'), ('mismatch','u1','a','c2'), ('foreignSession','u2','other','foreign');
   create table buzzy_company_facts(user_id text, company_id text, label text, value text, status text, id integer primary key);
   create table buzzy_paper_facts(user_id text, company_id text, job_id text, label text, value text, status text, id integer primary key);
   create table buzzy_user_memory(user_id text, job_id text, key text, value text);
@@ -39,4 +46,18 @@ await check({jobId:null,companyId:'c1',sessionId:'session1'},['expected company'
 await check({jobId:null,companyId:null,sessionId:null},[]);
 await check({jobId:'a',companyId:'c1',sessionId:'session1'},[],' ');
 assert.ok((await mod.searchKnowledge(sql,'u1','HANDOFF')).some(r=>r.value==='other job paper'));
-console.log('PASS 6 scoped synthetic SQL cases and 1 legacy compatibility check');
+const resolve = (job,session)=>mod.resolveKnowledgeScope(sql,'u1',job,session);
+const turn = async (job,session)=>{
+  const scope = await resolve(job,session);
+  return scope ? (await mod.searchScopedKnowledge(sql,'u1','HANDOFF',scope)).map(r=>r.value).sort() : [];
+};
+assert.deepEqual(await turn(null,'linked'),['expected company','expected memory','expected paper']);
+assert.deepEqual(await turn('a','linked'),['expected company','expected memory','expected paper']);
+assert.deepEqual(await turn('a',null),['expected company','expected memory','expected paper']);
+assert.deepEqual(await turn(null,'session1'),['expected session memory']);
+assert.deepEqual(await turn(null,'companyTalk'),['expected company']);
+for(const [job,session] of [['b','linked'],['a','session1'],[null,'foreignSession'],
+  ['other',null],['badcompany',null],[null,'mismatch'],[null,null],['a','nonexistent']]){
+  assert.deepEqual(await turn(job,session),[],JSON.stringify({job,session}));
+}
+console.log('PASS 6 scoped SQL cases, 1 legacy compatibility check, 13 canonical entry-scope cases');
