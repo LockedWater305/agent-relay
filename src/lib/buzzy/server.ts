@@ -32,7 +32,8 @@ import { buildJobEstimate } from "./digest";
 import {
   lookupMarketRate,
   fetchWebsitePage,
-  searchKnowledge,
+  resolveKnowledgeScope,
+  searchScopedKnowledge,
   shouldPlanFirst,
   PLAN_FIRST_INSTRUCTION,
 } from "./info";
@@ -378,6 +379,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const toolLog: Array<{ name: string; ms: number; ok: boolean; code?: string }> = [];
 
   const memory = new DbMemory(sql, userId, jobId || sessionId);
+  let knowledgeScope: ReturnType<typeof resolveKnowledgeScope> | undefined;
 
   // ── Ensure Honcho peer ──────────────────────────────────────────────
   // Memory registration is bookkeeping, not part of the answer: a Honcho
@@ -1064,7 +1066,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               };
             }
             if (tc.name === "search_knowledge") {
-              const hits = await searchKnowledge(sql, userId, String(content.query ?? ""));
+              // Resolve once per turn from the signed-in account and persisted
+              // project/session binding, never from the tool's arguments.
+              const scope = await (knowledgeScope ??= resolveKnowledgeScope(sql, userId, jobId, sessionId));
+              const hits = scope
+                ? await searchScopedKnowledge(sql, userId, String(content.query ?? ""), scope)
+                : [];
               return {
                 message: hits.length
                   ? `search_knowledge found (confirmed records only): ${JSON.stringify(hits)}`
