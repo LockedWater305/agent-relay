@@ -6,11 +6,12 @@ import { registerHooks } from "node:module";
 // Match the app bundler's extensionless local TS import in this Node fixture.
 const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
-    return nextResolve(specifier === "./pngDimensions" && context.parentURL?.endsWith("/ownedPngReferences.ts")
+    return nextResolve(specifier === "./pngDimensions" && /\/(?:ownedPngReferences|scrubPngReferenceMetadata)\.ts$/.test(context.parentURL || "")
       ? "./pngDimensions.ts" : specifier, context);
   },
 });
 const { prepareOwnedPngReferences } = await import("../src/lib/buzzy/ownedPngReferences.ts");
+const { scrubPngReferenceMetadata } = await import("../src/lib/buzzy/scrubPngReferenceMetadata.ts");
 hook.deregister();
 
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -168,4 +169,58 @@ test("PGlite enforces actual BYTEA ownership, ordering and caps on the real asse
   } finally {
     await db.close();
   }
+});
+
+function pngParts(bytes) {
+  const data = Buffer.from(bytes);
+  const parts = [];
+  for (let i = 8; i < data.length;) {
+    const length = data.readUInt32BE(i);
+    parts.push([data.toString("ascii", i + 4, i + 8), data.subarray(i, i + length + 12)]);
+    i += length + 12;
+  }
+  return parts;
+}
+
+test("scrub preserves original IDAT and transparency while removing private ancillary chunks", () => {
+  const gamma = chunk("gAMA", Buffer.from([0, 0, 177, 143]));
+  const transparency = chunk("tRNS", Buffer.from([0, 17]));
+  const secret = Buffer.from("synthetic location and author");
+  const file = png(17, [gamma, transparency, ...["tEXt", "zTXt", "iTXt", "eXIf", "iCCP", "vpAg", "pHYs"]
+    .map((name) => chunk(name, secret))]);
+  const safe = scrubPngReferenceMetadata(file);
+  assert.ok(safe);
+  assert.deepEqual(pngParts(safe), pngParts(file).filter(([type]) =>
+    ["IHDR", "IDAT", "IEND", "gAMA", "tRNS"].includes(type)));
+  assert.ok(!Buffer.from(safe).includes(secret));
+  assert.deepEqual(scrubPngReferenceMetadata(safe), safe);
+});
+
+test("scrub preserves valid palette and RGB tRNS; rejects illegal alpha semantics or chunk placement", () => {
+  function sample(color, chunks, row) {
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(1, 0);
+    header.writeUInt32BE(1, 4);
+    header[8] = 8;
+    header[9] = color;
+    const data = chunk("IDAT", deflateSync(Buffer.from(row)));
+    return Buffer.concat([signature, chunk("IHDR", header), ...chunks, data, chunk("IEND", Buffer.alloc(0))]);
+  }
+  const palette = chunk("PLTE", Buffer.from([0, 0, 0, 255, 255, 255]));
+  const p = sample(3, [palette, chunk("tRNS", Buffer.from([0, 128]))], [0, 1]);
+  assert.deepEqual(scrubPngReferenceMetadata(p), p);
+  const rgb = sample(2, [chunk("tRNS", Buffer.from([0, 1, 0, 2, 0, 3]))], [0, 1, 2, 3]);
+  assert.deepEqual(scrubPngReferenceMetadata(rgb), rgb);
+  const bad = [
+    sample(3, [palette, chunk("tRNS", Buffer.alloc(3))], [0, 1]),
+    sample(3, [chunk("tRNS", Buffer.from([0])), palette], [0, 1]),
+    sample(2, [chunk("tRNS", Buffer.from([1, 1, 0, 2, 0, 3]))], [0, 1, 2, 3]),
+    sample(6, [chunk("tRNS", Buffer.alloc(6))], [0, 1, 2, 3, 4]),
+    png(17, [chunk("tRNS", Buffer.alloc(2)), chunk("tRNS", Buffer.alloc(2))]),
+    png(17, [chunk("sRGB", Buffer.from([4]))]),
+    a.subarray(0, 33),
+  ];
+  const parts = pngParts(a);
+  bad.push(Buffer.concat([signature, parts[0][1], parts[1][1], chunk("tRNS", Buffer.alloc(2)), parts[2][1]]));
+  for (const bytes of bad) assert.equal(scrubPngReferenceMetadata(bytes), null);
 });
