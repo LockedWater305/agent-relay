@@ -20,7 +20,17 @@ test("inert approval schema preserves immutable binding, revocation, expiry and 
       WHERE owner_id=$1 AND attempt_id=$2 AND fingerprint=$3 AND job_id=$4
       AND session_id IS NULL AND stance='personal' AND company_id IS NULL
       AND state='approved' AND clock_timestamp()<expires_at RETURNING state`,[by,id,fp,job]);
-    await insert("normal");
+    await assert.rejects(insert("oversize-ttl","16 minutes"),/check constraint/);
+    await insert("normal","15 minutes");
+    const ttl = (await db.query(`SELECT extract(epoch from expires_at-prepared_at)::float8 AS ttl
+      FROM ${table} WHERE attempt_id='normal'`)).rows[0].ttl;
+    assert.ok(ttl > 0 && ttl <= 900);
+    const outcomes = "beezilla_reference_approval_draft.outcome";
+    const note = (id, state, hash=null, fingerprint=digest) => db.query(`
+      INSERT INTO ${outcomes} (owner_id,attempt_id,fingerprint,outcome,evidence_digest)
+      VALUES ($1,$2,$3,$4,$5) RETURNING outcome
+    `,[owner,id,fingerprint,state,hash]);
+    await assert.rejects(note("normal","unknown"),/exact claimed/);
     assert.equal((await claim(owner,"normal",digest)).rows.length,0);
     await assert.rejects(db.query(`UPDATE ${table} SET fingerprint=$2 WHERE attempt_id=$1`,["normal","5".repeat(64)]),/immutable/);
     await approve("normal");
@@ -32,6 +42,18 @@ test("inert approval schema preserves immutable binding, revocation, expiry and 
     assert.equal(attempts.filter(r=>r.rows[0]?.state==="claimed").length,1);
     await assert.rejects(db.query(`UPDATE ${table} SET state='approved' WHERE attempt_id='normal'`),/invalid/);
     await assert.rejects(db.query(`DELETE FROM ${table} WHERE attempt_id='normal'`),/cannot be deleted/);
+    assert.equal((await claim(owner,"normal",digest)).rows.length,0);
+    await assert.rejects(note("normal","unknown",null,"5".repeat(64)),/exact claimed/);
+    await assert.rejects(note("normal","accepted"),/check constraint/);
+    await assert.rejects(note("normal","unknown","6".repeat(64)),/check constraint/);
+    assert.equal((await note("normal","unknown")).rows[0].outcome,"unknown");
+    await assert.rejects(note("normal","unknown"),/unique constraint/);
+    // Synthetic shape fixture only: the test does not validate provider evidence.
+    assert.equal((await note("normal","accepted","6".repeat(64))).rows[0].outcome,"accepted");
+    await assert.rejects(note("normal","unknown"),/cannot become unknown/);
+    await assert.rejects(db.query(`UPDATE ${outcomes} SET evidence_digest=$1 WHERE outcome='accepted'`,
+      ["7".repeat(64)]),/append-only/);
+    await assert.rejects(db.query(`DELETE FROM ${outcomes}`),/append-only/);
     assert.equal((await claim(owner,"normal",digest)).rows.length,0);
     await insert("revoked");
     await approve("revoked");
