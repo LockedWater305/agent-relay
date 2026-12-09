@@ -35,7 +35,7 @@ test("Talk local preview chooses only stored PNG cards, safely displays names, a
   const document = { getElementById: (id) => elements[id], createElement: (tag) => new Element(tag) };
   const launch = new Function("document", "chatState", "selection",
     source.replace('await import("/buzzy/chat-image-reference-selection.mjs")', 'await Promise.resolve(selection)')
-      + "wireLocalChatReferences(); return { resetLocalChatReferences, state: () => localChatRefState };"
+      + "chatState.messages.forEach(m => localChatRefUploads.add(m.asset)); wireLocalChatReferences(); return { resetLocalChatReferences, state: () => localChatRefState };"
   );
   const mounted = launch(document, { messages }, selection);
   const enabled = elements.chatRefEnabled;
@@ -71,4 +71,61 @@ test("reference state never enters the existing typed request or upload body", (
   const upload = talk.match(/function submitMedia\([\s\S]+?(?=function renderMediaCard)/)[0];
   assert.match(upload, /body: file\s*\}/);
   assert.doesNotMatch(upload, /localChatRefState|imageReferenceAssetIds|referenceImages/);
+});
+
+test("old visible or historical cards cannot cross a scope change during a delayed module import", async () => {
+  const elements = Object.fromEntries(
+    [...talk.matchAll(/id="(chatRef[^"]+)"/g)].map(([, id]) => [id, new Element()])
+  );
+  const document = { getElementById: (id) => elements[id], createElement: (tag) => new Element(tag) };
+  let resolveModule;
+  const modulePromise = new Promise((resolve) => { resolveModule = resolve; });
+  const launch = new Function("document", "chatState", "modulePromise",
+    source.replace('await import("/buzzy/chat-image-reference-selection.mjs")', 'await modulePromise')
+      + "wireLocalChatReferences(); return { changeLocalChatReferenceScope, confirmLocalChatReferenceAccount, register: (card) => localChatRefUploads.add(card) };"
+  );
+  const card = (id, name) => ({ id, name, type: "image/png", url: "/api/buzzy/assets/" + id });
+  const oldAsset = card(7, "old private.png");
+  const currentAsset = card(8, "current.png");
+  const historical = card(9, "historical.png");
+  const chatState = { messages: [{ asset: oldAsset }] };
+  const mounted = launch(document, chatState, modulePromise);
+  mounted.confirmLocalChatReferenceAccount({ id: "account-a" });
+  mounted.register(oldAsset);
+  const enabled = elements.chatRefEnabled;
+  const candidate = elements.chatRefCandidate;
+  enabled.checked = true;
+  const pending = enabled.emit("change");
+  mounted.changeLocalChatReferenceScope();
+  chatState.messages = [{ asset: oldAsset }, { asset: currentAsset }, { asset: historical }];
+  mounted.register(currentAsset);
+  resolveModule(selection);
+  await pending;
+  assert.equal(enabled.checked, false);
+  assert.equal(elements.chatRefFields.hidden, true);
+  assert.equal(candidate.options.length, 0);
+  enabled.checked = true;
+  await enabled.emit("change");
+  assert.deepEqual(candidate.options.map(({ textContent }) => textContent), ["Select an uploaded PNG", "current.png"]);
+  candidate.value = "8";
+  candidate.emit("change");
+  elements.chatRefAdd.emit("click");
+  elements.chatRefMetadata.value = "preserve";
+  elements.chatRefMetadata.emit("change");
+  mounted.confirmLocalChatReferenceAccount({ id: "account-b" });
+  assert.equal(elements.chatRefFields.hidden, true);
+  assert.equal(elements.chatRefMetadata.value, "");
+  assert.equal(elements.chatRefList.children.length, 0);
+  enabled.checked = true;
+  await enabled.emit("change");
+  assert.deepEqual(candidate.options.map(({ textContent }) => textContent), ["No eligible visible PNG upload cards"]);
+});
+
+test("confirmed Talk transitions invalidate local reference scope; upload completions are also scope-bound", () => {
+  assert.match(talk, /function newChatNow\(\) \{\s+changeLocalChatReferenceScope\(\);/);
+  assert.match(talk, /changeLocalChatReferenceScope\(\);\s+chatState\.sessionId = s\.id;/);
+  assert.match(talk, /if \(\(chatState\.boundCompanyId \|\| null\) !== id\) changeLocalChatReferenceScope\(\);/);
+  assert.match(talk, /confirmLocalChatReferenceAccount\(user\);\s+if \(!user\)/);
+  assert.match(talk, /function submitMedia\(file\) \{\s+var referenceScope = localChatRefScope;/);
+  assert.match(talk, /if \(referenceScope !== localChatRefScope\) return;[\s\S]*?localChatRefUploads\.add\(card\);/);
 });
