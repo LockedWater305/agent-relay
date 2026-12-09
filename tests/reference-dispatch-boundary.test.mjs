@@ -225,3 +225,46 @@ test("dispatcher will not return a malformed or undersized typed acceptance from
     assert.equal(await dispatchExactReference(request,f.deps),"reconcile_only");
   }
 });
+
+test("locked response cap counts decoded bytes, cancels oversize, and never resends", async () => {
+  for (const length of [undefined, "1", "bogus", "17"]) {
+    const f = fixture();
+    let sends = 0, cancels = 0, pulls = 0;
+    f.deps.sendOnce = createLockedReferenceImageAdapter(async alias => ({ ...alias, key: "fixture" }), async () => {
+      sends++;
+      const body = new ReadableStream({
+        pull(controller) {
+          pulls++;
+          // Keep the stream open so cancellation reaches the underlying source.
+          controller.enqueue(Buffer.alloc(9, 32));
+        },
+        cancel() { cancels++; },
+      });
+      return new Response(body, { headers: length === undefined ? {} : { "content-length": length } });
+    }, 16);
+    assert.equal(await dispatchExactReference(request, f.deps), "reconcile_only");
+    assert.equal(await dispatchExactReference(request, f.deps), "reconcile_only");
+    assert.equal(sends, 1);
+    assert.equal(cancels, 1);
+    assert.ok(pulls <= 3);
+  }
+});
+
+test("streamed native PNG still succeeds exactly at the body cap", async () => {
+  const f = fixture();
+  const json = Buffer.from(await withImage(validOutput).text());
+  let offset = 0;
+  f.deps.sendOnce = createLockedReferenceImageAdapter(async alias => ({ ...alias, key: "fixture" }), async () => {
+    const body = new ReadableStream({
+      pull(controller) {
+        if (offset >= json.length) { controller.close(); return; }
+        const end = Math.min(offset + 11, json.length);
+        controller.enqueue(json.subarray(offset, end));
+        offset = end;
+      },
+    });
+    return new Response(body, { headers: { "content-length": "1" } });
+  }, json.length);
+  assert.deepEqual(await dispatchExactReference(request, f.deps),
+    { status: "accepted", output: { contentType: "image/png", bytes: validOutput } });
+});
