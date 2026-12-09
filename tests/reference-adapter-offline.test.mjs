@@ -15,7 +15,9 @@ test("actual image adapter puts ordered PNG payloads on the configured transport
   process.env.BZ_IMAGE_MODEL = model;
   const hook = registerHooks({
     resolve(specifier, context, nextResolve) {
+      if (specifier === "./pngDimensions" && context.parentURL?.endsWith("/imageProviderProtocol.ts")) return nextResolve("./pngDimensions.ts", context);
       if (context.parentURL?.endsWith("/art.ts")) {
+        if (specifier === "./imageProviderProtocol") return nextResolve("./imageProviderProtocol.ts", context);
         if (specifier === "./pngDimensions") return nextResolve("./pngDimensions.ts", context);
         if (specifier === "@/lib/db") {
           return { url: "data:text/javascript,export const getSql = () => { throw Error('Unexpected database access') }", shortCircuit: true };
