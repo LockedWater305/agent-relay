@@ -47,10 +47,12 @@ function fingerprint(plan: VerifiedServerPlan): string | null {
     if (total > 16 * MiB) return null;
     ids.add(ref.assetId);
   }
+  const references = plan.references.map((ref) => [ref.assetId, ref.sourceSha256, ref.assetVersion, digest(ref.preparedBytes)]);
+  if (plan.metadataPolicy === "preserve" && references.some((ref) => ref[1] !== ref[3])) return null;
   return digest(JSON.stringify([
     "buzzy-reference-transfer-v1", plan.ownerId, plan.attemptId, plan.purpose,
     plan.providerId, plan.providerDestinationId, plan.metadataPolicy,
-    plan.references.map((ref) => [ref.assetId, ref.sourceSha256, ref.assetVersion, digest(ref.preparedBytes)]),
+    references,
   ]));
 }
 
