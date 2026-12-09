@@ -25,8 +25,16 @@ const APP = join(STAGE, "app");
 
 const log = (msg) => console.log(`[dist] ${msg}`);
 
-function run(cmd, args, opts = {}) {
-  execFileSync(cmd, args, { cwd: ROOT, stdio: "inherit", ...opts });
+function runLocalCli(name, args, cwd, opts = {}) {
+  const pkgDir = resolvePackage(name, cwd, ROOT);
+  if (!pkgDir) throw new Error(`${name} is not installed for ${cwd}; run npm ci there before packaging`);
+  const { bin } = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
+  const entry = typeof bin === "string" ? bin : bin?.[name];
+  if (typeof entry !== "string" || !entry) throw new Error(`${name} has no CLI entry in its package.json`);
+
+  // npm's Windows .cmd shims cannot be launched directly by execFileSync.
+  // Run the installed JS entry with the current Node, preserving each argument.
+  execFileSync(process.execPath, [join(pkgDir, entry), ...args], { cwd, stdio: "inherit", ...opts });
 }
 
 function stage() {
@@ -38,7 +46,7 @@ function stage() {
   // packaged app ended up running pre-pin-file server code and reporting zero
   // publisher keys while the shipped publishers.json had one.
   log("building the runtime (vite build)…");
-  run("npx", ["vite", "build"], { env: { ...process.env, NODE_ENV: "production" } });
+  runLocalCli("vite", ["build"], ROOT, { env: { ...process.env, NODE_ENV: "production" } });
 
   // `migrations/` is not optional: the schema comes from those .sql files at
   // boot. A stage without them starts, listens, and fails every DB route with
@@ -338,8 +346,6 @@ const mode = process.argv[2] ?? "stage";
 if (mode === "stage" || mode === "all") stage();
 if (mode === "all") {
   log("running electron-builder…");
-  execFileSync("npx", ["electron-builder", "--win", "nsis", "--publish", "never"], {
-    cwd: DESKTOP, stdio: "inherit",
-  });
+  runLocalCli("electron-builder", ["--win", "nsis", "--publish", "never"], DESKTOP);
   log("installer written to dist-desktop/");
 }
