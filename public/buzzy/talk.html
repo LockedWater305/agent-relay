@@ -2300,9 +2300,18 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         },
         body: file
       })
-        .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j || {} }; }); })
+        .then(function (r) {
+          if (r.status === 401) {
+            if (invalidateLocalChatReferenceAuth(referenceScope)) {
+              chatState.messages.push({ role: "assistant", content: "That file did not upload: Sign in required." });
+              renderChatMessages();
+            }
+            return null;
+          }
+          return r.json().then(function (j) { return { s: r.status, j: j || {} }; });
+        })
         .then(function (res) {
-          if (referenceScope !== localChatRefScope) return;
+          if (!res || referenceScope !== localChatRefScope) return;
           if (!res.j.ok) {
             chatState.messages.push({ role: "assistant", content: "That file did not upload: " + (res.j.error || ("HTTP " + res.s)) });
             renderChatMessages();
@@ -4884,6 +4893,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       localChatRefUploads = new WeakSet();
       resetLocalChatReferences();
     }
+    function invalidateLocalChatReferenceAuth(referenceScope) {
+      if (referenceScope !== localChatRefScope) return false;
+      localChatRefAccount = null;
+      changeLocalChatReferenceScope();
+      return true;
+    }
     function confirmLocalChatReferenceAccount(user) {
       var id = user && typeof user.id === "string" ? user.id : null;
       if (id !== localChatRefAccount) {
@@ -5352,12 +5367,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function checkAuthAndEnableInput() {
+      var referenceScope = localChatRefScope;
       fetch("/api/auth/get-session", { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (session) {
           var user = session && session.user;
-          confirmLocalChatReferenceAccount(user);
+          if (referenceScope !== localChatRefScope) return;
+          if (user) confirmLocalChatReferenceAccount(user);
           if (!user) {
+            invalidateLocalChatReferenceAuth(referenceScope);
             chatState._signedOut = true;
             document.getElementById("chatInput").disabled = true;
             document.getElementById("chatSend").disabled = true;
@@ -5369,7 +5387,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         })
         .catch(function () {
           // assume signed out
-          confirmLocalChatReferenceAccount(null);
+          if (!invalidateLocalChatReferenceAuth(referenceScope)) return;
           chatState._signedOut = true;
           document.getElementById("chatInput").disabled = true;
           document.getElementById("chatSend").disabled = true;
@@ -5538,6 +5556,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       list.innerHTML = '<p class="sessions-error">' + msg + "</p>";
     }
     async function loadSessions() {
+      const referenceScope = localChatRefScope;
       const list = document.getElementById("sessionsList");
       list.innerHTML = '<p class="sessions-empty">Loading…</p>';
       try {
@@ -5546,7 +5565,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           sessionsCo ? SESSIONS_BASE + "?companyId=" + encodeURIComponent(sessionsCo) : SESSIONS_BASE,
           { credentials: "same-origin" },
         );
-        if (r.status === 401) { sessionsError("signed_out"); return; }
+        if (r.status === 401) {
+          if (invalidateLocalChatReferenceAuth(referenceScope)) sessionsError("signed_out");
+          return;
+        }
         if (!r.ok) { sessionsError("Couldn't load your sessions. Try again in a moment."); return; }
         const data = await r.json();
         var sessions = data.sessions || [];
@@ -5581,13 +5603,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
     }
     async function openSession(s) {
+      const referenceScope = localChatRefScope;
       try {
         const r = await fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(s.id), {
           credentials: "same-origin",
         });
         if (r.status === 401) {
-          confirmLocalChatReferenceAccount(null);
-          sessionsError("signed_out");
+          if (invalidateLocalChatReferenceAuth(referenceScope)) sessionsError("signed_out");
           return;
         }
         if (!r.ok) { sessionsError("Couldn't open that session."); return; }
