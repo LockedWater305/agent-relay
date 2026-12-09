@@ -60,7 +60,7 @@ import { buildWeeklyDigest } from "./digest";
 import { rebuildCustomerMemory, memoryContextBlock, extractTemplateStructure, type CustomerMemoryEntry } from "./customer";
 import { buildExportBundle, deleteAccountData } from "./portability";
 import { recordJobEvent } from "./jobEvents";
-import { dueScheduledJobs, markScheduledRun, saveScheduledDraft } from "./scheduled";
+import { dueScheduledJobs, markScheduledRun, saveScheduledDraft, scheduleCadenceDays } from "./scheduled";
 import { setDocumentAcceptance, materializeDraft, summarizeChanges } from "./documents";
 import { ensureExecutionBoard } from "./execution";
 import { renderTextPdf } from "./pdf";
@@ -1627,8 +1627,9 @@ export default defineEventHandler(async (event) => {
     const sql = await getSql();
     const id = "sch_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     await sql`
-      INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence)
-      VALUES (${id}, ${user.id}, ${companyId}, ${name}, ${prompt}, ${cadence})
+      INSERT INTO buzzy_scheduled_jobs (id, user_id, company_id, name, prompt, cadence, next_run_at)
+      VALUES (${id}, ${user.id}, ${companyId}, ${name}, ${prompt}, ${cadence},
+              now() + (${scheduleCadenceDays(cadence)} || ' days')::interval)
     `;
     return { ok: true, scheduled: { id, name, cadence } };
   }
@@ -1681,14 +1682,14 @@ export default defineEventHandler(async (event) => {
         });
         if (result.ok && result.reply) {
           const draftId = await saveScheduledDraft(sql, job, result.reply);
-          await markScheduledRun(sql, job.id, "draft created: " + draftId, "weekly");
+          await markScheduledRun(sql, job.id, "draft created: " + draftId, job.cadence);
           results.push({ id: job.id, draftId });
         } else {
-          await markScheduledRun(sql, job.id, "run failed: " + (result.error ?? "unknown"), "weekly");
+          await markScheduledRun(sql, job.id, "run failed: " + (result.error ?? "unknown"), job.cadence);
           results.push({ id: job.id, error: result.error ?? "unknown" });
         }
       } catch (err) {
-        await markScheduledRun(sql, job.id, "run threw: " + String(err), "weekly");
+        await markScheduledRun(sql, job.id, "run threw: " + String(err), job.cadence);
         results.push({ id: job.id, error: String(err) });
       }
     }
