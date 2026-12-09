@@ -304,6 +304,31 @@ function opsAuthorized(event: any): boolean {
   return got.length > 0 && got === want;
 }
 
+// Final Talk responses expose provenance, not source URLs. One host can have
+// both an HTTP-read page and other search-only results, so keep those separate.
+function talkReplyWithSourceReceipts<T extends { sourceReceipts?: unknown }>(result: T) {
+  const { sourceReceipts, ...reply } = result;
+  if (!Array.isArray(sourceReceipts)) return reply;
+  const display: Array<{ host: string; status: "opened" | "search-lead" }> = [];
+  const seen = new Set<string>();
+  for (const status of ["opened", "search-lead"] as const) {
+    for (const entry of sourceReceipts.slice(0, 20)) {
+      if (entry?.status !== status || typeof entry.url !== "string") continue;
+      try {
+        const url = new URL(entry.url);
+        if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) continue;
+        const host = url.hostname;
+        if (host.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/.test(host)) continue;
+        const key = status + ":" + host;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        display.push({ host, status });
+      } catch { /* A malformed receipt is not a display item. */ }
+    }
+  }
+  return display.length ? { ...reply, sourceReceipts: display } : reply;
+}
+
 export default defineEventHandler(async (event) => {
   const method = getMethod(event);
   // In this (tanstack/nitro) runtime `event.path` carries the query string, so
@@ -1187,7 +1212,7 @@ export default defineEventHandler(async (event) => {
         } catch (err) {
           console.warn("[buzzy/turn-log] insert failed:", err instanceof Error ? err.message : err);
         }
-        return result;
+        return talkReplyWithSourceReceipts(result);
       });
 
     // ── Voice lane: text + audio streamed as Server-Sent Events ────────
