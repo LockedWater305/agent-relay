@@ -1,6 +1,15 @@
 /**
  * Review-only scheduler API. Nothing invokes it from the existing runner yet.
  * Leases fence draft writes, not model calls. An expired computation can rerun.
+ * Disabling a schedule is a soft pause: it suspends both operations; resuming it
+ * can reuse an unexpired lease only if the grant generation is still current.
+ * Disabling or replacing a grant is a hard revoke. Restoring the exact scope
+ * permits a fresh claim and computation, never completion by the old worker.
+ * Permanent reassignment needs a trusted owner action. In one transaction,
+ * lock the schedule, validate the new agent's exact active owner/tenant grant,
+ * mark the old open occurrence cancelled_at (retain its audit record), and
+ * set the new agent and a distinct future due instant. No transition is exposed
+ * here; retargeting alone cannot take over the old occurrence.
  */
 type Sql = (fragments: TemplateStringsArray, ...params: any[]) => Promise<unknown[]>;
 
@@ -44,7 +53,8 @@ export async function claimScheduledDrafts(sql: Sql, scope: SchedulerDispatchSco
   if (!Number.isInteger(leaseSeconds) || leaseSeconds < 1 || leaseSeconds > 3600) throw new RangeError("Lease must be 1 to 3600 seconds");
   return (await sql`
     WITH eligible AS (
-      SELECT s.id, s.next_run_at, s.user_id, s.company_id, s.agent_id, s.name, s.prompt, s.cadence
+      SELECT s.id, s.next_run_at, s.user_id, s.company_id, s.agent_id, s.name, s.prompt, s.cadence,
+        g.auth_generation
       FROM buzzy_scheduled_jobs s
       JOIN buzzy_scheduler_agent_grants g
         ON g.agent_id = s.agent_id AND g.user_id = s.user_id
@@ -58,7 +68,7 @@ export async function claimScheduledDrafts(sql: Sql, scope: SchedulerDispatchSco
           SELECT 1 FROM buzzy_companies c WHERE c.id = s.company_id AND c.user_id = s.user_id
         ))
         AND (o.schedule_id IS NULL OR (
-          o.completed_at IS NULL AND o.lease_until <= now()
+          o.completed_at IS NULL AND o.cancelled_at IS NULL AND (o.lease_until <= now() OR o.grant_generation <> g.auth_generation)
           AND o.user_id = s.user_id AND o.agent_id = s.agent_id
           AND o.company_id IS NOT DISTINCT FROM s.company_id
         ))
@@ -68,15 +78,17 @@ export async function claimScheduledDrafts(sql: Sql, scope: SchedulerDispatchSco
     )
     INSERT INTO buzzy_schedule_occurrences AS o (
       schedule_id, scheduled_for, user_id, company_id, agent_id, name, prompt, cadence,
-      lease_token, lease_until, draft_id
+      grant_generation, lease_token, lease_until, draft_id
     )
     SELECT id, next_run_at, user_id, company_id, agent_id, name, prompt, cadence,
-      gen_random_uuid(), now() + make_interval(secs => ${leaseSeconds}::double precision),
+      auth_generation, gen_random_uuid(), now() + make_interval(secs => ${leaseSeconds}::double precision),
       'sched_' || gen_random_uuid()::text
     FROM eligible
     ON CONFLICT (schedule_id, scheduled_for) DO UPDATE
-      SET lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until
-    WHERE o.completed_at IS NULL AND o.lease_until <= now()
+      SET grant_generation = EXCLUDED.grant_generation,
+        lease_token = EXCLUDED.lease_token, lease_until = EXCLUDED.lease_until
+    WHERE o.completed_at IS NULL AND o.cancelled_at IS NULL
+      AND (o.lease_until <= now() OR o.grant_generation <> EXCLUDED.grant_generation)
       AND o.user_id = EXCLUDED.user_id AND o.agent_id = EXCLUDED.agent_id
       AND o.company_id IS NOT DISTINCT FROM EXCLUDED.company_id
     RETURNING schedule_id, scheduled_for::text, user_id, company_id, agent_id, name, prompt,
@@ -94,7 +106,7 @@ export async function finishScheduledDraft(
   requireScope(scope);
   const rows = (await sql`
     WITH locked_schedule AS (
-      SELECT s.id, s.next_run_at, s.user_id, s.company_id, s.agent_id
+      SELECT s.id, s.next_run_at, s.user_id, s.company_id, s.agent_id, g.auth_generation
       FROM buzzy_scheduled_jobs s
       JOIN buzzy_scheduler_agent_grants g
         ON g.agent_id = s.agent_id AND g.user_id = s.user_id
@@ -112,8 +124,9 @@ export async function finishScheduledDraft(
       WHERE o.schedule_id = s.id AND o.scheduled_for = s.next_run_at
         AND o.user_id = s.user_id AND o.agent_id = s.agent_id
         AND o.company_id IS NOT DISTINCT FROM s.company_id
+        AND o.grant_generation = s.auth_generation
         AND o.lease_token = ${claim.lease_token}::uuid
-        AND o.completed_at IS NULL AND o.lease_until > now()
+        AND o.completed_at IS NULL AND o.cancelled_at IS NULL AND o.lease_until > now()
       RETURNING o.*
     ), advanced AS (
       UPDATE buzzy_scheduled_jobs s
