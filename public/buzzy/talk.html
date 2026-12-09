@@ -1431,6 +1431,22 @@
                   <input id="chatPngHeight" type="text" inputmode="numeric" aria-describedby="chatPngError" pattern="[0-9]+" autocomplete="off" placeholder="941">
                 </fieldset>
                 <p id="chatPngError" class="muted" role="alert" hidden></p>
+                <p id="chatRefNotice" class="muted">Local preview only. Sending references to an external image provider is not available. Send won't include these files.</p>
+                <label><input id="chatRefEnabled" type="checkbox" autocomplete="off" aria-controls="chatRefFields" aria-describedby="chatRefNotice"> Preview references for this turn</label>
+                <fieldset id="chatRefFields" aria-label="Local PNG reference preview" hidden disabled>
+                  <label for="chatRefCandidate">PNG from a currently visible upload card</label>
+                  <select id="chatRefCandidate"></select>
+                  <button type="button" id="chatRefAdd">Add to preview</button>
+                  <ol id="chatRefList"></ol>
+                  <label for="chatRefMetadata">Metadata choice (preview only)</label>
+                  <select id="chatRefMetadata" aria-describedby="chatRefMetadataNote" autocomplete="off">
+                    <option value="">Choose separately for this set</option>
+                    <option value="strip">Remove private metadata</option>
+                    <option value="preserve">Keep original metadata</option>
+                  </select>
+                  <p id="chatRefMetadataNote" class="muted">Removing metadata can change colors if a PNG uses a custom profile. Files are not changed in this preview.</p>
+                </fieldset>
+                <p id="chatRefStatus" class="muted" role="status" aria-live="polite"></p>
               </details>
             </div>
           </div>
@@ -2271,6 +2287,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      * it plays or shows, and it can be downloaded.
      */
     function submitMedia(file) {
+      var referenceScope = localChatRefScope;
       var label = file.name || "file";
       chatState.messages.push({ role: "user", content: "Added " + label });
       renderChatMessages();
@@ -2283,21 +2300,31 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         },
         body: file
       })
-        .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j || {} }; }); })
+        .then(function (r) {
+          if (r.status === 401) {
+            if (invalidateLocalChatReferenceAuth(referenceScope)) {
+              chatState.messages.push({ role: "assistant", content: "That file did not upload: Sign in required." });
+              renderChatMessages();
+            }
+            return null;
+          }
+          return r.json().then(function (j) { return { s: r.status, j: j || {} }; });
+        })
         .then(function (res) {
+          if (!res || referenceScope !== localChatRefScope) return;
           if (!res.j.ok) {
             chatState.messages.push({ role: "assistant", content: "That file did not upload: " + (res.j.error || ("HTTP " + res.s)) });
             renderChatMessages();
             return;
           }
-          chatState.messages.push({
-            role: "assistant",
-            content: res.j.duplicate ? "Already here — same file." : "Saved.",
-            asset: { id: res.j.id, url: "/api/buzzy/assets/" + res.j.id, name: label, bytes: res.j.bytes || file.size, type: file.type || "" }
-          });
+          var card = { id: res.j.id, url: "/api/buzzy/assets/" + res.j.id, name: label, bytes: res.j.bytes || file.size, type: file.type || "" };
+          localChatRefUploads.add(card);
+          chatState.messages.push({ role: "assistant", content: res.j.duplicate ? "Already here — same file." : "Saved.", asset: card });
           renderChatMessages();
+          renderLocalChatReferences();
         })
         .catch(function () {
+          if (referenceScope !== localChatRefScope) return;
           chatState.messages.push({ role: "assistant", content: "Couldn't upload that file — check the connection." });
           renderChatMessages();
         });
@@ -2473,6 +2500,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       "</div>";
     }
 
+    let currentSourceReceiptReply = null;
+    let currentSourceReceipts = null;
+
+    function renderSourceReceiptStatus(container, entries) {
+      if (!Array.isArray(entries)) return;
+      const items = document.createElement("ul");
+      items.setAttribute("aria-label", "Source activity for this reply");
+      for (const entry of entries.slice(0, 20)) {
+        if (!entry || typeof entry.host !== "string" || entry.host.length > 253 ||
+            !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/.test(entry.host)) continue;
+        const label = entry.status === "opened" ? "HTTP response read" :
+          entry.status === "search-lead" ? "Search result only" : null;
+        if (!label) continue;
+        const item = document.createElement("li");
+        item.textContent = label + ": " + entry.host;
+        items.appendChild(item);
+      }
+      if (items.childElementCount) container.appendChild(items);
+    }
+
     function renderChatMessages() {
       const container = document.getElementById("chatMessages");
       // Newest first, but each exchange still reads question-then-answer:
@@ -2499,10 +2546,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (m.asset && m.asset.url) {
           bubble += renderMediaCard(m.asset);
         }
+        if (m === currentSourceReceiptReply && currentSourceReceipts && m.role === "assistant") {
+          bubble += '<div data-current-source-receipts></div>';
+        }
         if (m.timings) bubble += renderWhatHappened(m);
         return bubble;
       }).join("");
       container.innerHTML = html;
+      if (currentSourceReceipts) {
+        const receiptContainer = container.querySelector("[data-current-source-receipts]");
+        if (receiptContainer) renderSourceReceiptStatus(receiptContainer, currentSourceReceipts);
+      }
       // BZ-F011: expert handoff suggestion (never an auto-switch). Re-appended
       // after every render because this container is rebuilt from state.
       if (chatState.expertSuggestion && !chatState.expert) {
@@ -4336,6 +4390,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         const data = await r.json();
         const msgs = (data.messages || []).map((m) => ({ role: m.role, content: m.content }));
         if (msgs.length >= 2) {
+          changeLocalChatReferenceScope();
           chatState.messages = msgs;
           // BZ-F004: restore the structured Decisions captured so far — the
           // box must show server state on reopen, not wait for the next turn.
@@ -4458,6 +4513,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       chatState.slots = {};
       chatState.messages = [];
       chatState.paper = null;
+      changeLocalChatReferenceScope();
       resetDraftGate();
       try { history.replaceState(null, "", window.location.pathname); } catch (_) {}
       updateChrome();
@@ -4469,6 +4525,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function newChatNow() {
+      changeLocalChatReferenceScope();
       resetContextMeter();
       chatState.sessionId = null;
       chatState.jobId = null;
@@ -4850,6 +4907,144 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var pendingExecute = false;
     var strictPngPending = false;
     var pngSettingsRevision = 0;
+
+    // Local reference preview. Never imported by, or added to, any request body.
+    var localChatRefModule;
+    var localChatRefState;
+    var localChatRefRevision = 0;
+    var localChatRefScope = 0;
+    var localChatRefUploads = new WeakSet();
+    var localChatRefAccount;
+    function changeLocalChatReferenceScope() {
+      localChatRefScope++;
+      localChatRefUploads = new WeakSet();
+      resetLocalChatReferences();
+    }
+    function invalidateLocalChatReferenceAuth(referenceScope) {
+      if (referenceScope !== localChatRefScope) return false;
+      localChatRefAccount = null;
+      changeLocalChatReferenceScope();
+      return true;
+    }
+    function confirmLocalChatReferenceAccount(user) {
+      var id = user && typeof user.id === "string" ? user.id : null;
+      if (id !== localChatRefAccount) {
+        localChatRefAccount = id;
+        changeLocalChatReferenceScope();
+      }
+    }
+    function localChatReferenceCards() {
+      var cards = new Map();
+      chatState.messages.forEach(function (message) {
+        var asset = message.asset;
+        if (asset && localChatRefUploads.has(asset) && asset.type === "image/png" && Number.isSafeInteger(asset.id) && asset.id > 0
+            && asset.url === "/api/buzzy/assets/" + asset.id) {
+          cards.set(asset.id, { id: asset.id, contentType: asset.type, name: String(asset.name || "PNG file").slice(0, 160) });
+        }
+      });
+      return cards;
+    }
+    function renderLocalChatReferences(error) {
+      var fields = document.getElementById("chatRefFields");
+      var status = document.getElementById("chatRefStatus");
+      var enabled = !!localChatRefState?.enabled;
+      fields.hidden = !enabled;
+      fields.disabled = !enabled;
+      var candidate = document.getElementById("chatRefCandidate");
+      var add = document.getElementById("chatRefAdd");
+      var list = document.getElementById("chatRefList");
+      var metadata = document.getElementById("chatRefMetadata");
+      var prior = candidate.value;
+      candidate.replaceChildren();
+      list.replaceChildren();
+      metadata.value = "";
+      status.textContent = error || "";
+      if (!enabled) return;
+      var cards = localChatReferenceCards();
+      var count = localChatRefState.assetIds.length;
+      var prompt = document.createElement("option");
+      prompt.value = "";
+      prompt.textContent = cards.size ? "Select an uploaded PNG" : "No eligible visible PNG upload cards";
+      candidate.appendChild(prompt);
+      cards.forEach(function (card) {
+        if (localChatRefState.assetIds.includes(card.id)) return;
+        var option = document.createElement("option");
+        option.value = String(card.id);
+        option.textContent = card.name;
+        candidate.appendChild(option);
+      });
+      candidate.value = candidate.options.length > 1 && Array.from(candidate.options)
+        .some(function (item) { return item.value === prior; }) ? prior : "";
+      candidate.disabled = count >= localChatRefModule.MAX_TALK_PNG_REFERENCES || candidate.options.length <= 1;
+      add.disabled = candidate.disabled || !candidate.value;
+      localChatRefState.assetIds.forEach(function (id) {
+        var item = document.createElement("li");
+        var name = document.createElement("span");
+        name.textContent = cards.get(id)?.name || "PNG file";
+        var remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Remove";
+        remove.setAttribute("aria-label", "Remove " + name.textContent + " from preview");
+        remove.addEventListener("click", function () {
+          localChatRefState = localChatRefModule.removeTalkPngReference(localChatRefState, id);
+          renderLocalChatReferences();
+          candidate.focus();
+        });
+        item.appendChild(name);
+        item.appendChild(remove);
+        list.appendChild(item);
+      });
+      metadata.disabled = !count;
+      metadata.value = localChatRefState.metadata || "";
+      status.textContent = error || (count + " of " + localChatRefModule.MAX_TALK_PNG_REFERENCES
+        + " selected for local preview. Nothing will be sent.");
+    }
+    function resetLocalChatReferences() {
+      localChatRefRevision++;
+      localChatRefState = undefined;
+      document.getElementById("chatRefEnabled").checked = false;
+      renderLocalChatReferences();
+    }
+    function wireLocalChatReferences() {
+      var checkbox = document.getElementById("chatRefEnabled");
+      checkbox.addEventListener("change", async function () {
+        if (!checkbox.checked) {
+          resetLocalChatReferences();
+          return;
+        }
+        var revision = ++localChatRefRevision;
+        var scope = localChatRefScope;
+        try {
+          localChatRefModule = localChatRefModule || await import("/buzzy/chat-image-reference-selection.mjs");
+          if (!checkbox.checked || revision !== localChatRefRevision || scope !== localChatRefScope) return;
+          localChatRefState = localChatRefModule.setTalkPngReferencesEnabled(
+            localChatRefModule.emptyTalkPngReferenceSelection(), true);
+          renderLocalChatReferences();
+        } catch (_) {
+          if (revision !== localChatRefRevision || scope !== localChatRefScope) return;
+          resetLocalChatReferences();
+          renderLocalChatReferences("Reference preview could not load.");
+        }
+      });
+      var candidate = document.getElementById("chatRefCandidate");
+      var add = document.getElementById("chatRefAdd");
+      candidate.addEventListener("change", function () { add.disabled = candidate.disabled || !candidate.value; });
+      add.addEventListener("click", function () {
+        if (!localChatRefState?.enabled) return;
+        var asset = localChatReferenceCards().get(Number(candidate.value));
+        var result = localChatRefModule.chooseTalkPngReference(localChatRefState, asset);
+        localChatRefState = result.state;
+        renderLocalChatReferences(result.ok ? "" : "That PNG could not be selected.");
+        (candidate.disabled ? document.getElementById("chatRefMetadata") : candidate).focus();
+      });
+      document.getElementById("chatRefMetadata").addEventListener("change", function (event) {
+        if (!localChatRefState?.enabled) return;
+        localChatRefState = localChatRefModule.setTalkPngReferenceMetadataChoice(
+          localChatRefState, event.currentTarget.value || null);
+      });
+    }
+    // End local reference preview.
+
     function clearChatImageFieldErrors() {
       document.getElementById("chatPngWidth").removeAttribute("aria-invalid");
       document.getElementById("chatPngHeight").removeAttribute("aria-invalid");
@@ -4929,6 +5124,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var pastedPaper = applyPng ? null : readThisBody(text);
       if (pastedPaper !== null) {
         input.value = "";
+        resetLocalChatReferences();
         if (!pastedPaper) {
           chatState.messages.push({ role: "user", content: text });
           chatState.messages.push({
@@ -4949,11 +5145,14 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
 
       input.value = "";
+      resetLocalChatReferences();
       const sentExecute = pendingExecute === true;
       pendingExecute = false;
       setChatMascot("08-thinking");
 
       // Add user message
+      currentSourceReceiptReply = null;
+      currentSourceReceipts = null;
       chatState.messages.push({ role: "user", content: text });
       renderChatMessages();
 
@@ -5111,7 +5310,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         // Add assistant reply. A turn that produced a file carries the file
         // descriptor with it so the chat renders the link inline.
-        chatState.messages.push({
+        const assistantReply = {
           role: "assistant",
           content: data.reply,
           document: data.document || null,
@@ -5120,7 +5319,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           artifacts: data.artifacts || null,
           timings: data.timings || null,
           tools: data.tools || null,
-        });
+        };
+        currentSourceReceiptReply = assistantReply;
+        currentSourceReceipts = Array.isArray(data.sourceReceipts) ? data.sourceReceipts : null;
+        chatState.messages.push(assistantReply);
 
         // Update slots if present
         if (data.slots) {
@@ -5197,11 +5399,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function checkAuthAndEnableInput() {
+      var referenceScope = localChatRefScope;
       fetch("/api/auth/get-session", { credentials: "same-origin" })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (session) {
           var user = session && session.user;
+          if (referenceScope !== localChatRefScope) return;
+          if (user) confirmLocalChatReferenceAccount(user);
           if (!user) {
+            invalidateLocalChatReferenceAuth(referenceScope);
             chatState._signedOut = true;
             document.getElementById("chatInput").disabled = true;
             document.getElementById("chatSend").disabled = true;
@@ -5213,6 +5419,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         })
         .catch(function () {
           // assume signed out
+          if (!invalidateLocalChatReferenceAuth(referenceScope)) return;
           chatState._signedOut = true;
           document.getElementById("chatInput").disabled = true;
           document.getElementById("chatSend").disabled = true;
@@ -5220,6 +5427,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // Wire up chat events
+    wireLocalChatReferences();
     document.getElementById("chatSend").onclick = function () { sendChatMessage(true); };
     document.getElementById("chatPngEnabled").addEventListener("change", function () {
       pngSettingsRevision++;
@@ -5380,6 +5588,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       list.innerHTML = '<p class="sessions-error">' + msg + "</p>";
     }
     async function loadSessions() {
+      const referenceScope = localChatRefScope;
       const list = document.getElementById("sessionsList");
       list.innerHTML = '<p class="sessions-empty">Loading…</p>';
       try {
@@ -5388,7 +5597,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           sessionsCo ? SESSIONS_BASE + "?companyId=" + encodeURIComponent(sessionsCo) : SESSIONS_BASE,
           { credentials: "same-origin" },
         );
-        if (r.status === 401) { sessionsError("signed_out"); return; }
+        if (r.status === 401) {
+          if (invalidateLocalChatReferenceAuth(referenceScope)) sessionsError("signed_out");
+          return;
+        }
         if (!r.ok) { sessionsError("Couldn't load your sessions. Try again in a moment."); return; }
         const data = await r.json();
         var sessions = data.sessions || [];
@@ -5423,16 +5635,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
     }
     async function openSession(s) {
+      const referenceScope = localChatRefScope;
       try {
         const r = await fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(s.id), {
           credentials: "same-origin",
         });
-        if (r.status === 401) { sessionsError("signed_out"); return; }
+        if (r.status === 401) {
+          if (invalidateLocalChatReferenceAuth(referenceScope)) sessionsError("signed_out");
+          return;
+        }
         if (!r.ok) { sessionsError("Couldn't open that session."); return; }
         const data = await r.json();
         const msgs = (data.messages || []).map(function (m) {
           return { role: m.role, content: m.content };
         });
+        changeLocalChatReferenceScope();
         chatState.sessionId = s.id;
         chatState.boundCompanyId = s.companyId || chatState.boundCompanyId;
         chatState.messages = msgs;
@@ -5506,6 +5723,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return r.json();
       }).then(function (data) {
         const s = data.session;
+        changeLocalChatReferenceScope();
         chatState = {
           jobId: chatState.jobId, // keep job-scoped behavior when a job is present
           sessionId: s ? s.id : null,
@@ -5564,6 +5782,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (briefCo) briefCo.textContent = name ? "For " + name : "";
       if (line) line.textContent = co && co.oneLiner ? co.oneLiner : "";
       var id = co ? co.id : null;
+      if ((chatState.boundCompanyId || null) !== id) changeLocalChatReferenceScope();
       if (chatState.boundCompanyId && id && chatState.boundCompanyId !== id) {
         chatState.boundCompanyId = id;
         chatState.sessionId = null;
