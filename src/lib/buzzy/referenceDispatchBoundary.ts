@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReferenceTransferConsent } from "./referenceTransferConsent";
+import { checkPngDimensions } from "./pngDimensions";
 
 type Plan = Parameters<typeof createReferenceTransferConsent>[0];
 export type ReferenceDispatchTarget = Readonly<{ endpoint: string; model: string }>;
@@ -13,8 +14,14 @@ export type ReferenceDispatchInputs = Readonly<{
 type Request = Readonly<{ ownerId: string; attemptId: string }>;
 export type ReferenceDispatchBinding = Request & Readonly<{ fingerprint: string }>;
 type ClaimResult = "won" | "blocked" | "reconcile_only";
-type TransportResult = "accepted" | "redirect_rejected" | "unknown";
-export type DispatchResult = "accepted" | "blocked" | "reconcile_only";
+export type VerifiedReferenceImage = Readonly<{ contentType: "image/png"; bytes: Uint8Array }>;
+type Accepted = Readonly<{ status: "accepted"; output: VerifiedReferenceImage }>;
+type TransportResult = Accepted | "redirect_rejected" | "unknown";
+export type DispatchResult = Accepted | "blocked" | "reconcile_only";
+
+export type ReferenceDispatchOutbound = ReferenceDispatchTarget & ReferenceDispatchInputs & Readonly<{
+  redirect: "error"; purpose: Plan["purpose"]; references: readonly Uint8Array[];
+}>;
 
 type Dependencies = {
   /** Authenticate access and return current server-owned, validated, prepared bytes
@@ -27,9 +34,7 @@ type Dependencies = {
   /** Adapter must use the exact request, never follow redirects or retry internally,
    * and report accepted only for a definitive response. Resolve only the bound
    * credential identity/version (never fall back to the current default). No default transport. */
-  sendOnce: (request: ReferenceDispatchTarget & ReferenceDispatchInputs & Readonly<{
-    redirect: "error"; purpose: Plan["purpose"]; references: readonly Uint8Array[];
-  }>) => Promise<TransportResult>;
+  sendOnce: (request: ReferenceDispatchOutbound) => Promise<TransportResult>;
 };
 
 function canonicalTarget(raw: ReferenceDispatchTarget): ReferenceDispatchTarget | null {
@@ -125,7 +130,16 @@ export async function dispatchExactReference(
   }
 
   try {
-    return await sendOnce(outbound) === "accepted" ? "accepted" : "reconcile_only";
+    const sent = await sendOnce(outbound);
+    if (typeof sent !== "object" || sent?.status !== "accepted" || sent.output?.contentType !== "image/png"
+        || !(sent.output.bytes instanceof Uint8Array) || sent.output.bytes.byteLength > 32 * 1024 * 1024) {
+      return "reconcile_only";
+    }
+    const bytes = Buffer.from(sent.output.bytes);
+    if (!checkPngDimensions(bytes, { width: outbound.output.minimumWidth, height: outbound.output.minimumHeight }).ok) {
+      return "reconcile_only";
+    }
+    return Object.freeze({ status: "accepted", output: Object.freeze({ contentType: "image/png", bytes }) });
   } catch {
     // A provider timeout may follow delivery. Never resend here.
     return "reconcile_only";
