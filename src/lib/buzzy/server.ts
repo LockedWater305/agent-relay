@@ -403,7 +403,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   if (!imagePlan.ok) {
     return { ok: false, reply: imagePlan.error, error: imagePlan.error, code: "invalid_image_requirements" };
   }
-  if (imagePlan.minimum && !artConfigured()) {
+  const strictImageOnly = imagePlan.minimum !== undefined;
+  if (strictImageOnly && !artConfigured()) {
     const error = "Image generation is not configured. No PNG was generated or saved.";
     return { ok: false, reply: error, error, code: "image_not_configured" };
   }
@@ -436,7 +437,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Memory registration is bookkeeping, not part of the answer: a Honcho
   // round trip on the critical path was adding ~0.3-1.5s to every turn for
   // data the reply does not read. Fire it and keep going.
-  void ensurePeer(userId).catch(() => {});
+  if (!strictImageOnly) void ensurePeer(userId).catch(() => {});
 
   // ── Load recent chat history ───────────────────────────────────────
   // Session-scoped when this chat has one. A null job_id is shared by every
@@ -579,7 +580,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     .slice(-6)
     .map((h) => String(h.content).slice(0, 400))
     .join("\n");
-  const extractPromise = extractDecisions(message, resolvedModel, slotValues, ownerTurns);
+  const extractPromise = strictImageOnly
+    ? Promise.resolve(null)
+    : extractDecisions(message, resolvedModel, slotValues, ownerTurns);
   let newlyExtracted: Record<string, string> = {};
   const mergeExtracted = async (found: Record<string, string>) => {
     for (const [slotId, val] of Object.entries(found)) {
@@ -589,7 +592,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       }
     }
   };
-  if (surface !== "voice") {
+  if (!strictImageOnly && surface !== "voice") {
     // The extract used to be awaited in full before the reply model was even
     // called: +3.3s p50 on every typed turn, measured. Give it a small head
     // start (Work mode gets a real budget because the brief IS the product),
@@ -732,7 +735,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // No gate on mode: a person who types "just make me a lullaby" in Chat mode
   // asked for a file, not a conversation about files. The quota check inside
   // gatedMusic is what decides whether this account may spend, not the UI tab.
-  if (isMusicRequest(message) && musicConfigured()) {
+  if (!strictImageOnly && isMusicRequest(message) && musicConfigured()) {
     const brief = message.slice(0, 2000);
     const said = brief.match(/\b(\d+(?:\.\d+)?)\s*(minute|min|second|sec)s?\b/i);
     const implied = said
@@ -800,29 +803,35 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         "Say exactly that. Do not claim any picture exists and do not offer to draw it later.";
     } else {
       req.onStage?.({ phase: "art", label: "Drawing your image", etaMs: 20_000 });
-      const made = await generateChatImage(prompt, imagePlan);
-      await recordUsage({
-        userId, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? 0,
-        status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(),
-      }).catch(() => {});
-      if (made.ok && made.bytes) {
-        const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-        const name = `art-${stamp}.png`;
-        const stored = await storeImage(userId, made.bytes, name, made.contentType || "image/png");
-        renderedImage = { url: `/api/buzzy/assets/${stored.id}`, name, bytes: stored.bytes, type: made.contentType || "image/png" };
-        try {
-          await sql`UPDATE buzzy_assets SET session_id = ${sessionId}
-                    WHERE user_id = ${userId} AND id = ${stored.id}`;
-        } catch (_) { /* the link is an improvement, not a gate */ }
-        // No filename in the note: the model copies whatever identifier it is handed
-        // and the reply opened with "art-2026-11-07-06-11-32.png The image depicts…".
-        messages[0]!.content +=
-          "\n\nAn image has ALREADY been rendered this turn and is attached to your reply. " +
-          "Do not name a file and do not say you will make one later; describe what is in the picture in two sentences and stop.";
-      } else {
-        artRefusal = { code: made.code ?? "image_failed", error: made.error ?? "the provider refused" };
-        messages[0]!.content +=
-          `\n\nImage generation was attempted and FAILED (${made.code}): ${made.error}. Tell the owner that exact reason.`;
+      try {
+        const made = await generateChatImage(prompt, imagePlan);
+        await recordUsage({
+          userId, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? 0,
+          status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel(),
+        }).catch(() => {});
+        if (made.ok && made.bytes) {
+          const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+          const name = `art-${stamp}.png`;
+          const stored = await storeImage(userId, made.bytes, name, made.contentType || "image/png");
+          renderedImage = { url: `/api/buzzy/assets/${stored.id}`, name, bytes: stored.bytes, type: made.contentType || "image/png" };
+          try {
+            await sql`UPDATE buzzy_assets SET session_id = ${sessionId}
+                      WHERE user_id = ${userId} AND id = ${stored.id}`;
+          } catch (_) { /* the link is an improvement, not a gate */ }
+          // No filename in the note: the model copies whatever identifier it is handed
+          // and the reply opened with "art-2026-11-07-06-11-32.png The image depicts…".
+          messages[0]!.content +=
+            "\n\nAn image has ALREADY been rendered this turn and is attached to your reply. " +
+            "Do not name a file and do not say you will make one later; describe what is in the picture in two sentences and stop.";
+        } else {
+          artRefusal = { code: made.code ?? "image_failed", error: made.error ?? "the provider refused" };
+          messages[0]!.content +=
+            `\n\nImage generation was attempted and FAILED (${made.code}): ${made.error}. Tell the owner that exact reason.`;
+        }
+      } catch (err) {
+        if (!strictImageOnly) throw err; // Preserve the ordinary art turn's behavior.
+        console.warn("[buzzy/art] strict PNG could not be generated or attached", err instanceof Error ? err.name : "unknown");
+        artRefusal = { code: "image_delivery_failed", error: "the PNG could not be generated or attached" };
       }
     }
   }
@@ -835,7 +844,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // So when the request is a lookup, the harness does it and hands the model
   // what it read, with the URLs. The model cannot skip the research.
   const researchIntent = /\b(research|look ?up|find out|check|verify|current|latest|today|right now|how much|price|cost|deadline|hours)\b/i.test(message);
-  const runWebPrepass = surface === "voice" || (surface === "text" && (needsWebLookup(message) || (wantsLibraryFile && researchIntent)));
+  const runWebPrepass = !strictImageOnly &&
+    (surface === "voice" || (surface === "text" && (needsWebLookup(message) || (wantsLibraryFile && researchIntent))));
   if (runWebPrepass) {
     const webCtx = await buildVoiceWebContext(message);
     for (const call of webCtx.calls) {
@@ -882,13 +892,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // always-on tool list forced every chat turn onto the buffered path (a
   // non-empty tool list is what disables streaming), which is the 12s answer.
   // Web lookups are already handled by the deterministic research pre-pass.
-  const loopTools = (draftGateOpen || isExplicitDocumentRequest(message))
+  const loopTools = !strictImageOnly && (draftGateOpen || isExplicitDocumentRequest(message))
     ? (offeredTools(toolCtx) as unknown[])
     : [];
   // glm-class models treat an optional tool as optional and answer in prose.
   // When the owner EXPLICITLY asks for the file, force the tool call (plan doc
   // 23, open decision #3: native tool_calls with a fallback path).
-  const explicitDocumentRequest = isExplicitDocumentRequest(message);
+  const explicitDocumentRequest = !strictImageOnly && isExplicitDocumentRequest(message);
   const toolChoice = draftGateOpen && explicitDocumentRequest
     ? { type: "function", function: { name: "render_document" } }
     : undefined;
@@ -905,7 +915,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // for; the reply is a confirmation, not a deliverable.
   let renderedDocText: string | null = null;
   let renderedDocTitle: string | null = null;
-  try {
+  if (strictImageOnly) {
+    // The opt-in turn owns only PNG generation. Do not let a chat model interpret
+    // the visual brief as more tool instructions or claim an unrelated result.
+    let content = renderedImage
+      ? "Your PNG is attached."
+      : `I couldn't attach a PNG: ${artRefusal?.error ?? "the image provider returned no PNG"}.`;
+    if (/^\s*(?:research|search(?: the web)?|look up|verify)\b|(?:\b(?:and|then|also|separately)\s+|[.!?]\s+)(?:research|search(?: the web)?|look up|verify)\b/i.test(message)) {
+      content += " No web research was run in this image-only turn. Send that request separately.";
+    }
+    reply = { content, toolCalls: [], usage: null, latencyMs: 0, model: "", finishReason: "stop" };
+    req.onText?.(content);
+  } else try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
     // turn's userId) and validated before use — a stale or hand-edited pref
@@ -1314,7 +1335,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
 
   // Deferred merge: the owner already heard (or read) the answer — fold in the
   // slot extraction that ran alongside it instead of gating the turn on it.
-  if (surface === "voice" || !Object.keys(newlyExtracted).length) {
+  if (!strictImageOnly && (surface === "voice" || !Object.keys(newlyExtracted).length)) {
     // Never hold the response for this. The words are already on screen / in the
     // owner's ears; waiting here only delays the `done` event (measured: a 2.3s
     // streamed turn reported 9.2s because extraction was still awaited).
@@ -1337,7 +1358,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // "did this turn produce one" instead, or every reply in a draft-bearing
   // conversation becomes a new version of one document (and a chat answer to
   // "what is a fence quote?" grows a Download card). See producesDeliverable.
-  const deliversThisTurn = producesDeliverable({
+  const deliversThisTurn = !strictImageOnly && producesDeliverable({
     renderedDocText,
     requestedDraft,
     mode,
@@ -1442,7 +1463,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const claimsImage = (text: string): boolean =>
     text.split(/(?<=[.!?])\s+/).some((sentence) =>
       IMAGE_NOUN.test(sentence) && IMAGE_CLAIM.test(sentence) && !/\b(can'?t|cannot|unable|failed|didn'?t)\b/i.test(sentence));
-  if (!renderedImage && (claimsImage(finalReply) || (imagePlan.minimum && artRefusal))) {
+  if (!strictImageOnly && !renderedImage && claimsImage(finalReply)) {
     finalReply = artRefusal
       ? `I tried to draw that and it failed: ${artRefusal.error}.`
       : "I did not produce an image on that turn — nothing was rendered and nothing was saved. " +
@@ -1557,14 +1578,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // list readable — refreshed every few messages, never blocking this turn.
   if (sessionId) {
     await touchSession(sql, sessionId, userId);
-    void maybeSummarizeSession(sql, sessionId, userId);
+    if (!strictImageOnly) void maybeSummarizeSession(sql, sessionId, userId);
   }
 
   // ── Sync to Honcho (off the critical path) ─────────────────────────
   // Long-term memory is written AFTER the owner already has the answer. It
   // used to be awaited before the response, so every turn paid two Honcho
   // round trips for data only future turns read.
-  if (honchoAvailable()) {
+  if (!strictImageOnly && honchoAvailable()) {
     const msgId = jobId || `buzzy_${userId.slice(0, 8)}`;
     const honchoStarted = Date.now();
     void (async () => {
@@ -1824,6 +1845,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // A picture rides its reply the same way a track does: the card and the sentence
   // must not be able to disagree about whether a file exists.
   if (renderedImage) (response as { image?: typeof renderedImage }).image = renderedImage;
+  if (strictImageOnly && !renderedImage && artRefusal) response.code = artRefusal.code;
 
   // ── The artifact envelope ──────────────────────────────────────────
   // One list of what this turn actually produced. The client renders these and
