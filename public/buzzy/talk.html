@@ -1431,6 +1431,22 @@
                   <input id="chatPngHeight" type="text" inputmode="numeric" aria-describedby="chatPngError" pattern="[0-9]+" autocomplete="off" placeholder="941">
                 </fieldset>
                 <p id="chatPngError" class="muted" role="alert" hidden></p>
+                <p id="chatRefNotice" class="muted">Local preview only. Sending references to an external image provider is not available. Send won't include these files.</p>
+                <label><input id="chatRefEnabled" type="checkbox" autocomplete="off" aria-controls="chatRefFields" aria-describedby="chatRefNotice"> Preview references for this turn</label>
+                <fieldset id="chatRefFields" aria-label="Local PNG reference preview" hidden disabled>
+                  <label for="chatRefCandidate">PNG uploaded in this conversation</label>
+                  <select id="chatRefCandidate"></select>
+                  <button type="button" id="chatRefAdd">Add to preview</button>
+                  <ol id="chatRefList"></ol>
+                  <label for="chatRefMetadata">Metadata choice (preview only)</label>
+                  <select id="chatRefMetadata" aria-describedby="chatRefMetadataNote" autocomplete="off">
+                    <option value="">Choose separately for this set</option>
+                    <option value="strip">Remove private metadata</option>
+                    <option value="preserve">Keep original metadata</option>
+                  </select>
+                  <p id="chatRefMetadataNote" class="muted">Removing metadata can change colors if a PNG uses a custom profile. Files are not changed in this preview.</p>
+                </fieldset>
+                <p id="chatRefStatus" class="muted" role="status" aria-live="polite"></p>
               </details>
             </div>
           </div>
@@ -2296,6 +2312,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             asset: { id: res.j.id, url: "/api/buzzy/assets/" + res.j.id, name: label, bytes: res.j.bytes || file.size, type: file.type || "" }
           });
           renderChatMessages();
+          renderLocalChatReferences();
         })
         .catch(function () {
           chatState.messages.push({ role: "assistant", content: "Couldn't upload that file — check the connection." });
@@ -4458,6 +4475,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       chatState.slots = {};
       chatState.messages = [];
       chatState.paper = null;
+      resetLocalChatReferences();
       resetDraftGate();
       try { history.replaceState(null, "", window.location.pathname); } catch (_) {}
       updateChrome();
@@ -4850,6 +4868,122 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var pendingExecute = false;
     var strictPngPending = false;
     var pngSettingsRevision = 0;
+
+    // Local reference preview. Never imported by, or added to, any request body.
+    var localChatRefModule;
+    var localChatRefState;
+    var localChatRefRevision = 0;
+    function localChatReferenceCards() {
+      var cards = new Map();
+      chatState.messages.forEach(function (message) {
+        var asset = message.asset;
+        if (asset && asset.type === "image/png" && Number.isSafeInteger(asset.id) && asset.id > 0
+            && asset.url === "/api/buzzy/assets/" + asset.id) {
+          cards.set(asset.id, { id: asset.id, contentType: asset.type, name: String(asset.name || "PNG file").slice(0, 160) });
+        }
+      });
+      return cards;
+    }
+    function renderLocalChatReferences(error) {
+      var fields = document.getElementById("chatRefFields");
+      var status = document.getElementById("chatRefStatus");
+      var enabled = !!localChatRefState?.enabled;
+      fields.hidden = !enabled;
+      fields.disabled = !enabled;
+      var candidate = document.getElementById("chatRefCandidate");
+      var add = document.getElementById("chatRefAdd");
+      var list = document.getElementById("chatRefList");
+      var metadata = document.getElementById("chatRefMetadata");
+      var prior = candidate.value;
+      candidate.replaceChildren();
+      list.replaceChildren();
+      metadata.value = "";
+      status.textContent = error || "";
+      if (!enabled) return;
+      var cards = localChatReferenceCards();
+      var count = localChatRefState.assetIds.length;
+      var prompt = document.createElement("option");
+      prompt.value = "";
+      prompt.textContent = cards.size ? "Select an uploaded PNG" : "No eligible PNGs in this conversation";
+      candidate.appendChild(prompt);
+      cards.forEach(function (card) {
+        if (localChatRefState.assetIds.includes(card.id)) return;
+        var option = document.createElement("option");
+        option.value = String(card.id);
+        option.textContent = card.name;
+        candidate.appendChild(option);
+      });
+      candidate.value = candidate.options.length > 1 && Array.from(candidate.options)
+        .some(function (item) { return item.value === prior; }) ? prior : "";
+      candidate.disabled = count >= localChatRefModule.MAX_TALK_PNG_REFERENCES || candidate.options.length <= 1;
+      add.disabled = candidate.disabled || !candidate.value;
+      localChatRefState.assetIds.forEach(function (id) {
+        var item = document.createElement("li");
+        var name = document.createElement("span");
+        name.textContent = cards.get(id)?.name || "PNG file";
+        var remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Remove";
+        remove.setAttribute("aria-label", "Remove " + name.textContent + " from preview");
+        remove.addEventListener("click", function () {
+          localChatRefState = localChatRefModule.removeTalkPngReference(localChatRefState, id);
+          renderLocalChatReferences();
+          candidate.focus();
+        });
+        item.appendChild(name);
+        item.appendChild(remove);
+        list.appendChild(item);
+      });
+      metadata.disabled = !count;
+      metadata.value = localChatRefState.metadata || "";
+      status.textContent = error || (count + " of " + localChatRefModule.MAX_TALK_PNG_REFERENCES
+        + " selected for local preview. Nothing will be sent.");
+    }
+    function resetLocalChatReferences() {
+      localChatRefRevision++;
+      localChatRefState = undefined;
+      document.getElementById("chatRefEnabled").checked = false;
+      renderLocalChatReferences();
+    }
+    function wireLocalChatReferences() {
+      var checkbox = document.getElementById("chatRefEnabled");
+      checkbox.addEventListener("change", async function () {
+        if (!checkbox.checked) {
+          resetLocalChatReferences();
+          return;
+        }
+        var revision = ++localChatRefRevision;
+        try {
+          localChatRefModule = localChatRefModule || await import("/buzzy/chat-image-reference-selection.mjs");
+          if (!checkbox.checked || revision !== localChatRefRevision) return;
+          localChatRefState = localChatRefModule.setTalkPngReferencesEnabled(
+            localChatRefModule.emptyTalkPngReferenceSelection(), true);
+          renderLocalChatReferences();
+        } catch (_) {
+          if (revision !== localChatRefRevision) return;
+          resetLocalChatReferences();
+          renderLocalChatReferences("Reference preview could not load.");
+        }
+      });
+      var candidate = document.getElementById("chatRefCandidate");
+      var add = document.getElementById("chatRefAdd");
+      candidate.addEventListener("change", function () { add.disabled = candidate.disabled || !candidate.value; });
+      add.addEventListener("click", function () {
+        if (!localChatRefState?.enabled) return;
+        var asset = localChatReferenceCards().get(Number(candidate.value));
+        var result = localChatRefModule.chooseTalkPngReference(localChatRefState, asset);
+        localChatRefState = result.state;
+        renderLocalChatReferences(result.ok ? "" : "That PNG could not be selected.");
+        (candidate.disabled ? document.getElementById("chatRefMetadata") : candidate).focus();
+      });
+      document.getElementById("chatRefMetadata").addEventListener("change", function (event) {
+        if (!localChatRefState?.enabled) return;
+        localChatRefState = localChatRefModule.setTalkPngReferenceMetadataChoice(
+          localChatRefState, event.currentTarget.value || null);
+      });
+    }
+    // End local reference preview.
+
     function clearChatImageFieldErrors() {
       document.getElementById("chatPngWidth").removeAttribute("aria-invalid");
       document.getElementById("chatPngHeight").removeAttribute("aria-invalid");
@@ -4929,6 +5063,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var pastedPaper = applyPng ? null : readThisBody(text);
       if (pastedPaper !== null) {
         input.value = "";
+        resetLocalChatReferences();
         if (!pastedPaper) {
           chatState.messages.push({ role: "user", content: text });
           chatState.messages.push({
@@ -4949,6 +5084,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       }
 
       input.value = "";
+      resetLocalChatReferences();
       const sentExecute = pendingExecute === true;
       pendingExecute = false;
       setChatMascot("08-thinking");
@@ -5220,6 +5356,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // Wire up chat events
+    wireLocalChatReferences();
     document.getElementById("chatSend").onclick = function () { sendChatMessage(true); };
     document.getElementById("chatPngEnabled").addEventListener("change", function () {
       pngSettingsRevision++;
