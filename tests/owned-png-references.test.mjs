@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { deflateSync } from "node:zlib";
+import { prepareOwnedPngReferences } from "../src/lib/buzzy/ownedPngReferences.ts";
+
+const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+function chunk(type, body) {
+  const bytes = Buffer.concat([Buffer.alloc(4), Buffer.from(type), body, Buffer.alloc(4)]);
+  bytes.writeUInt32BE(body.length);
+  let crc = 0xffffffff;
+  for (const value of bytes.subarray(4, -4)) {
+    crc ^= value;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  bytes.writeUInt32BE((crc ^ 0xffffffff) >>> 0, bytes.length - 4);
+  return bytes;
+}
+function png(pixel, extra = []) {
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(1, 0);
+  header.writeUInt32BE(1, 4);
+  header[8] = 8;
+  return Buffer.concat([
+    signature, chunk("IHDR", header), ...extra, chunk("IDAT", deflateSync(Buffer.from([0, pixel]))), chunk("IEND", Buffer.alloc(0))
+  ]);
+}
+const owner = "synthetic-owner";
+const a = png(17), b = png(18);
+const row = (id, body, overrides = {}) => ({ id, body, bytes: body.length, content_type: "image/png", owner, ...overrides });
+const unavailable = { ok: false, code: "references_unavailable" };
+const invalid = { ok: false, code: "invalid_reference_selection" };
+
+function fakeStore(rows, { bypassSqlGate = false } = {}) {
+  let calls = 0;
+  let bodiesReturned = 0;
+  return {
+    get calls() { return calls; },
+    get bodiesReturned() { return bodiesReturned; },
+    async query(sql, params) {
+      calls++;
+      assert.match(sql, /WHERE a\.user_id = \$1 AND a\.content_type = 'image\/png'/);
+      assert.match(sql, /a\.bytes BETWEEN 1 AND \$3/);
+      assert.match(sql, /octet_length\(a\.body\) = a\.bytes/);
+      assert.match(sql, /HAVING count\(\*\) = \(SELECT count\(\*\) FROM selected\) AND sum\(actual_bytes\) <= \$4/);
+      assert.match(sql, /a\.id = e\.id AND a\.user_id = \$1/);
+      assert.ok(!sql.includes(owner));
+      const [userId, selected, eachLimit, totalLimit] = params;
+      assert.equal(eachLimit, 6 * 1024 * 1024);
+      assert.equal(totalLimit, 16 * 1024 * 1024);
+      if (bypassSqlGate) return rows;
+      const ids = JSON.parse(selected);
+      const eligible = rows.filter((r) => ids.includes(r.id) && r.owner === userId
+        && r.content_type === "image/png" && r.bytes > 0 && r.bytes <= eachLimit && r.bytes === r.body.length);
+      if (eligible.length !== ids.length || eligible.reduce((n, r) => n + r.bytes, 0) > totalLimit) return [];
+      bodiesReturned += eligible.length;
+      return eligible;
+    }
+  };
+}
+
+test("only two explicitly selected synthetic PNGs serialize in selection order", async () => {
+  const store = fakeStore([row(1, a), row(2, b), row(3, png(19))]);
+  const result = await prepareOwnedPngReferences(store, owner, [2, 1]);
+  assert.deepEqual(result, { ok: true, referenceImages: [b, a].map((item) => "data:image/png;base64," + item.toString("base64")) });
+  assert.equal(store.calls, 1);
+  assert.equal(store.bodiesReturned, 2);
+});
+
+test("foreign and missing IDs both deny the full set and return no database bodies", async () => {
+  const store = fakeStore([row(1, a), row(2, b, { owner: "someone-else" })]);
+  assert.deepEqual(await prepareOwnedPngReferences(store, owner, [1, 2]), unavailable);
+  assert.deepEqual(await prepareOwnedPngReferences(store, owner, [1, 3]), unavailable);
+  assert.equal(store.bodiesReturned, 0);
+});
+
+test("malformed, absent and oversized selections fail before any lookup", async () => {
+  const store = fakeStore([]);
+  for (const ids of [undefined, null, [], [1, 1], ["1"], [0], [-1], [1.1], [Infinity],
+    [Number.MAX_SAFE_INTEGER + 1], [1, 2, 3, 4, 5], ["https://host.example/reference.png"]]) {
+    assert.deepEqual(await prepareOwnedPngReferences(store, owner, ids), invalid);
+  }
+  assert.deepEqual(await prepareOwnedPngReferences(store, "", [1]), invalid);
+  assert.equal(store.calls, 0);
+});
+
+test("storage metadata and actual length enforce individual and aggregate caps", async () => {
+  for (const rows of [
+    [row(1, a, { content_type: "image/svg+xml" })],
+    [row(1, a, { bytes: a.length - 1 })],
+    [row(1, Buffer.alloc(6 * 1024 * 1024 + 1))],
+    [1, 2, 3].map((id) => row(id, Buffer.alloc(6 * 1024 * 1024))),
+  ]) {
+    for (const bypassSqlGate of [false, true]) {
+      const store = fakeStore(rows, { bypassSqlGate });
+      assert.deepEqual(await prepareOwnedPngReferences(store, owner, rows.map((r) => r.id)), unavailable);
+      assert.equal(store.bodiesReturned, 0);
+    }
+  }
+});
+
+test("forged, truncated, corrupted, animated and non-PNG image bytes never serialize", async () => {
+  const changed = Buffer.from(a);
+  changed[42] ^= 1;
+  for (const body of [Buffer.from("<svg/>"), a.subarray(0, 33), changed,
+    png(14, [chunk("acTL", Buffer.alloc(8))]), Buffer.concat([a, Buffer.from([0])])]) {
+    const store = fakeStore([row(1, a), row(2, body)]);
+    assert.deepEqual(await prepareOwnedPngReferences(store, owner, [1, 2]), unavailable);
+  }
+});
+
+test("unexpected or repeated result IDs cannot substitute for a selected row", async () => {
+  for (const rows of [[row(1, a), row(1, a)], [row(1, a), row(4, b)]]) {
+    assert.deepEqual(await prepareOwnedPngReferences(fakeStore(rows, { bypassSqlGate: true }), owner, [1, 2]), unavailable);
+  }
+});
