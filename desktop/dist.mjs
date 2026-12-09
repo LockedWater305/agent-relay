@@ -183,8 +183,16 @@ function stageRuntimeScripts() {
     for (const m of src.matchAll(/(?:\bfrom\s+|\bimport\s*\(\s*|\brequire\s*\(\s*)["'](\.{1,2}\/[^"']*)["']/g)) {
       const spec = m[1];
       const resolved = posix.normalize(posix.join(posix.dirname(rel), spec));
-      if (resolved.startsWith("..")) continue;
-      if (existsSync(join(ROOT, resolved))) queue.push(resolved);
+      if (resolved === ".." || resolved.startsWith("../")) {
+        throw new Error(`runtime script import escapes the staged runtime: ${rel} imports ${spec}`);
+      }
+      // These are literal relative module imports. A missing target is a
+      // packaging failure, not an optional dependency to omit.
+      const stat = statSync(join(ROOT, resolved), { throwIfNoEntry: false });
+      if (!stat?.isFile()) {
+        throw new Error(`runtime script import is missing: ${rel} imports ${spec} (expected ${resolved})`);
+      }
+      queue.push(resolved);
     }
   }
 
