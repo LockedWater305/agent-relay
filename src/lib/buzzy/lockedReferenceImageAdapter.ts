@@ -21,7 +21,8 @@ async function boundProviderResponse(response: Response, cap: number): Promise<R
       cancel();
       return null;
     }
-    const chunks: Uint8Array[] = [];
+    // Do not retain an unbounded array of tiny chunks.
+    let buffer = Buffer.alloc(0);
     let size = 0;
     while (true) {
       const { value, done } = await reader.read();
@@ -30,10 +31,16 @@ async function boundProviderResponse(response: Response, cap: number): Promise<R
         cancel();
         return null;
       }
-      size += value.byteLength;
-      chunks.push(value);
+      const nextSize = size + value.byteLength;
+      if (nextSize > buffer.length) {
+        const grown = Buffer.allocUnsafe(Math.min(cap, Math.max(nextSize, buffer.length * 2, 16 * 1024)));
+        grown.set(buffer.subarray(0, size));
+        buffer = grown;
+      }
+      buffer.set(value, size);
+      size = nextSize;
     }
-    return new Response(Buffer.concat(chunks, size), { status: response.status });
+    return new Response(buffer.subarray(0, size), { status: response.status });
   } catch {
     cancel();
     return null;
