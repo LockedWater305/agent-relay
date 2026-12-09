@@ -2473,6 +2473,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       "</div>";
     }
 
+    let currentSourceReceiptReply = null;
+    let currentSourceReceipts = null;
+
+    function renderSourceReceiptStatus(container, entries) {
+      if (!Array.isArray(entries)) return;
+      const items = document.createElement("ul");
+      items.setAttribute("aria-label", "Source activity for this reply");
+      for (const entry of entries.slice(0, 20)) {
+        if (!entry || typeof entry.host !== "string" || entry.host.length > 253 ||
+            !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/.test(entry.host)) continue;
+        const label = entry.status === "opened" ? "HTTP response read" :
+          entry.status === "search-lead" ? "Search result only" : null;
+        if (!label) continue;
+        const item = document.createElement("li");
+        item.textContent = label + ": " + entry.host;
+        items.appendChild(item);
+      }
+      if (items.childElementCount) container.appendChild(items);
+    }
+
     function renderChatMessages() {
       const container = document.getElementById("chatMessages");
       // Newest first, but each exchange still reads question-then-answer:
@@ -2499,10 +2519,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (m.asset && m.asset.url) {
           bubble += renderMediaCard(m.asset);
         }
+        if (m === currentSourceReceiptReply && currentSourceReceipts && m.role === "assistant") {
+          bubble += '<div data-current-source-receipts></div>';
+        }
         if (m.timings) bubble += renderWhatHappened(m);
         return bubble;
       }).join("");
       container.innerHTML = html;
+      if (currentSourceReceipts) {
+        const receiptContainer = container.querySelector("[data-current-source-receipts]");
+        if (receiptContainer) renderSourceReceiptStatus(receiptContainer, currentSourceReceipts);
+      }
       // BZ-F011: expert handoff suggestion (never an auto-switch). Re-appended
       // after every render because this container is rebuilt from state.
       if (chatState.expertSuggestion && !chatState.expert) {
@@ -4954,6 +4981,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       setChatMascot("08-thinking");
 
       // Add user message
+      currentSourceReceiptReply = null;
+      currentSourceReceipts = null;
       chatState.messages.push({ role: "user", content: text });
       renderChatMessages();
 
@@ -5111,7 +5140,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 
         // Add assistant reply. A turn that produced a file carries the file
         // descriptor with it so the chat renders the link inline.
-        chatState.messages.push({
+        const assistantReply = {
           role: "assistant",
           content: data.reply,
           document: data.document || null,
@@ -5120,7 +5149,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           artifacts: data.artifacts || null,
           timings: data.timings || null,
           tools: data.tools || null,
-        });
+        };
+        currentSourceReceiptReply = assistantReply;
+        currentSourceReceipts = Array.isArray(data.sourceReceipts) ? data.sourceReceipts : null;
+        chatState.messages.push(assistantReply);
 
         // Update slots if present
         if (data.slots) {
