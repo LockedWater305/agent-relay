@@ -1,9 +1,13 @@
 // Offline prototype only. Run: node --test scripts/test-pglite-delivery-ledger.mjs
 // A single embedded engine serializes SQL; this does not prove multiple process
-// contention, live Slack delivery, durable filesystem recovery, or scheduler wiring.
+// contention, live Slack delivery, power-loss recovery, genuinely independent PostgreSQL sessions, or scheduler wiring.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 
 const route = { workspace: "TFAKE", channel: "CFAKE", thread: "1000.000001" };
@@ -131,4 +135,76 @@ test("snapshot/reopen after claim but before uncertain-state write still refuses
     await markUncertain(restarted, intent);
     assert.equal((await claim(restarted, intent, approved(intent), body)).kind, "reconcile_only");
   } finally { await restarted.close(); }
+});
+
+
+// Each worker imports the installed package, runs the same production-shaped
+// fixture functions, and gets only its synthetic fixture and temporary path.
+function diskWorker(dbDir, work, expectedStatus = 0) {
+  const helperNames = { openLedger, claim, markUncertain, recordConfirmed };
+  const helperSource = Object.values(helperNames).map((fn) => fn.toString()).join("\n");
+  const variables = [
+    `const sha = ${sha.toString()};`,
+    `const intent = Object.freeze(${JSON.stringify(intent)});`,
+    `const body = Buffer.from(${JSON.stringify(body.toString("base64"))},"base64");`,
+    `const fingerprint = ${fingerprint.toString()};`,
+    `const approved = ${approved.toString()};`,
+    `const exact = ${exact.toString()};`,
+    `const providerReceipt = ${providerReceipt.toString()};`,
+  ].join("\n");
+  const packageUrl = import.meta.resolve("@electric-sql/pglite");
+  const source = `import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+const { PGlite } = await import(${JSON.stringify(packageUrl)});
+${variables}
+${helperSource}
+const db = await openLedger({ dataDir: process.argv[1] });
+try { ${work} } finally { await db.close(); }`;
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", source, dbDir], {
+    cwd: process.cwd(), encoding: "utf8", timeout: 30_000,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.signal, null);
+  assert.equal(child.status, expectedStatus, child.stderr + child.stdout);
+}
+
+function withDisposableDb(run) {
+  const dir = mkdtempSync(join(tmpdir(), "beezilla-receipt-ledger-"));
+  try { run(join(dir, "database")); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("disk reopen in separate Node processes preserves uncertainty and exact confirmation", () => {
+  withDisposableDb((dir) => {
+    diskWorker(dir, `
+      assert.equal((await claim(db, intent, approved(intent), body)).kind, "send");
+      await markUncertain(db, intent);
+    `);
+    diskWorker(dir, `
+      assert.equal((await claim(db, intent, approved(intent), body)).kind, "reconcile_only");
+      assert.equal(await recordConfirmed(db, intent,
+        { ...providerReceipt(intent), thread: "wrong-thread" }), false);
+      assert.equal((await claim(db, intent, approved(intent), body)).kind, "reconcile_only");
+      assert.equal(await recordConfirmed(db, intent, providerReceipt(intent)), true);
+    `);
+    diskWorker(dir, `
+      assert.deepEqual(await claim(db, intent, approved(intent), body),
+        { kind: "confirmed", messageId: "1001.000001", fileId: "FFAKE" });
+    `);
+  });
+});
+
+test("disk reopen after immediate worker exit blocks a second send", () => {
+  withDisposableDb((dir) => {
+    diskWorker(dir, `
+      assert.equal((await claim(db, intent, approved(intent), body)).kind, "send");
+      // Deliberately bypass finally/db.close after the awaited SQL claim.
+      process.exit(42);
+    `, 42);
+    diskWorker(dir, `
+      assert.equal((await claim(db, intent, approved(intent), body)).kind, "pending");
+      await markUncertain(db, intent);
+      assert.equal((await claim(db, intent, approved(intent), body)).kind, "reconcile_only");
+    `);
+  });
 });
