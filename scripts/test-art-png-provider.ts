@@ -68,8 +68,14 @@ try {
   assert.equal(result.ok, false);
   assert.equal(result.code, "invalid_png");
 
-  payload = short;
+  payload = fixture.subarray(0, 33);
   mime = "image/png";
+  result = await generateImage("CRC-valid IHDR without image data", opts);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "invalid_png");
+  assert.equal(result.bytes, undefined);
+
+  payload = short;
   result = await generateImage("default behavior unchanged");
   assert.equal(result.ok, true);
   assert.deepEqual(result.bytes, short);
@@ -77,8 +83,8 @@ try {
   result = await generateImage("invalid constraints", { minimumPngDimensions: { width: NaN, height: 941 } });
   assert.equal(result.ok, false);
   assert.equal(result.code, "invalid_image_constraints");
-  assert.equal(calls, 5); // Invalid constraints are rejected before calling the provider.
-  console.log("6 fake-provider cases passed");
+  assert.equal(calls, 6); // Invalid constraints are rejected before calling the provider.
+  console.log("7 fake-provider cases passed");
 } finally {
   globalThis.fetch = realFetch;
   if (key === undefined) delete process.env.BZ_CHAT_KEY; else process.env.BZ_CHAT_KEY = key;
