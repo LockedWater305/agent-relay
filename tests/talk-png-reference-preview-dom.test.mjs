@@ -125,7 +125,55 @@ test("confirmed Talk transitions invalidate local reference scope; upload comple
   assert.match(talk, /function newChatNow\(\) \{\s+changeLocalChatReferenceScope\(\);/);
   assert.match(talk, /changeLocalChatReferenceScope\(\);\s+chatState\.sessionId = s\.id;/);
   assert.match(talk, /if \(\(chatState\.boundCompanyId \|\| null\) !== id\) changeLocalChatReferenceScope\(\);/);
-  assert.match(talk, /confirmLocalChatReferenceAccount\(user\);\s+if \(!user\)/);
+  assert.match(talk, /if \(user\) confirmLocalChatReferenceAccount\(user\);\s+if \(!user\)/);
   assert.match(talk, /function submitMedia\(file\) \{\s+var referenceScope = localChatRefScope;/);
-  assert.match(talk, /if \(referenceScope !== localChatRefScope\) return;[\s\S]*?localChatRefUploads\.add\(card\);/);
+  assert.match(talk, /if \(!res \|\| referenceScope !== localChatRefScope\) return;[\s\S]*?localChatRefUploads\.add\(card\);/);
+});
+
+test("actual Talk upload and sessions-list 401 handlers clear current preview but ignore stale responses", async () => {
+  const upload = talk.match(/function submitMedia\([\s\S]+?(?=function renderMediaCard)/)[0];
+  const list = talk.match(/async function loadSessions\([\s\S]+?(?=async function openSession)/)[0];
+  for (const action of ["upload", "sessions"]) for (const stale of [false, true]) {
+    const elements = Object.fromEntries(
+      [...talk.matchAll(/id="(chatRef[^"]+)"/g)].map(([, id]) => [id, new Element()])
+    );
+    elements.sessionsList = new Element();
+    const document = { getElementById: (id) => elements[id], createElement: (tag) => new Element(tag) };
+    let respond;
+    const fakeFetch = () => new Promise((resolve) => { respond = resolve; });
+    const errors = [];
+    const state = { messages: [] };
+    const launch = new Function("document", "chatState", "selection", "fetch", "window",
+      "SESSIONS_BASE", "renderChatMessages", "sessionsError",
+      source.replace('await import("/buzzy/chat-image-reference-selection.mjs")', 'await Promise.resolve(selection)')
+        + upload + list
+        + "wireLocalChatReferences(); return { submitMedia, loadSessions, changeLocalChatReferenceScope, register: (card) => localChatRefUploads.add(card) };"
+    );
+    const mounted = launch(document, state, selection, fakeFetch, {}, "/api/fake", () => {}, (error) => errors.push(error));
+    async function select(id, name) {
+      const asset = { id, name, type: "image/png", url: "/api/buzzy/assets/" + id };
+      state.messages.push({ asset });
+      mounted.register(asset);
+      elements.chatRefEnabled.checked = true;
+      await elements.chatRefEnabled.emit("change");
+      elements.chatRefCandidate.value = String(id);
+      elements.chatRefCandidate.emit("change");
+      elements.chatRefAdd.emit("click");
+      elements.chatRefMetadata.value = "preserve";
+      elements.chatRefMetadata.emit("change");
+    }
+    await select(4, "old.png");
+    const pending = action === "upload"
+      ? mounted.submitMedia({ name: "synthetic.png", type: "image/png" }) : mounted.loadSessions();
+    if (stale) {
+      mounted.changeLocalChatReferenceScope();
+      await select(8, "new.png");
+    }
+    respond({ status: 401, ok: false, json: () => { throw Error("401 body is not needed"); } });
+    await pending;
+    assert.equal(elements.chatRefFields.hidden, !stale);
+    assert.equal(elements.chatRefMetadata.value, stale ? "preserve" : "");
+    assert.deepEqual(elements.chatRefList.children.map((li) => li.children[0].textContent), stale ? ["new.png"] : []);
+    assert.equal(errors.length, action === "sessions" && !stale ? 1 : 0);
+  }
 });
