@@ -28,7 +28,7 @@
  */
 
 import { defineEventHandler, getMethod, getHeader, setResponseHeader, setResponseStatus } from "h3";
-import { chatLoop } from "./server";
+import { chatLoop, resolveChatImagePlan } from "./server";
 import type { VoiceHandlers } from "./voice";
 import { summarizeSessionNow } from "./sessions";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
@@ -998,9 +998,26 @@ export default defineEventHandler(async (event) => {
     const sessionId: string | null = typeof body.sessionId === "string" ? body.sessionId : null;
     const message: string = typeof body.message === "string" ? body.message : "";
     const model: string | undefined = typeof body.model === "string" ? body.model : undefined;
-    const attemptId: string | null = typeof body.attemptId === "string" && body.attemptId.trim()
+    const clientAttemptId: string | null = typeof body.attemptId === "string" && body.attemptId.trim()
       ? body.attemptId.trim().slice(0, 80)
       : null;
+    const imagePlan = body.imageRequirements === undefined ? null : resolveChatImagePlan(message, body.imageRequirements);
+    if (imagePlan && !imagePlan.ok) {
+      setResponseStatus(event, 400);
+      return { ok: false, error: imagePlan.error, code: "invalid_image_requirements" };
+    }
+    const minimum = imagePlan?.ok ? imagePlan.minimum : undefined;
+    const imageRequirements = minimum
+      ? { format: "png" as const, minimumWidth: minimum.width, minimumHeight: minimum.height }
+      : undefined;
+    if (imageRequirements && !message.trim()) {
+      setResponseStatus(event, 400);
+      return { ok: false, error: "message is required", code: "bad_request" };
+    }
+    // Reuse an attempt only for the same strict constraint. Legacy keys are unchanged.
+    const attemptId = clientAttemptId && minimum
+      ? "png:" + createHash("sha256").update(JSON.stringify([clientAttemptId, minimum.width, minimum.height])).digest("hex")
+      : clientAttemptId;
     const jobContext = typeof body.jobContext === "object" && body.jobContext !== null ? body.jobContext as Record<string, unknown> : undefined;
     // UI mode: "work" steers toward a work effort, "chat" is ordinary
     // conversation. Unknown values fall back to chat inside chatLoop.
@@ -1140,6 +1157,7 @@ export default defineEventHandler(async (event) => {
         message,
         model,
         attemptId,
+        ...(imageRequirements ? { imageRequirements } : {}),
         jobContext,
         mode,
         execute,
