@@ -11,6 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { getSql } from "@/lib/db";
+import { checkPngDimensions } from "./pngDimensions";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
 const BASE_URL = env("BZ_CHAT_BASE_URL") || "https://inference-api.nousresearch.com/v1";
@@ -35,9 +36,21 @@ export interface ArtResult {
   model?: string;
 }
 
+export interface ArtOptions {
+  referenceImages?: string[];
+  /** Require a PNG response at these native pixel minima; does not resize or re-encode. */
+  minimumPngDimensions?: { width: number; height: number };
+}
+
 /** Turn a board or a prompt into one image. */
-export async function generateImage(prompt: string, opts?: { referenceImages?: string[] }): Promise<ArtResult> {
+export async function generateImage(prompt: string, opts?: ArtOptions): Promise<ArtResult> {
   const started = Date.now();
+  const minimum = opts?.minimumPngDimensions;
+  if (minimum && [minimum.width, minimum.height].some(
+    (value) => !Number.isInteger(value) || value < 1 || value > 0x7fffffff,
+  )) {
+    return { ok: false, code: "invalid_image_constraints", error: "PNG dimensions must be positive integers", ms: Date.now() - started };
+  }
   if (!API_KEY) return { ok: false, code: "not_configured", error: "BZ_CHAT_KEY is not set" };
 
   // Board references arrive as data URLs; the provider accepts them inline, so the
@@ -95,6 +108,18 @@ export async function generateImage(prompt: string, opts?: { referenceImages?: s
   const bytes = Buffer.from(m[2]!, "base64");
   if (!bytes.byteLength) {
     return { ok: false, code: "no_image", error: "decoded image was empty", ms: Date.now() - started };
+  }
+  if (minimum) {
+    if (m[1]!.toLowerCase() !== "image/png") {
+      return { ok: false, code: "invalid_png", error: "the provider did not return a PNG", ms: Date.now() - started };
+    }
+    const checked = checkPngDimensions(bytes, minimum);
+    if (!checked.ok) {
+      const error = checked.code === "image_too_small"
+        ? `the provider returned ${checked.width}×${checked.height}; this image requires at least ${minimum.width}×${minimum.height} native pixels`
+        : "the provider returned an invalid PNG header";
+      return { ok: false, code: checked.code, error, ms: Date.now() - started };
+    }
   }
   return { ok: true, bytes, contentType: m[1]!, ms: Date.now() - started, model: IMAGE_MODEL };
 }
