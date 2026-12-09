@@ -14,7 +14,7 @@ import vm from "node:vm";
 const root = new URL("../", import.meta.url);
 const source = stripTypeScriptTypes(await readFile(new URL(process.env.BZ_RESEARCH_SERVER ?? "src/lib/buzzy/server.ts", root), "utf8"), { mode: "transform" });
 const real = new Map([["./server", source]]);
-for (const name of ["modelPrefs", "toolRegistry", "voiceTools"]) {
+for (const name of ["modelPrefs", "toolRegistry", "voiceTools", "source-receipts"]) {
   real.set("./" + name, stripTypeScriptTypes(await readFile(new URL("src/lib/buzzy/" + name + ".ts", root), "utf8")));
 }
 const pure = {};
@@ -62,7 +62,7 @@ async function harness(config = {}) {
   const schema = name => ({ type: "function", function: { name } });
   const syntheticPage = async () => {
     calls.push({ kind: "read_web_page" });
-    return { ok: true, finalUrl: "https://fixture.example.invalid/", text: "The page reports 17 visits.", chars: 27, path: "browser" };
+    return { ok: true, finalUrl: "https://fixture.example.invalid/", text: "The page reports 17 visits.", chars: 27, path: "browser", ...config.page };
   };
   const deps = {
     ...pure,
@@ -99,7 +99,7 @@ async function harness(config = {}) {
     },
     "./search": {
       WEB_SEARCH_TOOL: schema("web_search"), searchAvailable: () => true,
-      webSearch: async () => { calls.push({ kind: "web_search" }); return { ok: true, results: [{url:"https://fixture.example.invalid/", title:"Fixture lead", snippet:"Not confirmed"}] }; },
+      webSearch: async () => { calls.push({ kind: "web_search" }); return { ok: true, results: config.searchHits ?? [{url:"https://fixture.example.invalid/", title:"Fixture lead", snippet:"Not confirmed"}] }; },
     },
     "./webpage": { READ_WEB_PAGE_TOOL: schema("read_web_page"), readWebPage: syntheticPage },
     "./playbooks": { playbookGuidance: () => "", playbookChecks: () => [] },
@@ -119,6 +119,7 @@ async function harness(config = {}) {
     },
   };
   const context = vm.createContext({
+    URL,
     process: { env: { BZ_EXTRACT_MODEL: "cloud-fast-model" } },
     console: { log() {}, warn() {}, error() {} },
     // Extraction resolves immediately in these tests; do not hold the test
@@ -181,3 +182,84 @@ test("Talk chatLoop can read exactly a searched source before synthesizing",asyn
  assert.deepEqual(toolEvents.map(x=>[x.tool,x.path]),[["web_search","search"],["read_web_page","browser"]]);
  assert.match(result.reply,/17 visits/);
 });
+
+test("public source receipts come only from this turn's guarded reads and search results",async()=>{
+  const opened = "https://public-fixture.com/public/notice";
+  const lead = "https://public-fixture.org/lead";
+  const invented = "https://public-fixture.net/invented";
+  const unsafe = [
+    "https://public-fixture.com/document?signature=sensitive",
+    "https://public-fixture.com/document#token=sensitive",
+    "https://user:secret@example.com/document",
+    "http://127.0.0.1/admin",
+    "https://dashboard.example.internal/department",
+    "https://public-fixture.com/private/document",
+    "https://public-fixture.com/reset/opaque",
+  ];
+  const {result,toolEvents} = await harness({localOnly:false,searchHits:[opened,lead,...unsafe].map(url=>({url,title:"Synthetic result",snippet:"Unverified"})),page:{path:"http",finalUrl:opened},replies:[
+    {toolCalls:[tool("web_search",{query:"synthetic trail"})]},
+    {toolCalls:[tool("read_web_page",{url:opened})]},
+    {content:"The page reports 17 visits. Here are links: "+opened+" and "+invented},
+  ],request:{message:"Could you explain the trail?"}});
+  assert.equal(result.ok,true,result.error);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.sourceReceipts)),[
+    {url:opened,status:"opened"},{url:lead,status:"search-lead"},
+  ]);
+  assert.ok(result.reply.includes(invented),"model prose is unchanged, separate from the trusted receipts");
+  assert.ok(result.tools.every(entry=>!Object.hasOwn(entry,"sourceEvidence")));
+  assert.ok(toolEvents.every(event=>!Object.hasOwn(event,"sourceEvidence") && !Object.hasOwn(event,"url")));
+});
+
+test("managed browser fallback is not promoted without a public destination receipt",async()=>{
+  const lead = "https://public-fixture.org/lead";
+  const {result} = await harness({localOnly:false,searchHits:[{url:lead,title:"Synthetic",snippet:"Unverified"}],page:{path:"browser",finalUrl:lead},replies:[
+    {toolCalls:[tool("web_search",{query:"synthetic trail"})]},
+    {toolCalls:[tool("read_web_page",{url:lead})]},
+    {content:"The page reports 17 visits."},
+  ],request:{message:"Could you explain the trail?"}});
+  assert.equal(result.ok,true,result.error);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.sourceReceipts)),[{url:lead,status:"search-lead"}]);
+});
+
+test("a successful read of a query-bearing link produces no public receipt",async()=>{
+  const link="https://public-fixture.com/notice?credential=sensitive";
+  const {result,toolEvents}=await harness({localOnly:false,page:{path:"http",finalUrl:link},replies:[
+    {toolCalls:[tool("read_web_page",{url:link})]},
+    {content:"The page reports 17 visits."},
+  ],request:{message:"Could you explain the trail?"}});
+  assert.equal(result.ok,true,result.error);
+  assert.equal(result.sourceReceipts,undefined);
+  assert.deepEqual(toolEvents.map(row=>[row.tool,row.ok]),[["read_web_page",true]]);
+  assert.doesNotMatch(JSON.stringify(toolEvents),/credential|sensitive/);
+});
+
+test("a clean-looking owner-provided path is not a public source receipt", async () => {
+  const link = "https://public-fixture.com/workspaces/team-a/draft-17";
+  const {result,toolEvents} = await harness({localOnly:false,page:{path:"http",finalUrl:link},replies:[
+    {toolCalls:[tool("read_web_page",{url:link})]},
+    {content:"The page reports 17 visits."},
+  ],request:{message:"Could you explain this page? "+link}});
+  assert.equal(result.ok,true,result.error);
+  assert.equal(result.sourceReceipts,undefined);
+  assert.ok(toolEvents.some(event=>event.tool==="read_web_page" && event.ok));
+});
+
+for (const attestFinal of [false,true]) {
+  test(`guarded redirect ${attestFinal ? "promotes only separately searched final" : "does not expose unmatched final"}`, async () => {
+    const lead = "https://public-fixture.com/start";
+    const final = "https://public-fixture.com/workspaces/team-a/draft-17";
+    const {result,toolEvents} = await harness({localOnly:false,
+      searchHits:(attestFinal?[lead,final]:[lead]).map(url=>({url,title:"Synthetic source",snippet:"Search evidence only"})),
+      page:{path:"http",finalUrl:final},replies:[
+        {toolCalls:[tool("web_search",{query:"synthetic trail"})]},
+        {toolCalls:[tool("read_web_page",{url:lead})]},
+        {content:"The page reports 17 visits."},
+      ],request:{message:"Could you explain the trail?"}});
+    assert.equal(result.ok,true,result.error);
+    assert.deepEqual(toolEvents.map(event=>[event.tool,event.ok]),[["web_search",true],["read_web_page",true]]);
+    assert.deepEqual(JSON.parse(JSON.stringify(result.sourceReceipts)),[
+      {url:lead,status:"search-lead"},
+      ...(attestFinal?[{url:final,status:"opened"}]:[]),
+    ]);
+  });
+}
