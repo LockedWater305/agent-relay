@@ -179,6 +179,50 @@ export interface KnowledgeScope {
   sessionId: string | null;
 }
 
+/**
+ * Resolve the active knowledge context from owned database rows. Raw routing
+ * hints are never authoritative, and the model cannot choose this scope.
+ */
+export async function resolveKnowledgeScope(
+  sql: any,
+  userId: string,
+  requestedJobId: string | null,
+  requestedSessionId: string | null,
+): Promise<KnowledgeScope | null> {
+  let session: { id: string; job_id: string | null; company_id: string | null } | undefined;
+  if (requestedSessionId) {
+    [session] = await sql`
+      SELECT id, job_id, company_id FROM buzzy_sessions
+      WHERE user_id = ${userId} AND id = ${requestedSessionId} LIMIT 1
+    `;
+    if (!session || (requestedJobId && requestedJobId !== session.job_id)) return null;
+  }
+
+  const jobId = session ? session.job_id : requestedJobId;
+  let job: { id: string; company_id: string | null } | undefined;
+  if (jobId) {
+    [job] = await sql`
+      SELECT id, company_id FROM buzzy_jobs
+      WHERE user_id = ${userId} AND id = ${jobId} LIMIT 1
+    `;
+    if (!job || (job.company_id && session?.company_id && job.company_id !== session.company_id)) return null;
+  }
+  if (!job && !session) return null;
+
+  const candidateCompanyId = job?.company_id ?? session?.company_id ?? null;
+  let companyId: string | null = null;
+  if (candidateCompanyId) {
+    const [company] = await sql`
+      SELECT id FROM buzzy_companies
+      WHERE user_id = ${userId} AND id = ${candidateCompanyId} LIMIT 1
+    `;
+    if (!company) return null;
+    companyId = company.id;
+  }
+
+  return { jobId: job?.id ?? null, sessionId: session?.id ?? null, companyId };
+}
+
 /** Scoped retrieval for a resolved company/job or an independent Talk session. */
 export async function searchScopedKnowledge(
   sql: any,
