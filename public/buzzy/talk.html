@@ -1434,7 +1434,7 @@
                 <p id="chatRefNotice" class="muted">Local preview only. Sending references to an external image provider is not available. Send won't include these files.</p>
                 <label><input id="chatRefEnabled" type="checkbox" autocomplete="off" aria-controls="chatRefFields" aria-describedby="chatRefNotice"> Preview references for this turn</label>
                 <fieldset id="chatRefFields" aria-label="Local PNG reference preview" hidden disabled>
-                  <label for="chatRefCandidate">PNG uploaded in this conversation</label>
+                  <label for="chatRefCandidate">PNG from a currently visible upload card</label>
                   <select id="chatRefCandidate"></select>
                   <button type="button" id="chatRefAdd">Add to preview</button>
                   <ol id="chatRefList"></ol>
@@ -2287,6 +2287,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
      * it plays or shows, and it can be downloaded.
      */
     function submitMedia(file) {
+      var referenceScope = localChatRefScope;
       var label = file.name || "file";
       chatState.messages.push({ role: "user", content: "Added " + label });
       renderChatMessages();
@@ -2301,20 +2302,20 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       })
         .then(function (r) { return r.json().then(function (j) { return { s: r.status, j: j || {} }; }); })
         .then(function (res) {
+          if (referenceScope !== localChatRefScope) return;
           if (!res.j.ok) {
             chatState.messages.push({ role: "assistant", content: "That file did not upload: " + (res.j.error || ("HTTP " + res.s)) });
             renderChatMessages();
             return;
           }
-          chatState.messages.push({
-            role: "assistant",
-            content: res.j.duplicate ? "Already here — same file." : "Saved.",
-            asset: { id: res.j.id, url: "/api/buzzy/assets/" + res.j.id, name: label, bytes: res.j.bytes || file.size, type: file.type || "" }
-          });
+          var card = { id: res.j.id, url: "/api/buzzy/assets/" + res.j.id, name: label, bytes: res.j.bytes || file.size, type: file.type || "" };
+          localChatRefUploads.add(card);
+          chatState.messages.push({ role: "assistant", content: res.j.duplicate ? "Already here — same file." : "Saved.", asset: card });
           renderChatMessages();
           renderLocalChatReferences();
         })
         .catch(function () {
+          if (referenceScope !== localChatRefScope) return;
           chatState.messages.push({ role: "assistant", content: "Couldn't upload that file — check the connection." });
           renderChatMessages();
         });
@@ -4353,6 +4354,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         const data = await r.json();
         const msgs = (data.messages || []).map((m) => ({ role: m.role, content: m.content }));
         if (msgs.length >= 2) {
+          changeLocalChatReferenceScope();
           chatState.messages = msgs;
           // BZ-F004: restore the structured Decisions captured so far — the
           // box must show server state on reopen, not wait for the next turn.
@@ -4475,7 +4477,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       chatState.slots = {};
       chatState.messages = [];
       chatState.paper = null;
-      resetLocalChatReferences();
+      changeLocalChatReferenceScope();
       resetDraftGate();
       try { history.replaceState(null, "", window.location.pathname); } catch (_) {}
       updateChrome();
@@ -4487,6 +4489,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function newChatNow() {
+      changeLocalChatReferenceScope();
       resetContextMeter();
       chatState.sessionId = null;
       chatState.jobId = null;
@@ -4873,11 +4876,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var localChatRefModule;
     var localChatRefState;
     var localChatRefRevision = 0;
+    var localChatRefScope = 0;
+    var localChatRefUploads = new WeakSet();
+    var localChatRefAccount;
+    function changeLocalChatReferenceScope() {
+      localChatRefScope++;
+      localChatRefUploads = new WeakSet();
+      resetLocalChatReferences();
+    }
+    function confirmLocalChatReferenceAccount(user) {
+      var id = user && typeof user.id === "string" ? user.id : null;
+      if (id !== localChatRefAccount) {
+        localChatRefAccount = id;
+        changeLocalChatReferenceScope();
+      }
+    }
     function localChatReferenceCards() {
       var cards = new Map();
       chatState.messages.forEach(function (message) {
         var asset = message.asset;
-        if (asset && asset.type === "image/png" && Number.isSafeInteger(asset.id) && asset.id > 0
+        if (asset && localChatRefUploads.has(asset) && asset.type === "image/png" && Number.isSafeInteger(asset.id) && asset.id > 0
             && asset.url === "/api/buzzy/assets/" + asset.id) {
           cards.set(asset.id, { id: asset.id, contentType: asset.type, name: String(asset.name || "PNG file").slice(0, 160) });
         }
@@ -4904,7 +4922,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var count = localChatRefState.assetIds.length;
       var prompt = document.createElement("option");
       prompt.value = "";
-      prompt.textContent = cards.size ? "Select an uploaded PNG" : "No eligible PNGs in this conversation";
+      prompt.textContent = cards.size ? "Select an uploaded PNG" : "No eligible visible PNG upload cards";
       candidate.appendChild(prompt);
       cards.forEach(function (card) {
         if (localChatRefState.assetIds.includes(card.id)) return;
@@ -4953,14 +4971,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
         var revision = ++localChatRefRevision;
+        var scope = localChatRefScope;
         try {
           localChatRefModule = localChatRefModule || await import("/buzzy/chat-image-reference-selection.mjs");
-          if (!checkbox.checked || revision !== localChatRefRevision) return;
+          if (!checkbox.checked || revision !== localChatRefRevision || scope !== localChatRefScope) return;
           localChatRefState = localChatRefModule.setTalkPngReferencesEnabled(
             localChatRefModule.emptyTalkPngReferenceSelection(), true);
           renderLocalChatReferences();
         } catch (_) {
-          if (revision !== localChatRefRevision) return;
+          if (revision !== localChatRefRevision || scope !== localChatRefScope) return;
           resetLocalChatReferences();
           renderLocalChatReferences("Reference preview could not load.");
         }
@@ -5337,6 +5356,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (session) {
           var user = session && session.user;
+          confirmLocalChatReferenceAccount(user);
           if (!user) {
             chatState._signedOut = true;
             document.getElementById("chatInput").disabled = true;
@@ -5349,6 +5369,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         })
         .catch(function () {
           // assume signed out
+          confirmLocalChatReferenceAccount(null);
           chatState._signedOut = true;
           document.getElementById("chatInput").disabled = true;
           document.getElementById("chatSend").disabled = true;
@@ -5564,12 +5585,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         const r = await fetch("/api/buzzy/transcript?sessionId=" + encodeURIComponent(s.id), {
           credentials: "same-origin",
         });
-        if (r.status === 401) { sessionsError("signed_out"); return; }
+        if (r.status === 401) {
+          confirmLocalChatReferenceAccount(null);
+          sessionsError("signed_out");
+          return;
+        }
         if (!r.ok) { sessionsError("Couldn't open that session."); return; }
         const data = await r.json();
         const msgs = (data.messages || []).map(function (m) {
           return { role: m.role, content: m.content };
         });
+        changeLocalChatReferenceScope();
         chatState.sessionId = s.id;
         chatState.boundCompanyId = s.companyId || chatState.boundCompanyId;
         chatState.messages = msgs;
@@ -5643,6 +5669,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return r.json();
       }).then(function (data) {
         const s = data.session;
+        changeLocalChatReferenceScope();
         chatState = {
           jobId: chatState.jobId, // keep job-scoped behavior when a job is present
           sessionId: s ? s.id : null,
@@ -5701,6 +5728,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (briefCo) briefCo.textContent = name ? "For " + name : "";
       if (line) line.textContent = co && co.oneLiner ? co.oneLiner : "";
       var id = co ? co.id : null;
+      if ((chatState.boundCompanyId || null) !== id) changeLocalChatReferenceScope();
       if (chatState.boundCompanyId && id && chatState.boundCompanyId !== id) {
         chatState.boundCompanyId = id;
         chatState.sessionId = null;
