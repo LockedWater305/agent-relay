@@ -14,7 +14,7 @@
  *   <install>/resources/app/            .output/ scripts/ bin/ package.json node_modules/
  */
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -100,20 +100,24 @@ function stage() {
   // route, so check for them here rather than after install.
   const libs = join(APP, ".output", "server", "_libs");
   const pgliteSrc = join(APP, "node_modules", "@electric-sql", "pglite", "dist");
-  // Ship the payloads instead of letting the launcher copy them on first start:
-  // that restore WRITES into the install folder, which a per-machine NSIS install
-  // cannot do, and a read-only install must not need to write to start.
-  for (const f of ["pglite.data", "pglite.wasm", "initdb.wasm"]) {
+  // The installed runtime must have every payload before first boot. A package
+  // directory alone does not prove that its assets survived staging.
+  const hasPayload = (file) => {
+    const st = statSync(file, { throwIfNoEntry: false });
+    return Boolean(st?.isFile() && st.size > 0);
+  };
+  const pgliteAssets = ["pglite.data", "pglite.wasm", "initdb.wasm"];
+  for (const f of pgliteAssets) {
     const target = join(libs, f);
-    if (!existsSync(target) && existsSync(join(pgliteSrc, f))) {
+    const source = join(pgliteSrc, f);
+    if (!hasPayload(target) && hasPayload(source)) {
       mkdirSync(libs, { recursive: true });
-      cpSync(join(pgliteSrc, f), target);
+      cpSync(source, target);
     }
   }
-  const assets = ["pglite.data", "pglite.wasm", "initdb.wasm"].filter((f) => !existsSync(join(libs, f)));
-  const pgliteInModules = existsSync(join(APP, "node_modules", "@electric-sql", "pglite", "dist"));
-  if (assets.length > 0 && !pgliteInModules) {
-    throw new Error(`staged tree is missing PGLite assets (${assets.join(", ")}) and the pglite package — the app would 500 on every DB route`);
+  const missing = pgliteAssets.filter((f) => !hasPayload(join(libs, f)));
+  if (missing.length) {
+    throw new Error(`staged tree is missing or has empty PGLite assets (${missing.join(", ")}) — the app cannot initialize its local database`);
   }
   const migrations = existsSync(join(APP, "migrations"))
     ? readdirSync(join(APP, "migrations")).filter((f) => f.endsWith(".sql")).length
