@@ -878,8 +878,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   const researchIntent = /\b(research|look ?up|find out|check|verify|current|latest|today|right now|how much|price|cost|deadline|hours)\b/i.test(message);
   const runWebPrepass = !strictImageOnly &&
     (surface === "voice" || (surface === "text" && (needsWebLookup(message) || (wantsLibraryFile && researchIntent))));
+  let prepassSourceEvents: SourceEvent[] = [];
   if (runWebPrepass) {
     const webCtx = await buildVoiceWebContext(message);
+    prepassSourceEvents = webCtx.sourceEvents ?? [];
     for (const call of webCtx.calls) {
       await recordToolCall(sql, {
         userId, jobId, sessionId, turnId: req.attemptId ?? null,
@@ -1921,25 +1923,26 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   }
   if (artifacts.length) response.artifacts = artifacts;
 
+  const events: SourceEvent[] = [];
+  const publicSearchUrls = new Set<string>();
+  for (const evidence of [...prepassSourceEvents, ...toolLog.map(tool => tool.sourceEvidence)]) {
+    if (evidence?.kind === "search-leads") {
+      const urls = evidence.urls.map(publicSourceReceiptUrl).filter((u): u is string => !!u);
+      events.push({ kind: "search-leads", urls });
+      for (const url of urls) publicSearchUrls.add(url);
+    } else if (evidence?.kind === "page-read") {
+      const finalUrl = publicSourceReceiptUrl(evidence.finalUrl);
+      // Guarded reachability is not public provenance. Only an exact final
+      // URL independently returned by this turn's search may be disclosed.
+      if (!finalUrl || !publicSearchUrls.has(finalUrl)) continue;
+      events.push({ ...evidence, finalUrl });
+    }
+  }
+  // Do not parse a citation from model prose: it cannot add a receipt.
+  if (publicSearchUrls.size) response.sourceReceipts = classifySourceCandidates([...publicSearchUrls], events).slice(0, 20);
+
   if (toolLog.length) {
     response.tools = toolLog.map(({ sourceEvidence: _sourceEvidence, ...tool }) => tool);
-    const events: SourceEvent[] = [];
-    const publicSearchUrls = new Set<string>();
-    for (const { sourceEvidence: evidence } of toolLog) {
-      if (evidence?.kind === "search-leads") {
-        const urls = evidence.urls.map(publicSourceReceiptUrl).filter((u): u is string => !!u);
-        events.push({ kind: "search-leads", urls });
-        for (const url of urls) publicSearchUrls.add(url);
-      } else if (evidence?.kind === "page-read") {
-        const finalUrl = publicSourceReceiptUrl(evidence.finalUrl);
-        // Guarded reachability is not public provenance. Only an exact final
-        // URL independently returned by this turn's search may be disclosed.
-        if (!finalUrl || !publicSearchUrls.has(finalUrl)) continue;
-        events.push({ ...evidence, finalUrl });
-      }
-    }
-    // Do not parse a citation from model prose: it cannot add a receipt.
-    if (publicSearchUrls.size) response.sourceReceipts = classifySourceCandidates([...publicSearchUrls], events).slice(0, 20);
     // Honest empty state: when the reason a capability did not run is OUR
     // configuration, say so in one line the owner can act on instead of letting
     // the model phrase it vaguely.
