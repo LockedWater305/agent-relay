@@ -46,11 +46,28 @@ await check({jobId:null,companyId:'c1',sessionId:'session1'},['expected company'
 await check({jobId:null,companyId:null,sessionId:null},[]);
 await check({jobId:'a',companyId:'c1',sessionId:'session1'},[],' ');
 assert.ok((await mod.searchKnowledge(sql,'u1','HANDOFF')).some(r=>r.value==='other job paper'));
-const resolve = (job,session)=>mod.resolveKnowledgeScope(sql,'u1',job,session);
+// Exercise the actual local dispatch arm with synthetic DB/model inputs.
+// This is not a full Nitro/LLM/production acceptance test.
+const server = readFileSync(new URL('../src/lib/buzzy/server.ts', import.meta.url),'utf8');
+const dispatchStart = server.indexOf('if (tc.name === "search_knowledge") {');
+const dispatchEnd = server.indexOf('if (tc.name === "generate_music") {',dispatchStart);
+assert.ok(dispatchStart >= 0 && dispatchEnd > dispatchStart, 'assistant knowledge dispatch arm found');
+const dispatch = new Function('sql','userId','jobId','sessionId','resolveKnowledgeScope','searchScopedKnowledge',
+  'let knowledgeScope; return async (tc,content)=>{'+server.slice(dispatchStart,dispatchEnd)+'};');
 const turn = async (job,session)=>{
-  const scope = await resolve(job,session);
-  return scope ? (await mod.searchScopedKnowledge(sql,'u1','HANDOFF',scope)).map(r=>r.value).sort() : [];
+  const run = dispatch(sql,'u1',job,session,mod.resolveKnowledgeScope,mod.searchScopedKnowledge);
+  const result = await run({name:'search_knowledge'},{query:'HANDOFF',companyId:'c2',jobId:'b'});
+  if (result.errorCode === 'no_results') return [];
+  return JSON.parse(result.message.slice(result.message.indexOf('['))).map(r=>r.value).sort();
 };
+let resolved = 0;
+const repeated = dispatch(sql,'u1','a','linked',(...args)=>{
+  resolved++;
+  return mod.resolveKnowledgeScope(...args);
+},mod.searchScopedKnowledge);
+await repeated({name:'search_knowledge'},{query:'HANDOFF'});
+await repeated({name:'search_knowledge'},{query:'HANDOFF'});
+assert.equal(resolved,1,'scope resolves only once per turn');
 assert.deepEqual(await turn(null,'linked'),['expected company','expected memory','expected paper']);
 assert.deepEqual(await turn('a','linked'),['expected company','expected memory','expected paper']);
 assert.deepEqual(await turn('a',null),['expected company','expected memory','expected paper']);
@@ -60,4 +77,4 @@ for(const [job,session] of [['b','linked'],['a','session1'],[null,'foreignSessio
   ['other',null],['badcompany',null],[null,'mismatch'],[null,null],['a','nonexistent']]){
   assert.deepEqual(await turn(job,session),[],JSON.stringify({job,session}));
 }
-console.log('PASS 6 scoped SQL cases, 1 legacy compatibility check, 13 canonical entry-scope cases');
+console.log('PASS 6 scoped SQL cases, 1 legacy compatibility check, 13 dispatcher scope cases, 1 turn-cache check');
