@@ -17,3 +17,14 @@ CREATE TABLE IF NOT EXISTS buzzy_schedule_occurrences (
   completed_at TIMESTAMPTZ,
   PRIMARY KEY (schedule_id, scheduled_for)
 );
+
+-- No existing or shared board agents are implicitly granted scheduler access.
+-- Provision only after the trusted dispatcher verifies real agent ownership.
+-- A NULL company_id is explicit personal scope, never a tenant wildcard.
+CREATE TABLE IF NOT EXISTS buzzy_scheduler_agent_grants (
+  agent_id   TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  company_id TEXT REFERENCES buzzy_companies(id) ON DELETE CASCADE,
+  enabled    BOOLEAN NOT NULL DEFAULT false,
+  CHECK (btrim(agent_id) <> '' AND btrim(user_id) <> '')
+);
