@@ -46,17 +46,19 @@ function plan() {
     references:pngs.map((bytes,i)=>({assetId:i+1,assetVersion:"v1",ownerId:request.ownerId,
       sourceSha256:sha(bytes),preparedBytes:Buffer.from(bytes)}))};
 }
-function fixture(current=plan(),currentTarget=target,currentInputs=inputs()) {
-  const approval = bindReferenceDispatch(plan(),target,inputs());
+const verifiedScope = () => ({ownerId:request.ownerId,jobId:"job-a",sessionId:"session-a",stance:"personal",companyId:null});
+function fixture(current=plan(),currentTarget=target,currentInputs=inputs(), scope=verifiedScope()) {
+  const approval = bindReferenceDispatch(plan(),target,inputs(),verifiedScope());
   const sent = [];
   let claimed = false, claimCalls = 0;
   const deps = {
     // Synthetic server input, not an authentication or storage test.
-    loadVerified:async()=>({plan:current,target:currentTarget,inputs:currentInputs}),
+    loadVerified:async()=>({plan:current,target:currentTarget,inputs:currentInputs,scope}),
     // Models the contract only, not actual durable/concurrent database behavior.
     claimDurably:async binding=>{
       claimCalls++;
-      if (binding.fingerprint !== approval.fingerprint) return "blocked";
+      if (binding.ownerId !== approval.ownerId || binding.attemptId !== approval.attemptId ||
+          binding.fingerprint !== approval.fingerprint || JSON.stringify(binding.scope) !== JSON.stringify(approval.scope)) return "blocked";
       if (claimed) return "reconcile_only";
       claimed = true;
       return "won";
@@ -149,7 +151,7 @@ test("prompt, requirements and opaque credential identity/version must exactly m
   }
 });
 
-test("an exact v1 approval cannot authorize the v2 payload",async()=>{
+test("an exact v1 approval cannot authorize the current payload",async()=>{
   const legacyPrepared=createReferenceTransferConsent(plan()).receipt.fingerprint;
   const legacy=sha(JSON.stringify(["buzzy-reference-dispatch-v1",legacyPrepared,target.endpoint,target.model]));
   const {deps,sent,approval}=fixture();
@@ -267,4 +269,62 @@ test("streamed native PNG still succeeds exactly at the body cap", async () => {
   }, json.length);
   assert.deepEqual(await dispatchExactReference(request, f.deps),
     { status: "accepted", output: { contentType: "image/png", bytes: validOutput } });
+});
+
+test("the canonical loader scope is mandatory and exact; old v2 bindings and client claims are rejected",async()=>{
+  const good=verifiedScope();
+  const badScopes=[
+    null,{...good,ownerId:"someone-else"},{...good,jobId:null,sessionId:null},
+    {...good,jobId:" job-a"},{...good,sessionId:undefined},{...good,stance:"unknown"},
+    {...good,stance:"company",companyId:null},{...good,companyId:"company-a"},
+  ];
+  for (const scope of badScopes) {
+    const {deps,sent,claimCalls}=fixture(plan(),target,inputs(),scope);
+    assert.equal(await dispatchExactReference({...request,scope:good},deps),"blocked");
+    assert.equal(claimCalls(),0);
+    assert.equal(sent.length,0);
+  }
+  for (const scope of [
+    {...good,jobId:"job-b"},{...good,sessionId:"session-b"},
+    {...good,stance:"company",companyId:"company-a"},
+  ]) {
+    const {deps,sent,claimCalls}=fixture(plan(),target,inputs(),scope);
+    assert.equal(await dispatchExactReference({...request,scope:good},deps),"blocked");
+    assert.equal(claimCalls(),1);
+    assert.equal(sent.length,0);
+  }
+  const {deps,sent,approval}=fixture();
+  const read = deps.loadVerified;
+  deps.loadVerified = async value=>{
+    assert.deepEqual(value,request);
+    return read(value);
+  };
+  const source=createReferenceTransferConsent(plan()).receipt.fingerprint;
+  const value=inputs();
+  const v2=sha(JSON.stringify(["buzzy-reference-dispatch-v2",source,target.endpoint,target.model,
+    value.effectivePrompt,[value.output.format,value.output.minimumWidth,value.output.minimumHeight],
+    [value.credential.identity,value.credential.version]]));
+  assert.notEqual(approval.fingerprint,v2);
+  deps.claimDurably=async binding=>binding.fingerprint===v2?"won":"blocked";
+  assert.equal(await dispatchExactReference({...request,scope:good},deps),"blocked");
+  assert.equal(sent.length,0);
+  assert.deepEqual(approval.scope,good);
+  assert.ok(Object.isFrozen(approval.scope));
+});
+
+test("a verified company scope and its exact claim are supported without leaking scope to transport",async()=>{
+  const scope={...verifiedScope(),stance:"company",companyId:"company-a"};
+  const {deps,sent}=fixture(plan(),target,inputs(),scope);
+  const approved=bindReferenceDispatch(plan(),target,inputs(),scope);
+  const other=bindReferenceDispatch(plan(),target,inputs(),{...scope,companyId:"company-b"});
+  assert.notEqual(approved.fingerprint,other.fingerprint);
+  deps.claimDurably=async binding=>{
+    assert.deepEqual(binding,approved);
+    scope.companyId="changed-after-binding";
+    assert.equal(binding.scope.companyId,"company-a");
+    return "won";
+  };
+  assert.equal((await dispatchExactReference(request,deps)).status,"accepted");
+  assert.equal(sent.length,1);
+  assert.ok(!Object.hasOwn(sent[0],"scope"));
 });
