@@ -37,7 +37,7 @@ function outputPng(width, height) {
 }
 const validOutput = outputPng(1672, 941);
 
-const scope = Object.freeze({ownerId:"synthetic-owner", jobId:"synthetic-job", sessionId:"synthetic-session"});
+const scope = Object.freeze({ownerId:"synthetic-owner", jobId:"synthetic-job", sessionId:"synthetic-session", stance:"personal", companyId:null});
 const request = Object.freeze({ownerId:scope.ownerId, attemptId:"fixture-attempt"});
 const target = Object.freeze({endpoint:"https://fake.invalid/v1/images",model:"synthetic-image"});
 const inputs = Object.freeze({
@@ -64,21 +64,21 @@ test("scoped database rebuild binds the exact selection and bytes to the locked 
       // session, order, and approved fingerprint from this owner+attempt.
       const manifest = await loadVerifiedPngReferenceManifest(sql,scope,selected);
       if (!manifest) return null;
-      return {target,inputs,plan:{...requested,purpose:"edit_with_references",providerId:"fixture-provider",
+      return {target,inputs,scope,plan:{...requested,purpose:"edit_with_references",providerId:"fixture-provider",
         providerDestinationId:"fixture-destination",metadataPolicy:"preserve",
         references:manifest.map(x=>({ownerId:scope.ownerId,assetId:x.assetId,assetVersion:x.assetVersion,
           sourceSha256:x.sourceSha256,preparedBytes:x.sourceBytes}))}};
     }
     const prepared = await rebuild(request);
-    const approved = bindReferenceDispatch(prepared.plan, target, inputs);
+    const approved = bindReferenceDispatch(prepared.plan, target, inputs, prepared.scope);
     assert.match(approved?.fingerprint ?? "", /^[0-9a-f]{64}$/);
     let won = false, claimAttempts = 0, sends = 0;
     const deps = {loadVerified:rebuild, async claimDurably(binding) {
       claimAttempts++;
-      // Injected fake claim. It verifies the v2 tuple but does not establish
+      // Injected fake claim. It verifies the v3 tuple but does not establish
       // persistence, authenticated approval, or external delivery.
       if (binding.ownerId !== approved.ownerId || binding.attemptId !== approved.attemptId ||
-          binding.fingerprint !== approved.fingerprint) return "blocked";
+          binding.fingerprint !== approved.fingerprint || JSON.stringify(binding.scope) !== JSON.stringify(approved.scope)) return "blocked";
       if (won) return "reconcile_only";
       won = true;
       return "won";
