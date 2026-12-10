@@ -661,8 +661,8 @@ html.bz-has-agents.bz-agent-panel #bzFeedback.min { left: calc(var(--bzag-w, 72p
 #bzAgentPanel .bzap-title { flex: 1 1 auto; min-width: 0; }
 #bzAgentPanel .bzap-name { margin: 0; font-size: 1.02rem; font-weight: 800; color: #fff; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; border: 0; padding: 0; }
 #bzAgentPanel .bzap-job { margin: 2px 0 0; color: #a5a5a5; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#bzAgentPanel .bzap-x, #bzAgentPanel .bzap-back { flex: 0 0 auto; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid #2f2f2f; color: #d8d8d8; }
-#bzAgentPanel .bzap-x:hover, #bzAgentPanel .bzap-back:hover { border-color: #777; color: #fff; }
+#bzAgentPanel .bzap-manage, #bzAgentPanel .bzap-x, #bzAgentPanel .bzap-back { flex: 0 0 auto; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid #2f2f2f; color: #d8d8d8; }
+#bzAgentPanel .bzap-manage:hover, #bzAgentPanel .bzap-x:hover, #bzAgentPanel .bzap-back:hover { border-color: #777; color: #fff; }
 #bzAgentPanel .bzap-back svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 #bzAgentPanel .bzap-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 10px 18px; }
 #bzAgentPanel .bzap-sec { margin-top: 12px; }

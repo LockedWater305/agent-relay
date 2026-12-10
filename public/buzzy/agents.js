@@ -808,7 +808,7 @@
     ttl.appendChild(words("p", "bzap-job", a ? jobWords(a) : ""));
     panelHead.appendChild(ttl);
     if (a && !isBz(a)) {
-      var manage = el("button", "bzap-x", { type: "button", "aria-label": "Manage " + name, title: "Edit or remove " + name });
+      var manage = el("button", "bzap-manage", { type: "button", "aria-label": "Manage " + name, title: "Edit or remove " + name });
       var icon = svg(ICON_MORE);
       icon.setAttribute("width", "18"); icon.setAttribute("height", "18"); icon.setAttribute("fill", "currentColor");
       manage.appendChild(icon);
