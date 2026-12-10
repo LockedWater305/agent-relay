@@ -160,9 +160,61 @@ ok("two fingers are caught before the board's own pointer handling, and take bac
   eq((source.match(/follow\((n|canvas|cv), e\.pointerId,/g) || []).length, 9, "nine drags (line, move, connect, resize, pan, right-button pan, box, area, stroke):");
 });
 
-ok("BeeZilla's own new steps don't pull the view away while the person zooms", () => {
-  truthy(/if \(auto && Date\.now\(\) - steeredAt < 4000\) return;/.test(source));
-  truthy(/drawLinks\(\);\s*reveal\(c, true\);/.test(source), "a live step reveals itself only as `auto`");
+ok("Ordinary live steps respect a recent manual zoom", () => {
+  // Run the real reveal function with an off-screen card, not a grep for its call.
+  const begin = source.indexOf("    function reveal(c, auto) {");
+  const finish = source.indexOf("\n    // ── Cards", begin);
+  truthy(begin >= 0 && finish > begin);
+  const view = { x: 20, y: 0, z: 1.1 };
+  const g = {
+    nodes: { step: { offsetWidth: 200, offsetHeight: 120, classList: { contains: () => false } } },
+    canvas: { getBoundingClientRect: () => ({ width: 900, height: 650 }) },
+    Date: { now: () => 10000 }, steeredAt: 9000, view,
+    boardFoot: (n: unknown) => n, sideOpen: false, bar: { offsetWidth: 50 },
+    world: { classList: { add() {}, remove() {} } }, applyView() {}, setTimeout() {}, persist() {},
+  };
+  vm.runInNewContext(source.slice(begin, finish) + '\nreveal({id:"step",x:1200,y:100},true);', g);
+  eq(view.x, 20, "auto reveal must not override manual zoom");
+  g.steeredAt = 5000;
+  vm.runInNewContext(source.slice(begin, finish) + '\nreveal({id:"step",x:1200,y:100},true);', g);
+  truthy(view.x < 20, "the same off-screen step is revealed when the camera is idle");
+});
+
+ok("Result framing does not move the camera after zoom or a change in reading intent", () => {
+  const begin = source.indexOf("    function resultOrigin(source) {");
+  const finish = source.indexOf("\n    // ── Paint changes", begin);
+  truthy(begin >= 0 && finish > begin);
+  const view = { x: 0, y: 0, z: 1.1 };
+  const cards: Record<string, { id: string }> = { chat: {id:"chat"}, result: {id:"result"} };
+  const pending: Array<() => void> = [];
+  const g = {
+    readingIntent: 7, steeredAt: 9000, Date: { now: () => 10000 }, outputFrame: 0, outputTimer: 0,
+    view, gone: false, root: {isConnected:true}, window: {}, document: {
+      hidden: false, activeElement: null, querySelectorAll: () => [], getElementById: () => null,
+    }, pointerBusy: false, drawing: null, editor: null, pad: null, dragging: null,
+    itemView: null, selected: {}, CHAT_ID: "chat", nodes: {}, typingInto: () => false,
+    canvas: {clientWidth:900}, cardById: (id: string) => cards[id],
+    requestAnimationFrame: (callback: () => void) => pending.push(callback),
+    openArea: () => ({x:0,y:0,w:900,h:600}), bounds: () => ({x1:0,y1:0,x2:1400,y2:350}),
+    phoneResults: () => false, ZMIN:0.2, clamp: (a:number,b:number,c:number) => Math.max(b, Math.min(a,c)),
+    stopGlide() {}, world: {classList: {add() {}, remove() {}}}, applyView() {}, persist() {},
+    clearTimeout() {}, setTimeout() {}, state: {}, autoChat: true,
+  };
+  const context = vm.createContext({ ...g, cards });
+  vm.runInContext(source.slice(begin, finish), context);
+  const queue = () => vm.runInContext("overviewResult(cards.result, resultOrigin(cards.chat));", context);
+  queue();
+  eq(pending.length, 0, "a recently zoomed board should not schedule framing");
+  context.steeredAt = 5000;
+  queue(); queue();
+  eq(pending.length, 1, "idle framing is queued only once");
+  context.readingIntent++;
+  pending.shift()?.();
+  eq(view.z, 1.1, "switching what is read before the frame preserves zoom");
+  queue();
+  eq(pending.length, 1, "an idle result with unchanged intent can frame");
+  pending.shift()?.();
+  truthy(view.z < 1.1, "idle framing shows both cards at a smaller scale");
 });
 
 ok("a board that opens with nothing in sight is fitted into view, and a button brings cards back", () => {
