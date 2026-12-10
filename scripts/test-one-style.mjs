@@ -66,7 +66,11 @@ assert.doesNotMatch(read('public/buzzy/code-monkey.css'), /max-width:\s*32vw\s*!
 assert.match(read('public/buzzy/nav.css'), /--bz-accent:\s*#ffc107/i, 'accent exists before injected styles load');
 assert.match(agentScript, /root\.style\.setProperty\("--bzag-text", readable\(c\)\)/, 'agent text uses a contrast-adjusted colour');
 assert.doesNotMatch(read('public/buzzy/whiteboard.css'), /rgba\(255,\s*193,\s*7|#ffd54f/i, 'board highlights follow the agent accent');
-assert.match(read('public/buzzy/pilot.js'), /bz-pilot-overlay/, 'pilot highlight is outside the clipped target');
+const pilot = read('public/buzzy/pilot.js');
+assert.match(pilot, /\.bz-pilot-target\{[^}]+outline-offset:-3px/, 'Pilot highlight stays on the inside of the selected control');
+assert.match(pilot, /target\.classList\.add\("bz-pilot-target"\)/, 'Pilot highlights the actual control');
+assert.match(pilot, /run\.lit\.classList\.remove\("bz-pilot-target"\)/, 'Pilot removes the highlight when leaving a control');
+assert.doesNotMatch(pilot, /bz-pilot-overlay/, 'Pilot does not spawn a floating highlight');
 assert.equal((read('public/buzzy/waveform.js').match(/getComputedStyle\(/g) || []).length, 1, 'waveform reads the accent once per redraw');
 assert.doesNotMatch(shapeScript, /function iconShape/, 'icon geometry is explicit, not inferred from load order');
 assert.match(shapeScript, /transition', 'none', 'important'/, 'colours are captured without transitions');
