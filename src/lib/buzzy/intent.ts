@@ -65,26 +65,62 @@ export function isExecuteCommand(message: string): boolean {
  * asks for a file. The model cannot be trusted to notice the difference often
  * enough: it answered "the player is attached below" twice with nothing generated.
  */
-export function isMusicRequest(message: string): boolean {
-  const m = String(message || "");
+function musicIntent(message: string): "make" | "declined" | "none" {
+  // Desktop transcription often writes "2.5-minute" rather than "two and a
+  // half minutes". A decimal point does not break the command into two clauses.
+  const m = String(message || "").replace(/(\d)\.(?=\d)/g, "$1·");
   // The noun list is deliberately wide: "just make me a lullaby about ducks"
   // matched nothing, so the music pre-pass never ran and the model answered
   // "I can't save audio files directly here" — a denial of a capability we sell.
-  const NOUN = "(song|track|music|jingle|score|beat|soundtrack|instrumental|pad|loop|soundscape|melody|lullaby|tune|ballad|hymn|anthem|serenade|ditty|sting|underscore|theme|ambient|drone|remix|rap|chorus|riff)";
-  if (new RegExp(`\\b(make|create|generate|produce|compose|write|build|give me|sing)\\b[^.\\n]{0,60}\\b${NOUN}\\b`, "i").test(m)) return true;
-  // "let's start now the lyrics should be about a sad little duck" — the request was
-  // in the previous turn; this one only says "begin". A start verb plus a music noun
-  // in the same sentence is the same instruction in fewer words.
-  if (new RegExp(`\\b(let'?s (start|begin|do it|go)|start now|go ahead|do it now|make it now)\\b[^.\\n]{0,80}\\b${NOUN}\\b`, "i").test(m)) return true;
+  const NOUN = "(song|track|music|jingle|score|beat|soundtrack|instrumental|pad|loop|soundscape|melody|lullaby|tune|ballad|hymn|anthem|serenade|ditty|sting|underscore|theme|ambient|drone|remix|rap|chorus|riff|audio (?:clip|track|file)|sound effects?)";
+  const action = "make|create|generate|produce|compose|write|build|give me|sing|render|record|let'?s (?:start|begin|do it|go)|start now|go ahead|do it now|make it now";
+  // Consider an explicit second command after a text-only one in the same sentence.
+  const create = new RegExp(`(?=(\\b(?:${action})\\b([^.!?\\n]{0,80}?)\\b${NOUN}\\b))`, "gi");
+  const lines = orders(m);
+  let declined = lines.some(line => /\b(?:write|draft|compose|edit|provide|show|format)\b[^.!?\n]{0,30}\b(?:lyrics|(?:song|music) prompts?)\b/i.test(line));
+  for (const line of lines) {
+    for (const match of line.matchAll(create)) {
+      // Writing a prompt or a lyric, or making a video about music, is not a request to spend on a track.
+      const writing = match[2] ?? "";
+      const next = line.slice(match.index! + match[1]!.length);
+      if (refused(line, match.index!) || /\b(?:no|not|without)(?:\s+(?:any|another|more|a|an))?\s*$/i.test(writing) ||
+        /\b(?:how to|whether to)\s*$/i.test(line.slice(0, match.index!)) ||
+        /\b(?:lyrics|prompts?|playlists?|guides?|notes?|documents?|videos?|clips?|reels?|animations?|tutorials?|code|essays?|articles?|recommendations?|suggestions?)\b/i.test(writing) ||
+        /^(?:['’]s)?[-\s]+(?:prompts?|ideas?|recommendations?|suggestions?|descriptions?|lyrics|lessons?|playlists?|videos?|reels?|animations?|documentaries?)\b/i.test(next) ||
+        /^[-\s]+(?:themed|style|lyric|promotion(?:al)?|promo)\b[-\s]+(?:videos?|reels?|animations?)\b/i.test(next)) {
+        declined = true;
+        continue;
+      }
+      return "make";
+    }
+  }
   // "I want a song about my dog", "I need some background music for the shop".
   // Talk has no Music button any more, so wanting the thing is asking for it. Only
   // the plainly musical nouns, and only a few plain words between — "I need a theme
   // for my site" is not a song, and "I want to learn music" is not an order.
   const PLAIN = "(song|songs|music|jingle|soundtrack|instrumental|melody|lullaby|tune|ballad|anthem|beat)";
   const FILLER = "((a|an|some|the|me|my|our|new|short|little|quick|original|custom|catchy|happy|sad|fun|calm|upbeat|relaxing|background|theme|birthday|wedding|holiday|christmas)\\s+){0,3}";
-  const NOT_AN_ORDER = "(?!\\s+(recommendations?|suggestions?|ideas?|names?|titles?|lyrics|list|playlists?|lessons?|teachers?|licen[cs]es?|licensing|rights))";
-  const WANT = new RegExp(`\\b(want|need|would like|[’']d like|can i (get|have)|could i (get|have)|play me|let me hear)\\s+${FILLER}${PLAIN}\\b${NOT_AN_ORDER}`, "i");
-  return orders(m).some((s) => WANT.test(s));
+  const WANT = new RegExp(`\\b(want|need|would like|[’']d like|can i (get|have)|could i (get|have)|play me|let me hear)\\s+${FILLER}${PLAIN}\\b`, "gi");
+  for (const line of lines) {
+    for (const match of line.matchAll(WANT)) {
+      const next = line.slice(match.index! + match[0].length);
+      if (refused(line, match.index!) || /^(?:['’]s)?\s+(?:recommendations?|suggestions?|ideas?|names?|titles?|lyrics|list|playlists?|lessons?|teachers?|licen[cs]es?|licensing|rights|videos?)\b/i.test(next)) {
+        declined = true;
+        continue;
+      }
+      return "make";
+    }
+  }
+  return declined ? "declined" : "none";
+}
+
+export function isMusicRequest(message: string): boolean {
+  return musicIntent(message) === "make";
+}
+
+/** An optional tool call may not override a refusal or a text-only request. */
+export function declinesGeneratedMusic(message: string): boolean {
+  return musicIntent(message) === "declined";
 }
 
 /** A question about a thing is not an order for it. "Can you make…" is an order. */
@@ -413,6 +449,11 @@ export function videoAsk(message: string): VideoAskResult | null {
   // A 3D model that happens to be OF a chalkboard is a 3D model. "make a 3D model
   // of a chalkboard" must not start a video render.
   if (is3dRequest(m)) return null;
+
+  // "Compose a soundtrack for my video" and "make an audio clip" request music.
+  // The mention of a video or a clip is not itself a second deliverable. The music
+  // detector excludes "make a music video" and "make a video with music".
+  if (isMusicRequest(m)) return null;
 
   // Naming a recipe is an order on its own when the message is short: someone
   // typing "chalkboard video: photosynthesis" has already said everything.
