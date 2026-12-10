@@ -21,6 +21,7 @@
  * Run: `npx tsx scripts/test-ingest-quota.ts` (wired into `test:ci`).
  */
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 import { readFileSync } from "node:fs";
 import { handleAgentApiRequest } from "../src/lib/agent-api.server";
 import { getSql } from "../src/lib/db";
@@ -66,7 +67,13 @@ check(quotaConfigFromEnv().perKeyDay === 500, "a non-numeric cap falls back to t
 process.env.AGENT_INGEST_PER_KEY_DAY = "2";
 
 const sql = await getSql();
-const now = new Date();
+// Freeze only this test process's Date. The handler samples its own clock,
+// so using a capture only in the assertions crosses a bucket near :59.
+const [clock] = await sql<{ utc_now: string }>`SELECT now()::text AS utc_now`;
+assert.ok(clock?.utc_now, "the test database reports its clock");
+const now = new Date(clock.utc_now);
+now.setUTCSeconds(59, 500);
+mock.timers.enable({ apis: ["Date"], now });
 check(/^\d{4}-\d{2}-\d{2}$/.test(dayKey(now)), "the per-key window is a UTC day");
 check(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(minuteKey(now)), "the global window is a UTC minute");
 
@@ -128,6 +135,11 @@ const g2 = await call("/api/agent/missions", { key: GLOBAL_KEY, method: "GET" })
 check(g2.status === 429, "the next is refused by the deployment ceiling");
 check(g2.json?.scope === "global", "and the scope says deployment, not key");
 check(Number(g2.json?.limit) === spentThisMinute + 1, "with the deployment limit reported");
+// Advance the same clock the real API handler reads through the minute boundary.
+mock.timers.setTime(now.getTime() + 1000);
+const nextMinute = await call("/api/agent/missions", { key: GLOBAL_KEY, method: "GET" });
+check(nextMinute.status !== 429, "the same handler admits a request in the next UTC minute");
+mock.timers.setTime(now.getTime());
 process.env.AGENT_REQUESTS_PER_MIN = "500";
 
 // ── a browser session is not charged ──────────────────────────────────────
@@ -162,4 +174,5 @@ const migration = readFileSync(new URL("../migrations/0088_agent_rate_buckets.sq
 check(/CREATE TABLE IF NOT EXISTS ar_rate_buckets/.test(migration), "0088 creates the bucket table");
 check(!/user_id|email|ip_|token/i.test(migration.replace(/--.*$/gm, "")), "the table records a count, never who asked");
 
+mock.timers.reset();
 console.log(`\nALL ${passed} QUOTA CHECKS PASSED`);
