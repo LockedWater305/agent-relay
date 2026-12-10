@@ -1,4 +1,4 @@
-/* Native music made in a Talk turn. One server flow id, one card in each view. */
+/* Music made in a Talk or board conversation turn. One result, one board card. */
 (function () {
   "use strict";
   var key = /^out:music:[A-Za-z0-9_-]{1,64}$/;
@@ -16,13 +16,20 @@
       durationMs: Number(step.durationMs) || 0,
     };
   }
-  function fromDone(data) {
+  function fromDone(data, live) {
     var m = data && data.music;
-    if (!m || !validId(m.flowId) || typeof m.ok !== "boolean") return null;
-    var state = m.ok ? "done" : "failed";
-    var a = data.audio && data.audio.url === m.url ? data.audio : {};
-    return fromFlow({ kind: "output", id: m.flowId, state: state, url: m.url, detail: m.error,
-      name: a.name, durationMs: m.durationMs });
+    if (m && validId(m.flowId) && typeof m.ok === "boolean") {
+      var a = data.audio && data.audio.url === m.url ? data.audio : {};
+      return fromFlow({ kind: "output", id: m.flowId, state: m.ok ? "done" : "failed",
+        url: m.url, detail: m.error, name: a.name, durationMs: m.durationMs });
+    }
+    // Older replies and explicitly requested web music may have only a saved
+    // audio receipt. Never infer a track from prose, uploads, or external URLs.
+    var audio = data && data.audio;
+    if (!data || !data.ok || !audio || !/^audio\//i.test(String(audio.type || "")) ||
+        !assetPath.test(String(audio.url || ""))) return null;
+    return fromFlow({ kind: "output", id: live && validId(live.id) ? live.id : "out:music:asset-" + audio.url.split("/").pop(),
+      state: "done", url: audio.url, name: audio.name, durationMs: audio.durationMs });
   }
   // Keep the same DOM when the final response repeats the identical ready track.
   // A real player is mounted only after an authenticated Library asset came back.

@@ -85,6 +85,7 @@ import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 import { followUpTools, echoRetryMessages, pendingToolError } from "./chatToolFollowup";
 import { canClarifyDuring, LIVE_CLARIFICATION_NOTE, skipsParallelClarification, splitLiveClarification, type LiveClarification } from "./liveClarification";
 import { claimsAudio } from "./audioClaim";
+import { priorMusicBrief } from "./musicFollowup";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
@@ -217,12 +218,13 @@ function str(v: unknown): string | undefined {
 /**
  * Say a settled text aloud in BeeZilla's own voice (the audio model as a reader).
  * AUDIO ONLY: the readout must not emit text deltas, or the spoken words leak into
- * the visible transcript before the real reply lands. True when it was spoken; the
- * client keeps its own fallback, so a failure never fails the turn.
+ * the visible transcript before the real reply lands. True only when audio arrived;
+ * a missing or failed readout must never discard the useful text reply.
  */
-async function readAloud(speech: VoiceHandlers, text: string): Promise<boolean> {
+async function readAloud(speech: VoiceHandlers, text: string, voice?: string): Promise<boolean> {
+  if (!speech.onAudio) return false;
   try {
-    await voiceCompletion(
+    const result = await voiceCompletion(
       [
         {
           role: "system",
@@ -233,10 +235,10 @@ async function readAloud(speech: VoiceHandlers, text: string): Promise<boolean> 
         { role: "assistant", content: text },
         { role: "user", content: "Now say that message aloud, exactly as written." },
       ],
-      { maxTokens: 320 },
+      { maxTokens: 320, voice, signal: AbortSignal.timeout(20_000) },
       { onAudio: speech.onAudio },
     );
-    return true;
+    return result.audioBytes >= 2;
   } catch (err) {
     console.warn("[buzzy/voice] readout failed:", err instanceof Error ? err.message : err);
     return false;
@@ -764,12 +766,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     ? await sql`
         SELECT role, content FROM buzzy_chat_messages
         WHERE user_id = ${userId} AND session_id = ${sessionId}
-        ORDER BY created_at DESC LIMIT 40
+        ORDER BY created_at DESC, id DESC LIMIT 40
       `
     : await sql`
         SELECT role, content FROM buzzy_chat_messages
         WHERE user_id = ${userId} AND job_id IS NOT DISTINCT FROM ${jobId}
-        ORDER BY created_at DESC LIMIT 40
+        ORDER BY created_at DESC, id DESC LIMIT 40
       `;
 
   // Reverse to chronological order, then compact to the context budget
@@ -821,7 +823,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     if (sessionId) await touchSession(sql, sessionId, userId);
     req.onText?.(replyText);
     if (surface === "voice") req.speech?.onText?.(replyText);
-    const spoke = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : false;
+    const spoke = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, req.voiceName) : false;
     return {
       ok: true,
       reply: replyText,
@@ -1339,7 +1341,31 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // write a document instead of doing the job. A bare "do it" with globes on the board
   // is left to one mode (it may be the answer to its own question).
   const browserNodes = cleanToolNodes(req.browserNodes);
-  const musicAsked = !wants3d && !wantsVideo && isMusicRequest(message);
+  const priorBrief = sessionId && !wants3d && !wantsVideo ? priorMusicBrief(message, rawHistory) : null;
+  let musicContinuation: string | null = null;
+  if (priorBrief && sessionId) {
+    // Require an actual native track saved in this exact session during the
+    // immediately preceding completed turn, not a model's claim in its reply.
+    try {
+      const last = await sql<{ id: number }>`
+        WITH replies AS (
+          SELECT created_at, row_number() OVER (ORDER BY created_at DESC, id DESC) AS n
+          FROM buzzy_chat_messages
+          WHERE user_id = ${userId} AND session_id = ${sessionId} AND role = 'assistant'
+        )
+        SELECT a.id FROM buzzy_assets a
+        WHERE a.user_id = ${userId} AND a.session_id = ${sessionId}
+          AND a.filename LIKE 'music-%' AND a.content_type LIKE 'audio/%'
+          AND a.created_at <= (SELECT created_at FROM replies WHERE n = 1)
+          AND a.created_at > COALESCE((SELECT created_at FROM replies WHERE n = 2), '-infinity')
+        ORDER BY a.created_at DESC LIMIT 1
+      `;
+      if (last[0]) musicContinuation = priorBrief;
+    } catch {
+      // If verification is unavailable, do not send a guessed generation.
+    }
+  }
+  const musicAsked = !wants3d && !wantsVideo && (isMusicRequest(message) || Boolean(priorBrief));
   const musicBrowserJob = musicAsked ? explicitMusicBrowserJob(message) : null;
   const browserGo = !lockdown && !orchestrating &&
     ((browserConfigured() && (musicAsked ? !!musicBrowserJob : browserCommand(message, []))) || setsUpBrowserJob(message));
@@ -1512,7 +1538,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     if (sessionId) await touchSession(sql, sessionId, userId);
     req.onText?.(replyText);
     if (surface === "voice") req.speech?.onText?.(replyText);
-    const spoke = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText) : false;
+    const spoke = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, req.voiceName) : false;
     const quickCtx = contextState(
       estimateTokens([...history, { role: "user", content: message }]) + CONTEXT_TOOL_OVERHEAD_TOKENS,
       ctxLimit,
@@ -2073,9 +2099,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
   }
 
-  if (!appPlan && nativeMusicAsk) {
-    const brief = message.slice(0, 2000);
-    const made = await makeTrack(brief, musicRequestSeconds(message));
+  if (!appPlan && nativeMusicAsk && priorBrief && !musicContinuation && !isMusicRequest(message)) {
+    musicRefusal = { code: "previous_track_missing", error: "I couldn't verify a saved track from the last turn in this conversation, so I didn't start a second one" };
+    postMusic("failed", musicRefusal.error);
+  } else if (!appPlan && nativeMusicAsk) {
+    const brief = musicContinuation
+      ? `Compose a distinct new track as another version of this brief. ${musicContinuation}`.slice(0, 2000)
+      : message.slice(0, 2000);
+    const made = await makeTrack(brief, musicRequestSeconds(musicContinuation ?? message));
     if (made.ok) {
       renderedAudio = made.audio;
       messages[0]!.content +=
@@ -3046,7 +3077,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticTool;
     const useVoiceLane =
       surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
-    if (useVoiceLane) { spokeThisTurn = true; lane = "audio"; }
+    if (useVoiceLane) lane = "audio";
     if (surface === "voice" && !useVoiceLane) {
       // Say WHY the audio lane was skipped — otherwise a slow text turn looks
       // like a slow voice model.
@@ -3066,6 +3097,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       llmMs = Date.now() - llmStarted;
       ttftMs = spoken.ttftMs;
       ttfaMs = spoken.ttfaMs;
+      // A successful text response from the audio model is not proof of audio.
+      // A text-only completion must get the same-voice readout below, once.
+      spokeThisTurn = spoken.audioBytes >= 2;
       turnModel = spoken.model;
       reply = {
         content: spoken.text,
@@ -4676,7 +4710,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     const spokenText = deliversThisTurn
       ? `Saved it — the document is ready for your approval. ${cleanReply}`.slice(0, 700)
       : cleanReply.slice(0, 900);
-    if (await readAloud(req.speech, spokenText)) spokeThisTurn = true;
+    if (await readAloud(req.speech, spokenText, req.voiceName)) spokeThisTurn = true;
   }
 
   if (leaksJargon(sanitizedReply)) {

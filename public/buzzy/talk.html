@@ -3561,8 +3561,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     var chatMusicTurn = null;
-    function musicFromDone(data) {
-      var music = window.BeeZillaChatMusic && window.BeeZillaChatMusic.fromDone(data);
+    function musicFromDone(data, live) {
+      var music = window.BeeZillaChatMusic && window.BeeZillaChatMusic.fromDone(data, live);
       if (!music) return null;
       var job = data.jobId || chatState.jobId;
       if (job) music.studioURL = "/buzzy/studio?job=" + encodeURIComponent(job);
@@ -8520,7 +8520,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // They moved on while this turn was answering: it belongs to the conversation it
         // was asked in (stored there by the server, in History). A 3D model it started
         // is still followed to the end, out of sight, so the file reaches their Library.
-        var music = musicFromDone(data);
+        var previousMusic = turnIsCurrent() ? chatMusicTurn : lateSteps.slice().reverse().find(function (step) {
+          return step.kind === "output" && /^out:music:/.test(step.id || "");
+        });
+        var music = musicFromDone(data, previousMusic);
         if (!turnIsCurrent()) {
           if (music) lateSteps.push(music);
           if (data && data.model3d && data.model3d.taskId) finishModelQuietly(data.model3d.taskId, turnSession);
@@ -8548,6 +8551,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             if (window.__bzFlow) window.__bzFlow(music);
           }
         }
+        // Asset-only results (such as a named website) also settle the same
+        // board Music card before generic artifacts are placed.
+        if (music && window.__bzFlow) window.__bzFlow(music);
         chatMusicTurn = null;
         if (!data.ok) {
           if (window.__bzTurnDone) window.__bzTurnDone(music ? data : null);

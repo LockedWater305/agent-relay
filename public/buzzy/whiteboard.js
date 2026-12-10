@@ -1501,7 +1501,7 @@
   // video of it that finished later): its board is not the one on screen, so the steps
   // whose end is known ("done", "failed") are finished on that board, here and in the
   // account. A step with no known end is left as it is: it may still be working.
-  function settle(id, steps) {
+  function settle(id, steps, sourceId, noNewMusic) {
     var e = engine(id || SCRATCH);
     var last = {}, ends = {}, any = false;
     (steps || []).forEach(function (st) { if (st && st.id) last[String(st.id)] = st; });
@@ -1518,6 +1518,37 @@
         (doc.cards || []).forEach(function (c) {
           if (c && c.flow && c.state === "running" && ends[c.flow]) patchCard(e.id, c.id, endFields(c, ends[c.flow]));
         });
+        // A track may have started after the person left. Keep the actual
+        // terminal receipt on its original board even if no pending card was drawn.
+        var M = window.BeeZillaChatMusic, originId = sourceId || CHAT_ID;
+        if (noNewMusic || !M || !(doc.cards || []).some(function (c) { return c.id === originId; })) return;
+        var music = Object.keys(ends).map(function (k) { return M.fromFlow(ends[k]); }).filter(Boolean);
+        if (!music.length) return;
+        if (e.live) {
+          music.forEach(function (step) { e.live.musicReceipt(step, originId); });
+        } else if (editDoc(doc, function (d) {
+          var src = d.cards.find(function (c) { return c.id === originId; });
+          music.forEach(function (step) {
+            if (d.cards.length >= MAX_CARDS || d.cards.some(function (c) {
+              return c.flow === step.id || (!!step.url && c.url === step.url);
+            })) return;
+            // There is no DOM to measure here. Respect sized cards, reserve
+            // room, and do not move any existing item or the saved camera.
+            var mobile = window.innerWidth <= 700, gap = 38;
+            var x = src.x + (mobile ? 0 : (Number(src.w) || 360) + gap);
+            var y = src.y + (mobile ? (Number(src.h) || 390) + gap : 0);
+            d.cards.forEach(function (c) {
+              if (c === src || c.kind === "area") return;
+              if (mobile && Math.abs(c.x - x) < (Number(c.w) || 360) + 16) y = Math.max(y, c.y + (Number(c.h) || 230) + gap);
+              if (!mobile && Math.abs(c.y - y) < (Number(c.h) || 230) + 16) x = Math.max(x, c.x + (Number(c.w) || 360) + gap);
+            });
+            var card = { id: uid(), kind: "track", title: "Music", body: step.detail, x: x, y: y,
+              url: step.url, contentType: step.contentType, flow: step.id, state: step.state === "done" ? "" : step.state };
+            if (step.state === "failed") card.err = step.detail;
+            d.cards.push(card);
+            d.links.push({ id: uid(), from: src.id, to: card.id });
+          });
+        }) && save(keyFor(e.id), doc)) push(e);
       });
     });
   }
@@ -4255,7 +4286,8 @@
       if (phoneResults() && !c.h && (k === "chat" || k === "ask")) {
         state.cards.forEach(function (child) {
           var tag = String(child.flow || "");
-          var owns = k === "ask" ? tag.indexOf("out:ask:" + c.id + ":") === 0 : /^out:(?!ask:)/.test(tag);
+          var sourceLink = /^out:music:/.test(tag) && state.links.find(function (l) { return l.to === child.id && (l.from === CHAT_ID || kindOf(cardById(l.from) || {}) === "ask"); });
+          var owns = sourceLink ? sourceLink.from === c.id : k === "ask" ? tag.indexOf("out:ask:" + c.id + ":") === 0 : /^out:(?!ask:)/.test(tag);
           if (owns && Math.abs(child.x - c.x) <= 3 && child.y - c.y >= 230) cap = Math.min(cap, child.y - c.y - RESULT_GAP);
         });
       }
@@ -6005,6 +6037,21 @@
       var about = askAbout(c);
       var before = chatOf(c);
       var turn = { q: text, a: "", f: [] };
+      var musicStep = null, showedMusic = false;
+      function paintMusic(step) {
+        if (!step || (musicStep && musicStep.id !== step.id) ||
+            (musicStep && musicStep.state !== "running" && step.state === "running")) return;
+        musicStep = step;
+        if (gone || (showedMusic && !cardByFlow(step.id))) return;
+        var current = cardById(c.id);
+        if (current && flow(step, current, resultsFrom)) showedMusic = true;
+      }
+      function finishMusic() {
+        if (musicStep && musicStep.state === "running") paintMusic(Object.assign({}, musicStep, {
+          state: "failed", url: "", detail: "No finished track was confirmed. Check your Library before trying again.",
+        }));
+        if (gone && musicStep) settle(boardId, [musicStep], c.id, showedMusic);
+      }
       var ctl = typeof AbortController === "function" ? new AbortController() : { signal: undefined, abort: function () {} };
       var busy = { ctl: ctl, turn: turn, live: null, stopped: false };
       askBusy[c.id] = busy;
@@ -6062,7 +6109,7 @@
         var type = String(res.headers.get("content-type") || "");
         if (!res.ok || !res.body || type.indexOf("text/event-stream") < 0) {
           return res.json().catch(function () { return {}; }).then(function (j) {
-            if (res.ok && j && typeof j.reply === "string") return j;          // an answer that was not streamed
+            if (res.ok && j && (typeof j.reply === "string" || (window.BeeZillaChatMusic && window.BeeZillaChatMusic.fromDone(j)))) return j;
             throw new Error(res.status === 401 ? "Sign in to ask BeeZilla." : (j && j.error) || "BeeZilla couldn't answer just now.");
           });
         }
@@ -6078,6 +6125,7 @@
           var p;
           try { p = JSON.parse(data.join("\n")); } catch (_) { return; }
           if (ev === "text" && p && typeof p.t === "string") { turn.a += p.t; paintLive(); }
+          else if (ev === "flow" && window.BeeZillaChatMusic) paintMusic(window.BeeZillaChatMusic.fromFlow(p));
           else if (ev === "done") final = p;
           else if (ev === "error") failed = (p && p.error) || "The answer failed. Try again.";
         }
@@ -6099,6 +6147,7 @@
         clearTimeout(timer);
         turn.a = String((result && result.reply) || turn.a || "") || "(No words came back.)";
         turn.f = askFiles(result);
+        if (window.BeeZillaChatMusic) paintMusic(window.BeeZillaChatMusic.fromDone(result, musicStep));
         finish();
       }, function (err) {
         clearTimeout(timer);
@@ -6113,6 +6162,7 @@
         finish();
       });
       function finish() {
+        finishMusic();
         delete askBusy[c.id];
         // The account still stores the same bounded preview; the full session is in History.
         var preview = { q: turn.q, a: turn.a.slice(0, CHAT_A_MAX), f: turn.f };
@@ -6133,7 +6183,7 @@
         ch.m = ch.m.slice(-CHAT_KEEP);
         cur.chat = chatText(ch);
         if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
-        placeAskFiles(cur, turn.f, resultsFrom);
+        placeAskFiles(cur, turn.f.filter(function (f) { return !musicStep || musicStep.url !== f.u; }), resultsFrom);
         drawLinks();
         persist();
         // The reply grew in its card. If the person went back to the board or started
@@ -8399,7 +8449,7 @@
         }).catch(function () { /* try again next time */ });
       }, 5000);
     }
-    function flow(step) {
+    function flow(step, fromConversation, resultView) {
       if (!step || !step.id || !root.isConnected) return null;
       if (step.card) {
         var nc = cardById(String(step.card));
@@ -8441,11 +8491,12 @@
       if (!c) {
         // A step's parent is one of the turn's own cards, or a card already on the board (a file a
         // browser node downloaded hangs from that node).
-        var parent = step.parent ? (cardByFlow(String(step.parent)) || cardById(String(step.parent))) : null;
+        var parent = fromConversation || (step.parent ? (cardByFlow(String(step.parent)) || cardById(String(step.parent))) : null);
         if (!parent && step.kind !== "agent") parent = cardByFlow("agent");
         // Keep workflow links pointing at their actual step, but start the new
         // result panel at the conversation that the person is reading.
-        var source = isOutput ? cardById(CHAT_ID) || parent : null;
+        var source = isOutput ? fromConversation || cardById(CHAT_ID) || parent : null;
+        if (isOutput && /^out:music:/.test(fid) && !parent) parent = source;
         var at;
         if (source) at = { x: source.x, y: source.y };
         else if (step.kind === "agent") {
@@ -8483,7 +8534,7 @@
         fillCard(nodes[c.id], c);
         if (source) {
           placeOutput(c, source);
-          var origin = resultOrigin(source);
+          var origin = fromConversation ? resultView : resultOrigin(source);
           if (readyOutput) overviewResult(c, origin);
           else if (step.state === "running") outputMoves.set(c.id, origin);
         }
@@ -10159,6 +10210,10 @@
       write: function () { if (saveTimer) writeNow(); else save(key, state); },
       apply: applyRemote,
       patch: settleCard,
+      musicReceipt: function (step, sourceId) {
+        var source = cardById(sourceId);
+        if (source) flow(step, source, null);
+      },
       busy: function () { var N = window.BeeZillaBoardNodes; return pointerBusy || !!editor || !!(N && N.isOpen()); },
       status: paintSync,
     };

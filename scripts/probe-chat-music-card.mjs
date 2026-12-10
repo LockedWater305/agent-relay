@@ -115,6 +115,79 @@ async function exerciseTyped(){
   console.log('PASS typed music: visible pre-result; real playable audio on same node; terminal dedup; independent failure tile');
   await ctx.close();
 }
+async function exerciseNestedConversation() {
+  const {page,ctx} = await open(false);
+  await page.evaluate(() => window.bzOpenBoard(true));
+  await page.waitForFunction(() => !!window.BeeZillaWhiteboard.current());
+  const source = await page.evaluate(() => window.BeeZillaWhiteboard.current().addCard({kind:"ask",title:"Local song requests"}).id);
+  const nested = page.locator('.wb-card[data-id="'+source+'"]');
+  const tracks = page.locator('.wb-world > .wb-k-track');
+  async function ask(words) {
+    const before = turns.length, input = nested.locator('.wb-ask-in');
+    await input.fill(words); await input.press('Enter');
+    return until(() => turns[before], 'No nested chat request for '+words);
+  }
+  const first = await ask('Make me a piece of music.');
+  const id1 = 'out:music:nested-first', asset1 = '/api/buzzy/assets/311';
+  first.event('flow', playFlow(id1, 'running', {detail:"Composing the first piece…"}));
+  await tracks.getByText('Composing the first piece…', {exact:true}).waitFor();
+  const card1 = await tracks.getAttribute('data-id');
+  first.event('flow',playFlow(id1, 'done', {url:asset1}));
+  finish(first,success(id1,asset1));
+  await nested.locator('.wb-ask-a').filter({hasText:'The track is ready.'}).waitFor();
+  assert.equal(await tracks.count(),1);
+  const second = await ask('Make me a second one.');
+  assert.equal(second.body.sessionId,first.body.sessionId,'Follow-up escaped its own conversation');
+  const id2 = 'out:music:nested-second', asset2 = '/api/buzzy/assets/312';
+  second.event('flow',playFlow(id2, 'running', {detail:"Composing the second piece…"}));
+  await tracks.getByText('Composing the second piece…', {exact:true}).waitFor();
+  const trackId2 = await tracks.nth(1).getAttribute('data-id');
+  assert.notEqual(trackId2,card1);
+  const finish2 = success(id2, asset2, 'second.wav');
+  delete finish2.music;  // verify a real receipt can settle the existing card without a flow descriptor
+  finish(second,finish2);
+  await until(async () => (await page.evaluate(() => {
+    const states=Object.keys(localStorage).filter(k=>/^bz\.board\./.test(k)).map(k=>JSON.parse(localStorage.getItem(k)));
+    return states.some(s=>s.cards?.filter(c=>c.kind==='track'&&c.url).length===2);
+  })), 'Both asset URLs were not persisted to the board');
+  assert.equal(await tracks.count(),2);
+  assert.equal(await tracks.nth(1).getAttribute('data-id'),trackId2,'Result replaced rather than settling the pending card');
+  const third = await ask('Make me another one.');
+  const failId = 'out:music:nested-failed';
+  third.event('flow',playFlow(failId,'running'));
+  finish(third,failure(failId,'No track was saved. The provider refused this turn.'));
+  await tracks.locator('.wb-err').getByText(/No track was saved/).waitFor();
+  assert.equal(await tracks.count(),3);
+  assert.equal(await tracks.filter({hasText:'No track was saved.'}).locator('audio').count(),0);
+  const ids = [card1,trackId2];
+  await until(() => page.evaluate(({source,ids}) => {
+    const states=Object.keys(localStorage).filter(k=>/^bz\.board\./.test(k)).map(k=>JSON.parse(localStorage.getItem(k)));
+    return states.some(s=> ids.every(id=>s.links?.some(l=>l.from===source&&l.to===id)));
+  }, {source,ids}), 'Results were not linked to the originating board conversation');
+  console.log('PASS nested music: first and second requests in one session get distinct cards and saved assets; a refusal stays failed and has no asset');
+  await ctx.close();
+}
+async function exerciseLateReceipt() {
+  const {page,ctx} = await open(false);
+  const t = await send(page,'Make a track before switching.');
+  const originSession = t.body.sessionId;
+  assert.match(originSession,/^sess_/);
+  await page.waitForFunction(()=>!!window.BeeZillaWhiteboard.current());
+  // Exercise the product's history navigation while work has not yet offered
+  // a card. Only the old board may receive the eventual terminal receipt.
+  await page.evaluate(()=>window.bzOpenSession({id:'sess_DifferentMusicFixture'}));
+  await until(()=>page.evaluate(()=>window.bzTabSession()==='sess_DifferentMusicFixture'),'Navigation to other conversation did not finish');
+  const id='out:music:late-only', url='/api/buzzy/assets/313';
+  finish(t,success(id,url));
+  await until(()=>page.evaluate(({originSession,id,url})=>{
+    const old = JSON.parse(localStorage.getItem('bz.board.'+originSession) || '{}');
+    const now = JSON.parse(localStorage.getItem('bz.board.sess_DifferentMusicFixture') || '{}');
+    return old.cards?.some(c=>c.flow===id&&c.url===url) && !now.cards?.some(c=>c.flow===id);
+  },{originSession,id,url}),'Late result was not saved exclusively to the old board');
+  assert.equal(await page.locator('.wb-world > .wb-k-track').count(),0);
+  console.log('PASS late result: completion without any earlier flow creates its card only on the originating board');
+  await ctx.close();
+}
 async function exerciseVoiceAndJson(){
   const {page,ctx}=await open(true);
   const id='out:music:voice-one', url='/api/buzzy/assets/302';
@@ -137,5 +210,5 @@ async function exerciseVoiceAndJson(){
 try{
   browser=await chromium.launch({headless:true,...(process.env.BZ_CHROMIUM_PATH?{executablePath:process.env.BZ_CHROMIUM_PATH}:{}),args:['--disable-dev-shm-usage']});
   console.log('Chromium',browser.version());
-  await exerciseTyped();await exerciseVoiceAndJson();assert.deepEqual(errors,[]);
+  await exerciseTyped();await exerciseNestedConversation();await exerciseLateReceipt();await exerciseVoiceAndJson();assert.deepEqual(errors,[]);
 }finally{if(browser)await browser.close();server.closeAllConnections();await new Promise(r=>server.close(r));}
