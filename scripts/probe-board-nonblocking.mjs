@@ -82,10 +82,13 @@ async function open(options={}) {
   if(voice) await ctx.addInitScript(()=>{
     // Only the microphone and speech-service seams are faked. Audio capture,
     // WAV creation, dictation, and pause/send logic are the production path.
-    let rec, gain, channels=0, textSpoken=false;
+    let receiveSpeech, gain, channels=0, textSpoken=false;
     class LocalSpeech {
-      start(){rec=this;}
-      stop(){if(rec===this)rec=null;queueMicrotask(()=>this.onend?.());}
+      start(){
+        this.receive = result => this.onresult({results:[result],resultIndex:0});
+        receiveSpeech=this.receive;
+      }
+      stop(){if(receiveSpeech===this.receive)receiveSpeech=null;queueMicrotask(()=>this.onend?.());}
       abort(){this.stop();}
     }
     window.SpeechRecognition=LocalSpeech;
@@ -100,12 +103,12 @@ async function open(options={}) {
       await ac.resume();
       return out.stream;
     };
-    window.qaVoice={ready:()=>!!rec&&channels===1,count:()=>channels,hear(text){
+    window.qaVoice={ready:()=>!!receiveSpeech&&channels===1,count:()=>channels,hear(text){
       textSpoken=true;
       if(gain) gain.gain.value=.16;
-      if(!rec)throw new Error('No recognizer ready');
+      if(!receiveSpeech)throw new Error('No recognizer ready');
       const result=[{transcript:text}];result.isFinal=false;
-      rec.onresult({results:[result],resultIndex:0});
+      receiveSpeech(result);
     }};
   });
   const page=await ctx.newPage();page.setDefaultTimeout(4500);

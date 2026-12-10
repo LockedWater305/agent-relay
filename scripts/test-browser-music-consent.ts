@@ -1,7 +1,7 @@
 /** Local-only regression. Imports the Talk browser dispatch and the autonomous UI gate; no provider calls. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cleanToolNodes, explicitMusicBrowserJob, useBrowserTool, wantsBrowser, wantsBrowserForTurn } from "../src/lib/buzzy/browserRun";
+import { cleanToolNodes, explicitMusicBrowserJob, useBrowserTool as dispatchBrowserTool, wantsBrowser, wantsBrowserForTurn } from "../src/lib/buzzy/browserRun";
 import { BrowserSession, personOnly } from "../src/lib/buzzy/remoteBrowser";
 import { runTask } from "../src/lib/buzzy/browserAgent";
 import { isMusicRequest } from "../src/lib/buzzy/intent";
@@ -47,12 +47,12 @@ let requests = 0;
 globalThis.fetch = async () => { requests++; throw new Error("No external requests in this test"); };
 try {
   const flow = () => assert.fail("a withheld browser must not create a board globe");
-  const denied = await useBrowserTool({
+  const denied = await dispatchBrowserTool({
     userId: "fixture", args: { task: "Open https://music.example.org/Create and make a song" },
     nodes, allowAdHoc: false, onFlow: flow,
   });
   assert.equal(denied.errorCode, "browser_permission_required");
-  const signUp = await useBrowserTool({
+  const signUp = await dispatchBrowserTool({
     userId: "fixture", args: { task: "Create an account", start_url: "https://music.example.org/signup" },
     nodes: [], allowAdHoc: true, onFlow: flow,
   });
