@@ -115,7 +115,7 @@
     ".bz-pilot-foot{grid-column:2;grid-row:1;display:flex;gap:6px;align-items:center;padding:2px 6px 2px 0;font-size:13px}" +
     ".bz-pilot-status{max-width:min(20ch,27vw)}" +
     ".bz-pilot [hidden]{display:none}" +
-    ".bz-pilot-target{outline:3px solid var(--bzag-text,var(--bz-accent));outline-offset:3px;filter:brightness(1.35)}";
+    ".bz-pilot-target{outline:3px solid var(--bzag-text,var(--bz-accent));outline-offset:-3px;filter:brightness(1.35)}";
 
   function injectStyle() {
     if (document.getElementById("bz-pilot-style")) return;
