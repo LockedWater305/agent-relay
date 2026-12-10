@@ -1,5 +1,5 @@
 /**
- * The windows behind the Idea Board's "More" nodes: API use and Browser use.
+ * The controls behind the Idea Board's API and Browser skills.
  *
  * Owner, 2026-11-21: "you should be able to add a node and connect nodes. But add a node
  * under more for API use and add another one for browser use. And you should be able to
@@ -24,9 +24,7 @@
  *
  * whiteboard.js owns the cards (what they look like, what BeeZilla is told about them) and
  * hands this file a small `ctx` to save through. Everything on a card is text: nothing here
- * is ever put on the page as HTML. Rules from the owner kept here: nothing closes on a click
- * outside it (only Esc or Close), and the window can be resized by its left edge, top edge
- * or top-left corner.
+ * is ever put on the page as HTML. API and Browser controls are contained in their own cards.
  */
 (function () {
   "use strict";
@@ -169,123 +167,70 @@
     });
   }
 
-  // ── The window ───────────────────────────────────────────────────────────
-  // Docked in the corner History uses (bottom right, above the zoom controls), so it never
-  // covers the tools. Resized by its left edge, top edge or top-left corner; the size is
-  // remembered on this computer.
-  var current = null;     // the window that is open: { close(), root, card }
-  var SIZES = { api: { w: 460, h: 560, minW: 360, minH: 340 }, browser: { w: 760, h: 720, minW: 520, minH: 500 } };
-
-  function savedSize(kind) {
-    try { var v = JSON.parse(localStorage.getItem("bz.nodewin." + kind) || "null"); if (v && v.w > 0 && v.h > 0) return v; } catch (_) { /* none */ }
-    return null;
-  }
-  function rememberSize(kind, w, h) { try { localStorage.setItem("bz.nodewin." + kind, JSON.stringify({ w: Math.round(w), h: Math.round(h) })); } catch (_) { /* fine */ } }
-
-  // The browser window needs room to show a page at a readable size, and the board is only
-  // as tall as the screen leaves it, so that one window is fixed to the screen's bottom-right
-  // and runs down from where the board's work area starts. The API window stays in the board.
-  function limits(ctx, kind) {
-    var d = SIZES[kind];
-    if (kind === "browser") {
-      var top = phoneNow() ? browserTop(ctx) : Math.max(12, ctx.host.getBoundingClientRect().top);
-      return { maxW: Math.max(d.minW, window.innerWidth - 24 - 64), maxH: Math.max(d.minH, window.innerHeight - top - 12) };
-    }
-    return { maxW: Math.max(d.minW, ctx.host.clientWidth - 90), maxH: Math.max(d.minH, ctx.host.clientHeight - 72) };
-  }
-  function phoneNow() { return !!(window.matchMedia && window.matchMedia("(max-width: 760px)").matches); }
-  // The page's own header (nav, company chip) sits over the board on a phone, and its height
-  // changes with the nav row, so it is measured rather than assumed. Room 13880: the browser
-  // window was pinned at 64px while the header ran to 75px, so its X sat under the header and
-  // could not be tapped (a phone has no Esc).
-  function chromeBottom() {
-    // nav.js pins #bzHead directly under the chrome head at the measured height, so its foot is
-    // the first row the window may use. Falls back to the published height, then the header.
-    var head = document.getElementById("bzHead");
-    var r = head ? head.getBoundingClientRect() : null;
-    if (r && r.height) return Math.max(0, Math.round(r.bottom));
-    var v = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue("--bz-chrome-h")) || 0;
-    if (v) return Math.round(v);
-    var c = document.getElementById("bzChrome");
-    var cr = c ? c.getBoundingClientRect() : null;
-    return cr && cr.height ? Math.max(0, Math.round(cr.bottom)) : 0;
-  }
-  function browserTop(ctx) {
-    // Fixed to the screen, so only the header matters: the board's own host can sit far down a
-    // scrolled phone page (measured: y 1150), and that put the whole window off screen.
-    var top = Math.max(12, chromeBottom() + 8);
-    var hi = Math.max(12, Math.round(window.innerHeight * 0.4));
-    return Math.min(top, hi);
-  }
-  function shell(ctx, kind, label, titleText) {
-    var root = el("section", "wb-nwin wb-node-pop wb-nwin-" + kind);
-    root.setAttribute("role", "dialog");
+  // ── The card controls ────────────────────────────────────────────────────
+  var current = null;     // the node controls that are open: { close(), root, card }
+  function nodeFrame(kind, label) {
+    var root = el("section", "wb-nwin wb-node-pop wb-nwin-inline wb-nwin-" + kind + (kind === "browser" ? " wb-nw-inline" : ""));
+    root.setAttribute("role", "region");
     root.setAttribute("aria-label", label);
     var head = el("div", "wb-nwin-head");
     head.appendChild(icon(kind, "wb-nwin-ico"));
-    var title = el("strong", "wb-nwin-title", titleText);
+    var title = el("strong", "wb-nwin-title", label);
     head.appendChild(title);
     // An X alone, as big as the board's other exits: the word "Close" squeezed inside the
     // close hexagon was cut off at both ends (owner, 2026-12-05: "the close button on the top
     // right in its hexagonal view is not very good on the browser skill").
     var x = button("wb-x wb-nwin-x", "", "close");
-    x.setAttribute("aria-label", "Close " + label);
-    x.title = "Close (Esc)";
+    var collapse = kind === "browser" ? "Collapse browser controls" : "Collapse API controls";
+    x.setAttribute("aria-label", collapse);
+    x.title = collapse + " (Esc)";
     head.appendChild(x);
     root.appendChild(head);
     var body = el("div", "wb-nwin-body");
     root.appendChild(body);
-    var d = SIZES[kind];
-    ["l", "t", "tl"].forEach(function (edge) {
-      var h = el("div", "wb-rs wb-rs-" + edge);
-      h.setAttribute("aria-hidden", "true");
-      h.title = "Drag to resize";
-      root.appendChild(h);
-      h.addEventListener("pointerdown", function (e) {
-        if (e.button !== 0) return;
-        e.preventDefault();
-        e.stopPropagation();
-        h.setPointerCapture(e.pointerId);
-        var w0 = root.offsetWidth, h0 = root.offsetHeight, x0 = e.clientX, y0 = e.clientY;
-        var lim = limits(ctx, kind);
-        function move(ev) {
-          if (edge.indexOf("l") >= 0) root.style.width = clamp(w0 + (x0 - ev.clientX), d.minW, lim.maxW) + "px";
-          if (edge.indexOf("t") >= 0) root.style.height = clamp(h0 + (y0 - ev.clientY), d.minH, lim.maxH) + "px";
-          if (root.onresized) root.onresized();
-        }
-        function up() {
-          h.removeEventListener("pointermove", move);
-          h.removeEventListener("pointerup", up);
-          h.removeEventListener("pointercancel", up);
-          rememberSize(kind, root.offsetWidth, root.offsetHeight);
-        }
-        h.addEventListener("pointermove", move);
-        h.addEventListener("pointerup", up);
-        h.addEventListener("pointercancel", up);
-      });
+    return { root: root, head: head, title: title, body: body, closeBtn: x, openClass: "wb-" + kind + "-open" };
+  }
+  function attachPanel(win, c, ctx, card, browserCanvas) {
+    var root = win.root;
+    win.closeBtn.addEventListener("click", function () { win.close(); focusCard(ctx, c); });
+    root.addEventListener("pointerdown", function (e) {
+      // The bare header drags the card. Everything else is a local control or its content.
+      if (!win.head.contains(e.target) || e.target.closest("button,input") || e.button !== 0) e.stopPropagation();
     });
-    function fit() {
-      var lim = limits(ctx, kind);
-      var s = savedSize(kind);
-      // On a phone the browser window starts under the page's header, measured: a fixed 64px
-      // put its X under the header (room 13880).
-      if (kind === "browser") root.style.top = phoneNow() ? browserTop(ctx) + "px" : "";
-      root.style.width = clamp(s ? s.w : (kind === "browser" ? Math.min(1180, lim.maxW) : d.w), d.minW, lim.maxW) + "px";
-      root.style.height = clamp(s ? s.h : (kind === "browser" ? lim.maxH : d.h), d.minH, lim.maxH) + "px";
-      if (root.onresized) root.onresized();
-    }
-    ctx.host.appendChild(root);
-    fit();
-    // The screen changed size: keep the window on it.
-    window.addEventListener("resize", fit);
-    root.dispose = function () { window.removeEventListener("resize", fit); };
-    return { root: root, head: head, title: title, body: body, closeBtn: x };
+    root.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+    root.addEventListener("wheel", function (e) {
+      if (e.defaultPrevented || (!e.ctrlKey && !e.metaKey)) e.stopPropagation();
+    }, { passive: true });
+    root.addEventListener("keydown", function (e) {
+      if (e.key === "Tab" && !e.defaultPrevented) return;
+      e.stopPropagation();
+      // In a live browser picture Escape belongs to the page; otherwise it collapses this card.
+      if (e.key === "Escape" && (!browserCanvas || document.activeElement !== browserCanvas)) {
+        e.preventDefault();
+        win.close();
+        focusCard(ctx, c);
+      }
+    });
+    win.card = c;
+    current = win;
+    card.classList.add("wb-node-open", win.openClass);
+    card.appendChild(root);
+    ctx.refreshCard(c, true);
+  }
+
+  function removePanel(win, c, ctx, card) {
+    if (current === win) current = null;
+    win.root.remove();
+    card.classList.remove("wb-node-open", win.openClass);
+    ctx.refreshCard(c, false);
   }
 
   function closeAll() { if (current) current.close(); }
 
   // ── API use ──────────────────────────────────────────────────────────────
   function openApi(c, ctx) {
+    var card = ctx.cardNode(c);
+    if (!card) return;
     var spec = parse(c);
     var state = {
       title: c.title || "API call",
@@ -299,8 +244,8 @@
     };
     var snapped = false;
     // Named as the Agent tools name it (owner, 2026-12-05: "the browser skill").
-    var win = shell(ctx, "api", "API skill", "API skill");
-    var root = win.root, body = win.body;
+    var win = nodeFrame("api", "API skill");
+    var body = win.body;
     var saveSoon = debounce(commit, 450);
 
     function field(labelText, input, hint) {
@@ -596,25 +541,15 @@
     win.close = function () {
       clearInterval(alive);
       saveSoon.flush();
-      root.dispose();
-      root.remove();
-      if (current === win) current = null;
+      removePanel(win, c, ctx, card);
     };
-    win.closeBtn.addEventListener("click", function () { win.close(); focusCard(ctx, c); });
-    root.addEventListener("keydown", function (e) {
-      e.stopPropagation();
-      if (e.key === "Escape") { win.close(); focusCard(ctx, c); }
-    });
-    win.card = c;
-    current = win;
+    attachPanel(win, c, ctx, card);
     (state.url ? tryBtn : urlIn).focus({ preventScroll: true });
   }
 
   function focusCard(ctx, c) {
-    try {
-      var n = ctx.host.querySelector('.wb-card[aria-label$=": ' + (c.title || "").replace(/"/g, "") + '"]');
-      if (n) n.focus({ preventScroll: true });
-    } catch (_) { /* focus is a courtesy */ }
+    var n = ctx.cardNode(c);
+    if (n) n.focus({ preventScroll: true });
   }
 
   // ── Browser use ──────────────────────────────────────────────────────────
@@ -629,6 +564,8 @@
   function seeText(w) { return w && w.line ? w.line : "A browser on a server."; }
 
   function openBrowser(c, ctx) {
+    var card = ctx.cardNode(c);
+    if (!card) return;
     var N = nodeApi();
     var spec = parse(c);
     var startMode = spec.mode === "task" || spec.mode === "recording" ? spec.mode : (spec.steps && spec.steps.length ? "recording" : "task");
@@ -653,10 +590,10 @@
       signIns: false,
       fill: {}                // the words for this run's blanks ("Filled in each time" steps)
     };
-    var win = shell(ctx, "browser", "Browser skill", "Browser skill");
+    var win = nodeFrame("browser", "Browser skill");
     var root = win.root;
     var snapped = false;
-    var lastRun = spec.lastRun || null;
+    var lastRun = null;       // only the result observed by these controls; saved results are read from the card
 
     // The title is the node's name, editable in place; the controls sit beside it.
     var nameIn = el("input", "wb-nf-input wb-nwin-name");
@@ -782,7 +719,7 @@
     stage.appendChild(busyStrip);
     stage.appendChild(pickMenu);
     left.appendChild(stage);
-    var foot = el("p", "wb-nf-hint wb-nw-foot", "Click inside the page, then type. Keys go to the page while you are in it: click the title bar, then press Esc to close. Passwords you type are passed on but never written down.");
+    var foot = el("p", "wb-nf-hint wb-nw-foot", "Click inside the page, then type. Press Shift+Esc to return to the card controls. Passwords you type are passed on but never written down.");
     left.appendChild(foot);
 
     // Beside the picture (under it in a narrow window): what it is doing, the steps, the files.
@@ -928,9 +865,9 @@
       tabTask.classList.toggle("on", task);
       tabRec.classList.toggle("on", !task);
       tabTask.disabled = tabRec.disabled = working || st.recording;
-      taskBox.hidden = !task;
+      taskBox.hidden = !task || working;
       taskIn.readOnly = working;
-      barRow.style.visibility = live ? "visible" : "hidden";
+      barRow.hidden = !live;
       bBack.disabled = !st.canBack || working;
       bFwd.disabled = !st.canForward || working;
       bReload.disabled = working;
@@ -951,7 +888,7 @@
       // The list beside the picture.
       stepsHead.textContent = "";
       if (task) {
-        stepsHead.appendChild(el("strong", null, st.running === "task" ? (st.foreign ? "BeeZilla is working on another job…" : "BeeZilla is working…") : st.acts.length ? "What BeeZilla did" : "What BeeZilla does shows here"));
+        stepsHead.appendChild(el("strong", null, st.running === "task" ? "BeeZilla is working…" : st.acts.length ? "What BeeZilla did" : "What BeeZilla does shows here"));
         if (st.acts.length) stepsHead.appendChild(el("span", "wb-nf-hint", st.acts.length + (st.acts.length === 1 ? " step" : " steps")));
       } else {
         stepsHead.appendChild(el("strong", null, st.recording ? "Recording…" : st.steps.length ? "What you recorded" : "Nothing recorded yet"));
@@ -1047,7 +984,8 @@
     }
     function paintFiles() {
       filesBox.textContent = "";
-      var files = st.files.length ? st.files : (lastRun && lastRun.files) || [];
+      var previous = lastRun || parse(c).lastRun;
+      var files = st.files.length ? st.files : (previous && previous.files) || [];
       filesBox.hidden = !files.length;
       if (!files.length) return;
       filesBox.appendChild(el("strong", null, st.files.length ? "Downloaded, saved to your Library" : "Downloaded last time"));
@@ -1094,6 +1032,7 @@
 
     // ---- talking to the server ----
     function base() { return "/api/buzzy/nodes/browser/" + st.id; }
+    function onCard(nodeId) { return nodeId === c.id || (!!c.flow && nodeId === c.flow); }
     function nav(what, payload) {
       if (st.phase !== "live") return;
       post(base() + "/" + what, payload).then(function (j) {
@@ -1119,7 +1058,7 @@
       say("");
       paintAll();
       var steps = o.fresh ? [] : st.steps;
-      post("/api/buzzy/nodes/browser", { startUrl: o.startUrl || "", steps: steps, join: !!o.join }).then(function (j) {
+      post("/api/buzzy/nodes/browser", { startUrl: o.startUrl || "", steps: steps }).then(function (j) {
         if (!ctx.alive(c) || current !== win) { if (j && j.id && !j.joined) fetch("/api/buzzy/nodes/browser/" + j.id, { method: "DELETE", credentials: "same-origin", keepalive: true }); return; }
         if (!j || j.ok !== true) {
           st.phase = "error";
@@ -1138,19 +1077,53 @@
       });
     }
 
+    function watchBrowser(info) {
+      // Watching never allocates a browser. The authenticated status response already
+      // names the running session; its hello must match this card before anything is painted.
+      if (!info.open || !info.open.busy || !/^[0-9a-f]{32}$/.test(info.open.id || "")) return;
+      st.phase = "starting";
+      st.id = info.open.id;
+      st.joined = true;
+      paintAll();
+      connect({});
+    }
+
     function connect(o) {
       var es = new EventSource(base() + "/stream");
       st.es = es;
       var first = true;
-      function on(name, fn) { es.addEventListener(name, function (e) { var d; try { d = JSON.parse(e.data); } catch (_) { return; } fn(d); }); }
+      var admitted = false;
+      function unavailable(text) {
+        es.close();
+        st.es = null;
+        st.phase = "error";
+        st.msg = text;
+        st.running = null;
+        st.replaying = st.recording = false;
+        hidePick();
+        g.clearRect(0, 0, VIEW_W, VIEW_H);
+        paintAll();
+      }
+      function on(name, fn) {
+        es.addEventListener(name, function (e) {
+          if (current !== win || st.es !== es || (name !== "hello" && !admitted)) return;
+          var d;
+          try { d = JSON.parse(e.data); } catch (_) { return; }
+          fn(d);
+        });
+      }
       on("hello", function (d) {
+        if ((st.joined || d.run) && (!d.run || !onCard(d.run.nodeId))) {
+          unavailable("There is no live browser job for this card. Wait for other browser work to finish and try again.");
+          return;
+        }
+        admitted = true;
         st.phase = "live";
         // A browser BeeZilla is already working in (joined to watch it) keeps this node's own steps.
         if (!st.joined) st.steps = d.steps || [];
         st.recording = !!d.recording;
         st.replaying = !!d.replaying;
         st.running = d.run ? d.run.kind : null;
-        st.foreign = !!(d.run && d.run.nodeId && d.run.nodeId !== c.id);
         if (d.run && d.run.acts) st.acts = d.run.acts.slice();
         st.files = d.files || st.files;
         st.signIns = !!d.signIns;
@@ -1160,9 +1133,16 @@
         addr.value = /^https?:/i.test(st.url) ? st.url : "";
         paintAll();
         fitStage();
-        canvas.focus({ preventScroll: true });
+        // Reveal the controls and picture inside this card's own scroller. In
+        // particular, Just look shouldn't leave its picture below the task form.
+        if (first) wrap.scrollTop = Math.max(0, ctl.offsetTop - 6);
+        // A delayed connection must not steal focus from the rest of the board.
+        if (root.contains(document.activeElement) || document.activeElement === card) {
+          (st.running || st.replaying ? bStop : canvas).focus({ preventScroll: true });
+        }
         if (first) {
           first = false;
+          if (st.joined) return;
           if (o.run) runHere();
           else if (o.play && st.steps.length) onPlay();
           else if (o.record) {
@@ -1198,11 +1178,11 @@
         paintAll();
       });
       on("run", function (d) {
-        // Another node's job in the same browser (BeeZilla working on another globe): watched, not
-        // taken as this card's own.
-        var mine = function (nodeId) { return !nodeId || nodeId === c.id; };
         if (d.state === "start") {
-          st.foreign = !mine(d.nodeId);
+          if (!onCard(d.nodeId)) {
+            unavailable("This browser is now working on a different card.");
+            return;
+          }
           st.running = d.kind;
           st.result = null;
           if (d.kind === "task") st.acts = [];
@@ -1212,16 +1192,10 @@
           return;
         }
         var r = d.result || {};
+        if (!onCard(r.nodeId)) return;
         st.running = null;
         st.replaying = false;
         st.result = r;
-        if (!mine(r.nodeId)) {
-          st.foreign = false;
-          say("BeeZilla finished another job in this browser" + (r.note ? ": " + N.squash(r.note, 160) : "."));
-          paintAll();
-          return;
-        }
-        st.foreign = false;
         // Where it ended, without a secret word's value or a key the page showed (review item 4).
         lastRun = { at: new Date().toISOString(), ok: !!r.ok, steps: r.ran || 0, failedAt: r.failedAt, note: r.note, finalUrl: scrubUrl(r.finalUrl), title: r.title, text: scrubLine(r.text), by: r.by, kind: r.kind, files: (r.files || []).slice(0, 8), needs: r.needs };
         showResult(r);
@@ -1252,6 +1226,11 @@
         if (st.mode === "recording") saveSteps.now();
       });
       es.onerror = function () {
+        if (current !== win || st.es !== es) return;
+        if (st.phase === "starting" && es.readyState === 2) {
+          unavailable("The live browser isn't available for this card.");
+          return;
+        }
         if (st.phase !== "live") return;
         if (es.readyState === 2) {
           // The server says there is no such browser any more (it closed, or restarted).
@@ -1261,6 +1240,7 @@
           paintAll();
           return;
         }
+        admitted = false;
         say("The connection to the browser dropped. Trying again…");
       };
       es.onopen = function () { if (st.phase === "live") say(""); };
@@ -1386,7 +1366,6 @@
     }
     var ro = window.ResizeObserver ? new ResizeObserver(fitStage) : null;
     if (ro) ro.observe(stage);
-    root.onresized = fitStage;
 
     // Input goes to the server in order, a few at a time. While BeeZilla works, the page is its.
     var queue = [], sending = false, moveAt = 0;
@@ -1396,7 +1375,7 @@
       flush();
     }
     function flush() {
-      if (sending || !queue.length) return;
+      if (current !== win || st.phase !== "live" || sending || !queue.length) return;
       sending = true;
       var batch = queue.splice(0, 40);
       post(base() + "/input", { events: batch }).then(function (j) {
@@ -1455,6 +1434,12 @@
     var EDIT = { a: "selectAll", z: "undo", y: "redo" };
     canvas.addEventListener("keydown", function (e) {
       if (st.phase !== "live" || e.isComposing) return;
+      if (e.key === "Escape" && e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        win.closeBtn.focus({ preventScroll: true });
+        return;
+      }
       var cmdKey = e.metaKey || e.ctrlKey;
       // Escape belongs to the page while you are in it; so does everything else, except the
       // paste shortcut, which has to reach the browser's own paste event (below).
@@ -1512,7 +1497,7 @@
     function release() {
       // A browser BeeZilla is working in keeps going when the window closes: the job finishes, and
       // the browser closes itself when it is done (and idle). One the person opened here closes now.
-      if (st.id && st.phase !== "ended" && !st.running && !st.replaying) {
+      if (st.id && !st.joined && st.phase !== "ended" && st.phase !== "error" && !st.running && !st.replaying) {
         // Closes the browser on the server: it costs money while it is open.
         try { fetch("/api/buzzy/nodes/browser/" + st.id, { method: "DELETE", credentials: "same-origin", keepalive: true }); } catch (_) { /* it closes itself when idle */ }
       }
@@ -1522,6 +1507,7 @@
     function onHide() { win.flush(); release(); }
     window.addEventListener("pagehide", onHide);
     win.close = function () {
+      if (current === win) current = null;
       clearInterval(alive);
       window.removeEventListener("pagehide", onHide);
       if (ro) ro.disconnect();
@@ -1535,29 +1521,19 @@
         ctx.changed(c);
       }
       release();
-      root.dispose();
-      root.remove();
-      if (current === win) current = null;
+      removePanel(win, c, ctx, card);
     };
-    win.closeBtn.addEventListener("click", function () { win.close(); focusCard(ctx, c); });
-    root.addEventListener("keydown", function (e) {
-      e.stopPropagation();
-      // Esc inside the page goes to the page; anywhere else in the window it closes it.
-      if (e.key === "Escape" && document.activeElement !== canvas) { win.close(); focusCard(ctx, c); }
-    });
-    win.card = c;
-    current = win;
+    attachPanel(win, c, ctx, card, canvas);
     paintAll();
     fitStage();
-    // The saved job shows at once; the browser itself opens on Run, Record or Just look (it costs
-    // money) — unless BeeZilla is already working in it, when the window joins it to watch.
-    (st.mode === "task" ? (taskIn.value ? bRun : taskIn) : bRec).focus({ preventScroll: true });
+    // Run, Record and Just look may start a browser. Opening a running card only watches it.
+    (c.state === "running" ? win.closeBtn : st.mode === "task" ? (taskIn.value ? bRun : taskIn) : bRec).focus({ preventScroll: true });
     browserInfo().then(function (info) {
       if (!info || current !== win) return;
       st.info = info;
       st.signIns = !!info.signIns;
       paintAll();
-      if (info.open && info.open.busy && st.phase === "idle") startBrowser({ join: true });
+      if (info.ok && c.state === "running" && st.phase === "idle") watchBrowser(info);
     });
   }
 
@@ -1579,19 +1555,10 @@
     else if (c.kind === "browser") openBrowser(c, ctx);
   }
 
-  // Esc closes a node's window wherever focus is, as it does for every pop-up (owner, 2026-11-21:
-  // "Escape key or an X closes anything that opens up"). Inside the window its own handler has
-  // already dealt with it; inside the server browser's picture Esc belongs to the page.
-  document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || e.defaultPrevented || !current) return;
-    var a = document.activeElement;
-    if (a && current.root.contains(a)) return;
-    current.close();
-  });
-
   window.BeeZillaBoardNodes = {
     open: open,
     closeAll: closeAll,
+    closeInline: function (container) { if (current && container && container.contains(current.root)) current.close(); },
     isOpen: function () { return !!current; },
     flush: function () { if (current && current.flush) current.flush(); },
     info: browserInfo,

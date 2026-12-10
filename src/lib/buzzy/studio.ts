@@ -213,7 +213,7 @@ export async function savePlan(userId: string, jobId: string, plan: Partial<Musi
 export async function registerChatTrack(
   userId: string,
   jobId: string,
-  opts: { brief: string; seconds: number; assetId: number; bytes: number; sessionId?: string | null },
+  opts: { brief: string; seconds: number; durationMs: number; assetId: number; bytes: number; sessionId?: string | null },
 ): Promise<void> {
   const sql = await getSql();
   // Name the project the file belongs to, so the Library and Studio agree on it. An older
@@ -245,7 +245,7 @@ export async function registerChatTrack(
     INSERT INTO buzzy_music_edits
       (user_id, job_id, actor, instruction, before_asset_id, after_asset_id, note)
     VALUES (${userId}, ${jobId}, 'agent', ${"created from chat: " + opts.brief.slice(0, 200)},
-            NULL, ${opts.assetId}, ${`First render, ${opts.seconds}s, ${opts.bytes} bytes.`})
+            NULL, ${opts.assetId}, ${`First render, ${(opts.durationMs / 1000).toFixed(1)}s, ${opts.bytes} bytes.`})
   `;
 }
 
@@ -285,12 +285,12 @@ export async function renderTrack(
   const beforeId = prior[0] ? Number(prior[0].id) : null;
 
   const made = await gatedMusic(userId, prompt, plan.seconds * 1000);
-  if (!made.ok || !made.bytes) {
+  if (!made.ok) {
     return { ok: false, code: made.code, error: made.error };
   }
 
   const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-  const stored = await storeAudio(userId, made.bytes, `music-${stamp}.mp3`, made.contentType || "audio/mpeg");
+  const stored = await storeAudio(userId, made.bytes, `music-${stamp}.mp3`, made.contentType);
   const url = `/api/buzzy/assets/${stored.id}`;
 
   const note = isEdit

@@ -511,10 +511,13 @@ const PAGE_LIB = String.raw`(function () {
     var editable = tag === "textarea" || (tag === "input" && !/^(button|submit|reset|checkbox|radio|file|image|range|color)$/.test(type)) || !!e.isContentEditable;
     var secret = type === "password" || /one-time-code|cc-|current-password|new-password/.test(ac) || (editable && SECRET.test([name, e.id, e.getAttribute("name") || "", ph].join(" ")));
     var r = e.getBoundingClientRect();
+    var f = e.form || (e.closest ? e.closest("form") : null);
     return {
       tag: tag, role: txt(e.getAttribute("role"), 30), name: name, type: type, placeholder: ph,
       href: tag === "a" ? txt(e.getAttribute("href"), 300) : "", sel: sel(e),
       ac: ac.slice(0, 40), secret: secret, editable: editable, choice: tag === "select",
+      formName: f ? txt(f.getAttribute("aria-label") || f.getAttribute("name") || "", 60) : "",
+      formAction: f ? txt(e.getAttribute("formaction") || f.getAttribute("action") || "", 300) : "",
       x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)
     };
   }
@@ -587,7 +590,8 @@ const PAGE_LIB = String.raw`(function () {
     try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (_) {}
     var r = el.getBoundingClientRect();
     var cx = Math.round(r.left + r.width / 2), cy = Math.round(r.top + r.height / 2);
-    return { x: cx, y: cy, how: how, name: nameOf(el), editable: describe(el).editable, at: atPoint(cx, cy),
+    var details = describe(el);
+    return { x: cx, y: cy, how: how, name: details.name, href: details.href, formName: details.formName, formAction: details.formAction, editable: details.editable, at: atPoint(cx, cy),
       disabled: !!(el.disabled || (el.getAttribute && el.getAttribute("aria-disabled") === "true")) };
   }
   function pick(x, y, idx) {
@@ -731,14 +735,14 @@ const PAGE_LIB = String.raw`(function () {
     var a = document.activeElement;
     while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
     if (!a || a === document.body || a === document.documentElement) return [];
-    var out = [nameOf(a)];
+    var out = [{ name: nameOf(a), href: describe(a).href }];
     var f = a.form || (a.closest ? a.closest("form") : null);
     if (f) {
       var b = f.querySelector("button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]");
-      if (b) out.push(nameOf(b));
-      out.push(txt(f.getAttribute("aria-label") || f.getAttribute("name") || "", 60));
+      if (b) out.push({ name: nameOf(b), href: "" });
+      out.push({ name: txt(f.getAttribute("aria-label") || f.getAttribute("name") || "", 60), href: f.getAttribute("action") || "" });
     }
-    return out.filter(function (x) { return !!x; });
+    return out.filter(function (x) { return !!(x.name || x.href); });
   }
   /** Is the cursor in thing i (and what kind of box is it)? A page can move it somewhere else. */
   function focusIs(i) {
@@ -836,6 +840,7 @@ const call = (fn: string, ...args: unknown[]) => `globalThis.__bz.${fn}(${args.m
 interface Seen {
   tag?: string; role?: string; name?: string; type?: string; placeholder?: string; href?: string; sel?: string; ac?: string;
   secret?: boolean; editable?: boolean; choice?: boolean; x?: number; y?: number;
+  formName?: string; formAction?: string;
 }
 
 const hintOf = (d: Seen | null | undefined): ElementHint | undefined => {
@@ -1018,12 +1023,24 @@ export interface PageView {
 
 /**
  * Buttons BeeZilla never presses on its own, in a recording or a job: money and the account
- * itself. Paying, buying, subscribing, a trial that turns into a charge, deleting or closing an
- * account are the person's to press (docs/TOOL-AND-BROWSER-PLAN.md D4). The job stops there and
+ * itself. Paying, buying, subscribing, a trial that turns into a charge, creating, deleting or
+ * closing an account are the person's to press (docs/TOOL-AND-BROWSER-PLAN.md D4). The job stops there and
  * says so; the person can press it themselves in the window.
  */
 export const MONEY_WORDS = /\b(?:pay|payment|paying|buy|buying|purchase|checkout|check out|place (?:my |your |the )?order|confirm (?:my |your |the )?order|order now|subscribe|subscription|upgrade|start (?:my |your |a |the )?(?:free )?trial|add (?:a )?(?:card|payment(?: method)?)|billing|donate|top ?up|add funds|confirm (?:and pay|purchase|payment)|complete (?:purchase|payment|order)|book now|reserve now|go premium|get (?:pro|premium|plus))\b/i;
 export const ACCOUNT_WORDS = /\b(?:delete (?:my |your |the )?account|close (?:my |your |the )?account|deactivate|cancel (?:my |your |the )?(?:subscription|plan|membership))\b/i;
+const CREATE_ACCOUNT_WORDS = /\b(?:sign[\s_-]*up|(?:create|open|start|set up) (?:a |an |my |your |new |free )*(?:account|profile)|register (?:for )?(?:a |an |your |new |free )*account|(?:accept|agree to) (?:the |our )?(?:terms (?:of (?:service|use)|and conditions)|user agreement))\b|^\s*register(?: now| for free)?\s*[!›→]?\s*$/i;
+
+/** An autonomous task may not start account setup through a direct or generically labelled link. */
+export function accountCreationUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    const u = new URL(url, "https://browser.invalid");
+    if (!/^https?:$/.test(u.protocol)) return false;
+    return /\/(?:sign[-_]?up|registration|register|create[-_]account|accounts?\/(?:new|create))(?:\/|$)/i
+      .test(decodeURIComponent(u.pathname));
+  } catch { return false; }
+}
 /**
  * The other doors: a press that puts the person's words out in the world where they cannot be
  * taken back — a post, a publish, a send, a submit. Same rule as money and the account: the
@@ -1031,8 +1048,15 @@ export const ACCOUNT_WORDS = /\b(?:delete (?:my |your |the )?account|close (?:my
  * owner decides his own "post it" is the approval, this arm is what he lifts.
  */
 export const DOOR_WORDS = /\b(?:post|publish|send|submit|share)\b/i;
-export function personOnly(name: string | undefined): string | null {
+function personOnlyAccountSetup(name?: string, href?: string): string | null {
+  return CREATE_ACCOUNT_WORDS.test(plain(name ?? "", 60)) || accountCreationUrl(href)
+    ? "BeeZilla stopped before starting account setup. Creating an account is yours to do, not part of this browser job."
+    : null;
+}
+export function personOnly(name: string | undefined, href?: string): string | null {
   const n = plain(name ?? "", 60);
+  const account = personOnlyAccountSetup(n, href);
+  if (account) return account;
   if (!n) return null;
   if (MONEY_WORDS.test(n)) return `BeeZilla stopped before pressing “${n}”: paying, buying and subscribing are yours to press. Press it yourself in BeeZilla's browser if you mean to.`;
   if (ACCOUNT_WORDS.test(n)) return `BeeZilla stopped before pressing “${n}”: that changes your account, so it is yours to press.`;
@@ -1842,9 +1866,9 @@ export class BrowserSession {
   }
   /** Would Enter or Space press something that is the person's to press (a form's Pay button)? */
   private async enterIsPersons(): Promise<string | null> {
-    const names = (await this.page("wouldPress")) as string[] | undefined;
-    for (const n of Array.isArray(names) ? names : []) {
-      const stop = personOnly(String(n));
+    const controls = (await this.page("wouldPress")) as Array<{ name?: string; href?: string }> | undefined;
+    for (const control of Array.isArray(controls) ? controls : []) {
+      const stop = personOnly(control.name, control.href);
       if (stop) return stop;
     }
     return null;
@@ -1863,6 +1887,8 @@ export class BrowserSession {
    */
   async act(a: AgentAction, opts: { details?: string; loadFile?: (name: string) => Promise<{ name: string; type: string; bytes: Buffer } | null>; sites?: string[] } = {}): Promise<ActOutcome & { steps?: BrowserStep[] }> {
     if (this.closed) return { ok: false, note: "The browser has closed." };
+    const signUpPage = personOnly(undefined, this.url);
+    if (signUpPage && a.do !== "goto" && a.do !== "back") return { ok: false, note: signUpPage, needs: signUpPage };
     this.lastInput = Date.now();
     try {
       if (a.do === "goto") {
@@ -1870,6 +1896,8 @@ export class BrowserSession {
         if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = "https://" + u;
         const url = cleanUrl(u, 2000);
         if (!url) return { ok: false, note: "That isn't a web address." };
+        const signUp = personOnly(undefined, url);
+        if (signUp) return { ok: false, note: signUp, needs: signUp };
         if (await mustRefuse(url)) return { ok: false, note: "BeeZilla's browser doesn't open private or internal addresses." };
         // A job opens only the sites its own words name (and the site it is on): a page's words can't
         // send it somewhere else with what it has seen. Links on the page are still followed by clicking.
@@ -1915,6 +1943,8 @@ export class BrowserSession {
       const d = await this.mark(a.el);
       if (!d) return { ok: false, note: `Thing [${a.el}] isn't on the page any more. Look at the page again.` };
       const label = called(d) || "that";
+      const signUpForm = personOnlyAccountSetup(d.formName, d.formAction);
+      if (signUpForm) return { ok: false, note: signUpForm, needs: signUpForm };
       if (a.do === "upload") {
         if (!opts.loadFile) return { ok: false, note: "There is no file to hand over in this job." };
         const f = await opts.loadFile(String(a.file ?? ""));
@@ -1933,7 +1963,7 @@ export class BrowserSession {
       if (d.file) return { ok: false, note: `${label} is for choosing a file: use upload with the file's name instead.` };
       if (a.do === "click") {
         // The thing's own name, and what a click there would really press if something covers it.
-        const stop = personOnly(d.name || d.placeholder) ?? (d.covered ? personOnly(d.hitName) : null);
+        const stop = personOnly(d.name || d.placeholder, d.href) ?? (d.covered ? personOnly(d.hitName) : null);
         if (stop) return { ok: false, note: stop, needs: stop };
         if (d.disabled) return { ok: false, note: `${label} is greyed out right now: the page isn't ready for it (wait, or do what it needs first).` };
         if (d.covered && !d.overlay && d.type !== "checkbox" && d.type !== "radio") {
@@ -2053,7 +2083,11 @@ export class BrowserSession {
    */
   private async play(st: BrowserStep, fill: Record<string, string>): Promise<{ failed?: string; needs?: string }> {
     try {
+      const signUpPage = personOnly(undefined, this.url);
+      if (signUpPage && st.t !== "goto" && st.t !== "back") return { needs: signUpPage };
       if (st.t === "goto" && st.url) {
+        const signUp = personOnly(undefined, st.url);
+        if (signUp) return { needs: signUp };
         await this.navigateRaw(st.url);
         await this.settle(12_000);
         return {};
@@ -2088,7 +2122,7 @@ export class BrowserSession {
       const label = st.on?.name ? `“${plain(st.on.name, 50)}”` : "that";
       const named = !!(st.on?.sel || st.on?.name);
       const until = Date.now() + Math.max(8000, Math.min(180_000, 2 * (st.ms ?? 0) + 8000));
-      type Found = { x: number; y: number; how: string; editable?: boolean; disabled?: boolean; name?: string; at?: string };
+      type Found = { x: number; y: number; how: string; editable?: boolean; disabled?: boolean; name?: string; href?: string; formName?: string; formAction?: string; at?: string };
       let where: Found | null = null;
       for (;;) {
         where = (await this.page("find", st.on ?? null, named ? undefined : st.x, named ? undefined : st.y)) as Found | null;
@@ -2102,8 +2136,10 @@ export class BrowserSession {
       if (this.stopRequested()) return { failed: "You stopped it." };
       if (!where) return { failed: `I couldn't find ${label} on this page.` };
       if (where.disabled) return { failed: `${label} stayed greyed out, so the page wasn't ready for it.` };
+      const signUpForm = personOnlyAccountSetup(where.formName, where.formAction);
+      if (signUpForm) return { needs: signUpForm };
       if (st.t === "click") {
-        const stop = personOnly(where.name || st.on?.name) ?? personOnly(where.at);
+        const stop = personOnly(where.name || st.on?.name, where.href || st.on?.href) ?? personOnly(where.at);
         if (stop) return { needs: stop };
       }
       // Typing goes only into a box that takes typing: never into whatever happens to be selected.

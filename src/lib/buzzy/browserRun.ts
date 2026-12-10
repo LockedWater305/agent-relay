@@ -29,6 +29,7 @@ import {
   closeBrowserSession,
   currentBrowserSession,
   openBrowserSession,
+  personOnly,
   type BrowserSession,
   type RunBy,
   type RunResult,
@@ -316,6 +317,47 @@ function heard(message: string): string {
   return String(message || "").toLowerCase().replace(/[’]/g, "'").replace(SAID_ADDRESS, "$1.$2");
 }
 
+const MUSIC_WEBSITES: Readonly<Record<string, string>> = {
+  mureka: "mureka.ai", suno: "suno.com", udio: "udio.com", elevenlabs: "elevenlabs.io",
+};
+const MUSIC_SITE = String.raw`(https?:\/\/[^\s"'<>()[\]]+|(?:[a-z0-9-]+\.)+(?:${TLDS})(?:\/[^\s"'<>()[\]]*)?|${Object.keys(MUSIC_WEBSITES).join("|")})(?![\w-]|\.[a-z0-9])`;
+const MUSIC_SITE_ORDER = new RegExp(String.raw`^(?:(?:use|open|visit|${GO_PLACE}|${GO_ONLINE})|(?:use|open) (?:your|the|a) (?:own )?(?:web )?browser (?:to )?(?:open|${GO_PLACE}|${GO_ONLINE}))\s+(?:my )?${MUSIC_SITE}`, "i");
+const MUSIC_SITE_IN_ORDER = new RegExp(String.raw`^(?:make|create|generate|compose|produce|write)\s+[^.!?\n]{1,140}?\s+(?:on|in|using|via)\s+(?:my )?${MUSIC_SITE}`, "i");
+const NO_MUSIC_BROWSER = /\b(?:no (?:browser|external (?:site|service))|(?:do not|don't|never|without)\s+(?:use|using|open|opening|go to|going to)\s+(?:(?:your|the|an?)\s+)?(?:browser|external (?:sites?|services?)|suno|mureka|udio|elevenlabs))\b/i;
+
+export interface MusicBrowserJob {
+  task: string;
+  startUrl: string;
+}
+
+/** Music stays in BeeZilla unless the current message directs the job to a specific site.
+ * A reference, a style comparison, a stale globe and the generic "Do it" button grant no site.
+ * Keep the owner's own task and address (including path case), not the model's choice.
+ */
+export function explicitMusicBrowserJob(message: string): MusicBrowserJob | null {
+  const task = cleanTask(message).trim();
+  if (NO_MUSIC_BROWSER.test(task)) return null;
+  const lead = task.replace(/’/g, "'")
+    .replace(new RegExp(SAID_ADDRESS.source, "gi"), "$1.$2")
+    .replace(new RegExp(LEAD.source, "i"), "")
+    .replace(/^(?:can|could|would|will) you\s+(?:please\s+)?/i, "");
+  const order = MUSIC_SITE_ORDER.exec(lead) ?? MUSIC_SITE_IN_ORDER.exec(lead);
+  if (!order) return null;
+  const target = order[1]!.replace(/[.,;:!?]+$/, "");
+  const named = MUSIC_WEBSITES[target.toLowerCase()];
+  const startUrl = cleanUrl(/^https?:\/\//i.test(target) ? target : "https://" + (named ?? target), 600);
+  return startUrl ? { task, startUrl } : null;
+}
+
+export function wantsBrowserForTurn(message: string, nodes: ToolBoardNode[], opts: {
+  execute?: boolean;
+  music?: boolean;
+  musicJob?: MusicBrowserJob | null;
+} = {}): boolean {
+  if (opts.music) return Boolean(opts.musicJob);
+  return wantsBrowser(message, nodes) || (opts.execute === true && nodes.length > 0);
+}
+
 /**
  * Is this a turn for BeeZilla's browser? The owner asks for something to be done on a website
  * ("go to mureka.ai and make…", "go to Mureka and…", "log in to…", "use the browser to…"), or the
@@ -406,6 +448,8 @@ export async function useBrowserTool(o: {
   turnFiles?: string[];
   /** A later round of the same turn: only the board's own globes run then, never a job from words. */
   later?: boolean;
+  /** A generic board go-ahead can run a listed globe, not start a new job invented by the model. */
+  allowAdHoc?: boolean;
   onFlow?: (f: BoardFlow) => void;
   waitSeconds?: number;
 }): Promise<{
@@ -425,6 +469,12 @@ export async function useBrowserTool(o: {
   if (o.later && !node) {
     return { message: "use_browser failed: after the first round of this turn only the browser nodes on the board can run. Tell the owner what you would do and let them ask for it.", errorCode: "later_round", files: [] };
   }
+  if (!node && !o.allowAdHoc) {
+    return {
+      message: "use_browser did not open a browser. The owner did not ask for a new website task; do not choose a website or sign-up on their behalf.",
+      errorCode: "browser_permission_required", files: [],
+    };
+  }
   let spec: unknown;
   let title = "Browser job";
   if (node) {
@@ -437,6 +487,8 @@ export async function useBrowserTool(o: {
     title = "Browser: " + tidy(task, 60);
   }
   const clean = cleanBrowserSpec(spec);
+  const signUp = personOnly(undefined, clean.startUrl || firstAddressIn(clean.task ?? ""));
+  if (signUp) return { message: signUp, errorCode: "needs_person", files: [] };
   const label = node ? `for the browser node “${plain(title, 60)}”` : "for the job";
   // A job from words alone becomes a globe on the board too, so it can be watched, run again or kept.
   const flowId = "browser:" + (node ? node.id : "task-" + Date.now().toString(36));

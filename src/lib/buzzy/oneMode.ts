@@ -14,6 +14,7 @@ import {
   type Assessment,
   type Stakes,
 } from "./askOrGo";
+import { asksForParallelClarification } from "./liveClarification";
 
 /**
  * One mode: BeeZilla decides, per request, whether to ask first or just go.
@@ -256,7 +257,10 @@ export function isAcceptReply(message: string): boolean {
 
 /** A request that asks for the questions up front: "…, ask me some questions first". */
 export function wantsQuestionsFirst(message: string): boolean {
-  return /\b(ask me (a few |some |any )?questions( first)?|questions first|interview me( first)?)\b/i.test(String(message || ""));
+  const text = String(message || "");
+  if (/\b(?:questions first|interview me first)\b/i.test(text)) return true;
+  if (asksForParallelClarification(text)) return false;
+  return /\b(?:ask me (?:a few |some |any )?questions|interview me)\b/i.test(text);
 }
 
 /** A real question back at BeeZilla, mid-interview: they changed course. */

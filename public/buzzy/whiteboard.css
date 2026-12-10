@@ -410,6 +410,11 @@
 @media (prefers-reduced-motion: reduce) { .wb-s-running { animation: none; } }
 .wb-wave { margin-top: 10px; }
 .wb-model { margin-top: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.wb-model-view,.wb-model-canvas { width:100%; min-width:0; }
+.wb-model-canvas:not(:empty) { margin-bottom:6px; }
+.wb-model-status { display:block; padding:7px 0; font-size:.8rem; }
+.wb-model-view [hidden] { display:none !important; }
+
 .wb-cube { width: 54px; height: 54px; color: var(--bzag-text, var(--bz-accent)); }
 .wb-cube.wb-spin { animation: wbSpin 2.4s linear infinite; }
 @keyframes wbSpin { to { transform: rotate(360deg); } }
@@ -915,8 +920,8 @@
   line-height: 1.4;
 }
 .wb-buildbar[hidden] { display: none; }
-.wb-build-dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--ob-yellow); animation: wbPulse 1s ease-in-out infinite; }
-@keyframes wbPulse { 50% { opacity: 0.35; transform: scale(0.8); } }
+.wb-build-dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--ob-yellow); animation: wbBuildPulse 1s ease-in-out infinite; }
+@keyframes wbBuildPulse { 50% { opacity: 0.35; transform: scale(0.8); } }
 @media (prefers-reduced-motion: reduce) { .wb-build-dot { animation: none; } }
 .wb-build-text { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .wb-build-stop {

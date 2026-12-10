@@ -34,6 +34,18 @@
     document.head.appendChild(shapeScript);
   }
 
+  // Speak into audited draft fields without invoking Talk or sending anything.
+  if (!document.querySelector('link[href="/buzzy/field-dictation.css"]')) {
+    var fieldStyles = document.createElement("link");
+    fieldStyles.rel = "stylesheet"; fieldStyles.href = "/buzzy/field-dictation.css";
+    document.head.appendChild(fieldStyles);
+  }
+  if (!document.querySelector('script[src="/buzzy/field-dictation.js"]')) {
+    var fieldScript = document.createElement("script");
+    fieldScript.src = "/buzzy/field-dictation.js";
+    document.head.appendChild(fieldScript);
+  }
+
   // A single owner for the side-panel family. Each panel supplies its own close action.
   var panels = {};
   window.BeeZillaPanels = {

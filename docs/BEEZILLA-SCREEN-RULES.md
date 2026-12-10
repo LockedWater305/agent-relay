@@ -1,6 +1,6 @@
 # BeeZilla screen rules
 
-Updated 2026-11-23. Every change to a BeeZilla screen is checked against this page.
+Updated 2026-12-10. Every change to a BeeZilla screen is checked against this page.
 It joins three sources: the owner's own words about BeeZilla, the interface lessons
 from the owner's games (Unbearable, Gone Dark / Cozy Driver, Mech Arena), and Miro's
 standard ways of working, which people already know.
@@ -62,6 +62,38 @@ whiteboard. That's so poor that you can list it as a critical design principle."
 4. A new kind of thing on a page is not finished until it can be dragged to the
    board: give it a drag payload (`application/x-beezilla-card`, or a
    `data-bz-card` attribute, or a plain link or picture) and check it lands.
+
+## Critical: work opened on the board stays on the board
+
+1. A tool opened from an Idea Board card uses the card itself or a larger view
+   inside the board. It must not open a floating window over other work. An
+   explicit confirmation is the exception, not the way to display progress,
+   output, an editor, or a preview. An explicit Maximize control can enlarge
+   the card and Restore must return to the same work and draft.
+2. Show generated results where they are made: a song plays from its Music
+   card; a supported 3D model appears by default with a view the person can
+   turn, and its paint controls stay with that same preview. Show progress and
+   actual failures in that card. Never present a preview or unfinished result
+   as a completed file.
+3. Pause stops recording or playback, not unrelated work, and never takes away
+   the ability to type. Ask a useful optional question in the originating
+   conversation while independent authorized work continues. Stop any action
+   that actually needs the answer or confirmation.
+4. Icons and labels, including every X in a hexagon, must be geometrically
+   centered in their button at desktop and mobile sizes. Use the same centered
+   layout and balanced padding for every control. Check the rendered symbol
+   and the pointer hit target, not just the button rectangle.
+
+## Standard: dictate into text, then explicitly submit
+
+Every ordinary free-text field should have an accessible microphone control.
+A press starts dictation for that field only; when recording ends, put the
+transcript into the editable draft. **Never send, save, start a search, or run
+a tool because dictation ended.** The person reviews the words and presses
+that field's own Go, Send, Search or Save control. This is dictation, not a
+two-way conversation. Dedicated voice conversations are separate. Do not
+record credentials, passcodes, or tokens. Don't add a mic to an autosaving
+field until it has a genuine local draft and an explicit commit action.
 
 ## Critical: nothing closes on a click outside it
 

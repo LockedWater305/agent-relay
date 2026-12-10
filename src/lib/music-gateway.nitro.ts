@@ -7,7 +7,7 @@
  * spend our ElevenLabs quota with a short-lived `bz1.*` token (scope `music`) and
  * nothing else: the key stays here.
  *
- *   200  audio/mpeg (bytes, exactly as the provider returned them)
+ *   200  audio/mpeg (complete, checked bytes, exactly as the provider returned them)
  *   400  bad JSON / empty prompt
  *   401  no token, wrong scope, forged or expired
  *   402  the provider says the plan does not cover music — passed through
@@ -16,13 +16,13 @@
  *   503  no music key or no signing secret on this deployment (fail closed)
  */
 import { defineEventHandler } from "h3";
-import { gatedMusic, musicConfigured, verifyInferenceToken } from "./buzzy/public";
+import { gatedMusic, directMusicConfigured, verifyInferenceToken } from "./buzzy/public";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 export default defineEventHandler(async (event) => {
-  if (!musicConfigured()) {
+  if (!directMusicConfigured()) {
     // Fail closed before auth: a 401 would tell a correctly-signed-in user their
     // credential is bad when the deployment simply has no music plan.
     return json(503, { ok: false, code: "not_configured", error: "music has no provider key on this deployment" });
@@ -49,13 +49,13 @@ export default defineEventHandler(async (event) => {
   }
   const prompt = String(body.prompt ?? "").trim();
   if (!prompt) return json(400, { ok: false, code: "no_prompt", error: "prompt is required" });
-  const seconds = Math.min(300, Math.max(3, Number(body.seconds) || 20));
+  const lengthMs = body.seconds === undefined ? undefined : Number(body.seconds) * 1000;
 
   const started = Date.now();
   // A token must not be a way around the plan: the same quota check the web UI
   // enforces runs here, keyed to the account the token was minted for.
-  const made = await gatedMusic(String(verified.claims?.sub ?? ""), prompt, seconds * 1000);
-  if (!made.ok || !made.bytes) {
+  const made = await gatedMusic(String(verified.claims?.sub ?? ""), prompt, lengthMs);
+  if (!made.ok) {
     // 402 is the provider telling us the plan is wrong; plan_required is US saying it.
     // Both must read as "pay", never as "server broke".
     const status =
@@ -71,7 +71,7 @@ export default defineEventHandler(async (event) => {
     headers: {
       "content-type": made.contentType || "audio/mpeg",
       "cache-control": "no-store",
-      "x-bz-seconds": String(seconds),
+      "x-bz-seconds": String(made.durationMs / 1000),
     },
   });
 });

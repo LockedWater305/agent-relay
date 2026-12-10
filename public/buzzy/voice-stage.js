@@ -319,6 +319,22 @@
       html.classList.remove("wb-site-peeking", "wb-site-full");
     };
   }
+  // Moving the live composer between boards must not drop a draft's focus.
+  function moveComposer(target) {
+    if (!target || composer.parentNode === target) return;
+    var typing = input && document.activeElement === input;
+    var range = typing ? [input.selectionStart, input.selectionEnd, input.selectionDirection, input.value] : null;
+    target.appendChild(composer);
+    if (!range) return;
+    function restore() {
+      if (!input.isConnected || input.disabled || (document.activeElement !== document.body && document.activeElement !== input)) return;
+      input.focus({ preventScroll: true });
+      if (document.activeElement === input && input.value === range[3]) input.setSelectionRange(range[0], range[1], range[2]);
+    }
+    restore();
+    // The board may still be hidden until sync shows it.
+    if (document.activeElement === document.body) requestAnimationFrame(restore);
+  }
   function mountBoard() {
     if (board && boardKey !== boardId()) { var was = boardKey; unmountBoard(); carryOver(was, boardId()); }
     if (board || !window.BeeZillaWhiteboard) return;
@@ -329,7 +345,7 @@
       onRecipe: function () { window.dispatchEvent(new CustomEvent("bz:recipes")); },
     });
     stopPageEdges = watchPageEdges(board.root);
-    board.dock.appendChild(composer);
+    moveComposer(board.dock);
     if (threadCol) board.side.appendChild(threadCol);
     // New conversation, where the conversation is (it used to wait in a More menu).
     var tools = board.root.querySelector(".wb-tools");
@@ -347,7 +363,7 @@
   function unmountBoard() {
     if (!board) return;
     if (stopPageEdges) { stopPageEdges(); stopPageEdges = null; }
-    if (start) start.appendChild(composer);
+    moveComposer(start);
     if (threadCol && parking) parking.appendChild(threadCol);
     try { board.destroy(); } catch (_) { /* best effort */ }
     board = null;
@@ -482,15 +498,18 @@
     if ((data.tools || []).some(function (t) { return t && t.name === "make_agent"; })) {
       try { window.dispatchEvent(new CustomEvent("bz:agents")); } catch (_) { /* old browsers */ }
     }
+    var music = window.BeeZillaChatMusic && window.BeeZillaChatMusic.fromDone(data);
     var outs = [];
     (data.artifacts || []).forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.contentType }); });
     [data.audio, data.image].forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.type }); });
     if (data.document && data.document.downloadUrl) {
       outs.push({ url: data.document.libraryUrl || data.document.downloadUrl, title: data.document.filename, contentType: data.document.contentType, id: data.document.documentId ? "out:doc:" + data.document.documentId : null });
     }
-    if (outs.length) openBoard();
+    if (outs.length || music) openBoard();
+    if (music && board) board.flow(music);
     var seen = {};
     outs.forEach(function (o) {
+      if (music && music.url === o.url) return;  // already settled the live Music card
       var id = o.id || flowIdFor(o.url);
       if (seen[id] || !board) return;
       seen[id] = 1;

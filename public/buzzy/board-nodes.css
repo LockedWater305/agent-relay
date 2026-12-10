@@ -1,10 +1,8 @@
 /*
  * The Idea Board's nodes (board-nodes.js, whiteboard.js): the two kinds of card (API use,
- * Browser use, both under the Agent tools beside the rail) and the window that sets each one up.
+ * Browser use, both under the Agent tools beside the rail) and their controls.
  *
- * Same surface and layers as the rest of the board (whiteboard.css): the window sits in the
- * corner History uses (bottom right, above the zoom controls) and under the page's own
- * menus (z-index 48, like the editor). Nothing here closes on a click outside it.
+ * When opened, the controls stay on their own card.
  */
 
 /* ── The two kinds of card ───────────────────────────────────────────────── */
@@ -55,15 +53,9 @@
 }
 .wb-nd-btn:hover, .wb-nd-btn:focus-visible { background: color-mix(in srgb, var(--bz-accent) 12.0%, transparent); outline: none; }
 
-/* ── The window ──────────────────────────────────────────────────────────── */
+/* ── The card controls ──────────────────────────────────────────────────── */
 .wb-nwin {
-  position: absolute;
-  right: 12px;
-  bottom: 60px;
-  z-index: 48;
   box-sizing: border-box;
-  max-width: calc(100% - 90px);
-  max-height: calc(100% - 72px);
   display: flex;
   flex-direction: column;
   border-radius: 14px;
@@ -83,18 +75,29 @@
 /* The window's X is the board's .wb-x (whiteboard.css): 40px, an icon alone in its hexagon. */
 .wb-nwin-x { margin-left: auto; }
 .wb-nwin-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow: auto; }
-.wb-nwin-browser .wb-nwin-body { overflow: hidden; gap: 8px; }
-/* The browser needs room for a readable page, and the board is only as tall as the screen
-   leaves it: this one window is fixed to the screen (board-nodes.js keeps it from the top
-   of the board's work area down). */
-.wb-nwin-browser { position: fixed; right: 12px; bottom: 12px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); }
-/* Resize: the left edge, the top edge and the top-left corner (the window is held to the
-   bottom-right corner). */
-.wb-rs { position: absolute; z-index: 2; touch-action: none; }
-.wb-rs-l { left: -5px; top: 14px; bottom: 14px; width: 10px; cursor: ew-resize; }
-.wb-rs-t { top: -5px; left: 14px; right: 14px; height: 10px; cursor: ns-resize; }
-.wb-rs-tl { left: -6px; top: -6px; width: 18px; height: 18px; cursor: nwse-resize; }
-.wb-rs:hover, .wb-rs:active { background: color-mix(in srgb, var(--bz-accent) 25.0%, transparent); border-radius: 6px; }
+/* Open controls make a larger world card, not a second layer over the board.
+   The board's existing maximize control is the way to get a wider view. */
+.wb-card.wb-node-open {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(560px, 76vw);
+  height: clamp(260px, 52dvh, 460px);
+  padding: 0;
+}
+.wb-node-open > :not(.wb-nwin-inline, .wb-item-max, .wb-handle) { display: none; }
+.wb-card.wb-node-open > .wb-rm { display: none; }
+.wb-node-open > .wb-nwin-inline {
+  position: static;
+  width: 100%; max-width: none; max-height: none; min-height: 0; flex: 1 1 0;
+  border: 0; border-radius: inherit; box-shadow: none;
+  overflow: hidden; user-select: text;
+}
+.wb-world .wb-nwin-inline .wb-nwin-head { padding-left: 36px; }
+.wb-nwin-inline .wb-nwin-head { flex: none; }
+.wb-nwin-inline .wb-nwin-x { display: inline-grid; place-items: center; flex: none; padding: 0; }
+.wb-nwin-inline .wb-nwin-body { position: relative; flex: 1 1 0; gap: 8px; overscroll-behavior: contain; }
+.wb-item-stage > .wb-node-open { overflow: hidden; border-radius: 0; }
 
 /* ── Forms (API use) ─────────────────────────────────────────────────────── */
 .wb-nf { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
@@ -189,6 +192,8 @@ textarea.wb-nf-input { height: auto; padding: 8px 10px; resize: vertical; line-h
 .wb-nw-warn .wb-nw-ico { color: var(--ob-yellow); }
 .wb-nw-grid { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
 .wb-nwin.wb-nw-wide .wb-nw-grid { display: grid; grid-template-columns: minmax(0, 1fr) 280px; overflow: hidden; }
+.wb-nw-inline .wb-nw-grid { flex: 1 0 auto; }
+.wb-nw-inline.wb-nw-wide .wb-nw-grid { overflow: visible; min-height: 280px; }
 .wb-nw-left, .wb-nw-right { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
 .wb-nw-bar { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
 .wb-nw-bar[hidden] { display: none; }
@@ -263,7 +268,7 @@ textarea.wb-nf-input { height: auto; padding: 8px 10px; resize: vertical; line-h
 .wb-nw-stepshead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex: 0 0 auto; }
 .wb-nw-steps { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0; list-style: none; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
 .wb-nwin:not(.wb-nw-wide) .wb-nw-steps { flex: 0 0 auto; max-height: 220px; }
-.wb-nwin:not(.wb-nw-wide) .wb-nw-stage { flex: 0 0 auto; height: 340px; }
+.wb-nwin:not(.wb-nw-wide) .wb-nw-stage { flex: 0 0 auto; height: 260px; }
 .wb-nw-introhead { font-weight: 700; color: #fff; font-size: 1rem; }
 .wb-nw-steps[hidden] { display: none; }
 .wb-nw-step { display: flex; align-items: flex-start; gap: 8px; padding: 5px 6px 5px 8px; border-radius: 8px; background: #1a1d22; border: 1px solid transparent; }
@@ -343,8 +348,5 @@ textarea.wb-nf-input.wb-nw-taskin { font-family: inherit; font-size: 0.9rem; min
   /* The tools are a row across the top on a phone: if they are ever wider than the screen
      they wrap, so every one can be reached. */
   .wb-toolbar { flex-wrap: wrap; justify-content: flex-start; }
-  .wb-nwin { left: 8px; right: 8px; bottom: 8px; width: auto !important; max-width: none; max-height: calc(100% - 64px); }
-  .wb-nwin-browser { top: 64px; height: auto !important; max-height: none; }
-  .wb-rs { display: none; }
   .wb-nf-where { width: 100px !important; }
 }

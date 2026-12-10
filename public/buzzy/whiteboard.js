@@ -508,7 +508,11 @@
   // Only a Library file or a web address shows on a card: never a data: or javascript: address.
   function safeUrl(u) {
     var s = String(u || "");
-    return /^\/api\/buzzy\/assets\/\d{1,15}(?:[?#].*)?$/.test(s) || /^https:\/\/[^\s"'<>]+$/i.test(s) ? s.slice(0, 2048) : "";
+    return /^\/api\/buzzy\/(?:assets\/\d{1,15}|documents\/[a-z0-9_-]{1,90})(?:[?#][^\s"'<>]*)?$/i.test(s) ||
+      /^https:\/\/[^\s"'<>]+$/i.test(s) ? s.slice(0, 2048) : "";
+  }
+  function resultUrl(u) {
+    return safeUrl(u) || (/^\/buzzy\/(?:library|sketch)\?job=[a-z0-9_-]{1,100}$/i.test(String(u || "")) ? String(u) : "");
   }
   function chatOf(c) {
     var j = parseJson(c && c.chat) || {};
@@ -2780,7 +2784,7 @@
       return true;
     }
     function doTool(id) {
-      if (itemView && !editor && !pad && !nodesOpen()) leaveItem(false);
+      if (itemView && !editor && !pad) leaveItem(false);
       if (id === "fit") { world.classList.add("wb-glide"); fit(); setTimeout(function () { world.classList.remove("wb-glide"); }, 420); return; }
       if (id === "upload") { openAttach(); return; }
       if (id === "videoFile") { videoPicker.click(); return; }
@@ -2797,7 +2801,7 @@
         addFrames({ x: spot.x, y: spot.y }, pics);
       }
     }
-    // What each kind starts with. A node's window (board-nodes.js) fills the rest in.
+    // What each kind starts with. The node controls (board-nodes.js) fill the rest in.
     // `at`: where it goes (a drop, a click with the globe); `init`: what it starts with (a job
     // BeeZilla was told in words: { task, startUrl, title, open: false }).
     function addNode(kind, at, init) {
@@ -2814,15 +2818,21 @@
       if (init.open !== false) openNode(made);
       return made;
     }
-    // The window that sets a node up lives in board-nodes.js and is handed what it
-    // needs from the board; it saves into the card through `changed`.
+    // The controls that set a node up live in board-nodes.js and are handed what they
+    // need from the board; they save into the card through `changed`.
     var nodeCtx = {
-      host: body,
-      bar: bar,
       alive: function (c) { return root.isConnected && !gone && !!cardById(c.id); },
-      card: cardById,
+      cardNode: function (c) { return nodes[c.id]; },
       snapshot: snapshot,
       say: say,
+      refreshCard: function (c, opening) {
+        var cur = cardById(c.id), n = nodes[c.id];
+        if (!cur || !n) return;
+        fillCard(n, cur);
+        if (opening && !itemView) { select(c.id, false); reveal(c); }
+        drawLinks();
+        paintSelection();
+      },
       changed: function (c) {
         var cur = cardById(c.id);
         if (!cur) return;
@@ -2839,12 +2849,15 @@
       if (!N || !N.open) { say("This part is still loading. Try again in a moment."); return; }
       closeEditor();
       closeFly();
-      showItem(c, itemView && itemView.id === c.id && itemView.full);
+      c = cardById(c.id);
+      if (!c) return;
+      // Watch or edit on the card itself. Only its standard Maximize button
+      // takes over the board.
+      if (itemView && itemView.id !== c.id) leaveItem(false);
       N.open(c, nodeCtx);
-      addEditorToggle(body.querySelector(".wb-nwin .wb-nwin-head"), c);
     }
     function closeNodes() { var N = window.BeeZillaBoardNodes; if (N && N.closeAll) N.closeAll(); }
-    function nodesOpen() { var N = window.BeeZillaBoardNodes; return !!(N && N.isOpen && N.isOpen()); }
+    function closeInlineNode(container) { var N = window.BeeZillaBoardNodes; if (N && N.closeInline) N.closeInline(container); }
 
     var canvas = el("div", "wb-canvas");
     canvas.tabIndex = 0;
@@ -3546,10 +3559,20 @@
       var sx = c.x * view.z + view.x, sy = c.y * view.z + view.y;
       var m = 30, dx = 0, dy = 0;
       var sw = sideOpen ? (sideWrap.offsetWidth || 0) : 0;
+      var top = m, bottom = r.height - m;
+      if (n.classList.contains("wb-node-open")) {
+        var seen = seenCanvas(), chrome = document.getElementById("bzChromeHead");
+        var cover = chrome ? chrome.getBoundingClientRect() : null;
+        // Its anchored controls must be reachable even when the page has scrolled
+        // and the site header is pinned in front of the upper part of the board.
+        top = seen.top + 12;
+        if (cover && cover.height && cover.bottom < r.bottom) top = Math.max(top, cover.bottom - r.top + 12);
+        bottom = seen.bottom - 12;
+      }
       if (sx + w > r.width - m - sw) dx = (r.width - m - sw) - (sx + w);
       if (sx + dx < m + bar.offsetWidth) dx = m + bar.offsetWidth - sx;
-      if (sy + h > r.height - m) dy = r.height - m - (sy + h);
-      if (sy + dy < m) dy = m - sy;
+      if (sy + h > bottom) dy = bottom - (sy + h);
+      if (sy + dy < top) dy = top - sy;
       if (!dx && !dy) return;
       world.classList.add("wb-glide");
       view.x += dx; view.y += dy;
@@ -3561,6 +3584,7 @@
     // ── Cards ────────────────────────────────────────────────────────────
     var nodes = {};
     var itemView = null, itemTimer = 0, autoChat = true;
+    var readingIntent = 0; // a result cannot bring back the view it was asked from after the reader moved on
     function boardFoot(n) { return itemView && itemView.node === n ? itemView.foot : n; }
     function itemButton(cls, label, text) {
       var b = el("button", cls, cls === "wb-item-max" ? "" : text);
@@ -3643,6 +3667,7 @@
     function showItem(c, full) {
       clearTimeout(itemTimer);
       if (!c || !nodes[c.id] || gone) return;
+      if (!itemView || itemView.id !== c.id || itemView.full !== !!full) readingIntent++;
       var wasNear = itemView && itemView.id === c.id && !itemView.full;
       if (itemView && itemView.id !== c.id) leaveItem(false);
       if (!itemView) {
@@ -3681,6 +3706,7 @@
       clearTimeout(itemTimer);
       var old = itemView;
       if (!old) return;
+      readingIntent++;
       itemView = null;
       autoChat = false;
       world.inert = false;
@@ -3690,6 +3716,7 @@
       if (members) members.remove();
       moveItem(old.node, world, old.next && old.next.parentNode === world ? old.next : null);
       itemStage.hidden = true;
+      if (old.node.classList.contains("wb-node-open")) onGrown();
       if (focus && nodes[old.id]) old.node._itemMax.focus({ preventScroll: true });
       canvas.dispatchEvent(new CustomEvent("wb:item-view", { detail: { id: old.id, mode: "board" } }));
     }
@@ -3717,11 +3744,11 @@
       clearTimeout(itemTimer);
       // Let a double-click open the existing editor before the card changes position.
       itemTimer = setTimeout(function () {
-        if (!gone && !itemView && !pointerBusy && !editor && !pad && !nodesOpen() && nodes[c.id]) showItem(c, false);
+        if (!gone && !itemView && !pointerBusy && !editor && !pad && nodes[c.id]) showItem(c, false);
       }, 330);
     }
     function maybeShowConversation(c) {
-      if (autoChat && !itemView && !editor && !pad && !nodesOpen() && !pointerBusy && c) showItem(c, false);
+      if (autoChat && !itemView && !editor && !pad && !pointerBusy && c) showItem(c, false);
     }
     maxItem.addEventListener("click", function () {
       if (!itemView) return;
@@ -3731,7 +3758,7 @@
     // Opening the main Talk box is new intent. Incoming tokens themselves never
     // reopen an item after the person chose to leave it or moved to other work.
     function talkIntent(e) {
-      if (editor || pad || nodesOpen() || !e.target.closest || !e.target.closest("textarea, [contenteditable], .talk-btn")) return;
+      if (editor || pad || !e.target.closest || !e.target.closest("textarea, [contenteditable], .talk-btn")) return;
       if (itemView && itemView.id === CHAT_ID) return; // typing a follow-up must not arm an unseen future reopen
       if (itemView) leaveItem(false);
       autoChat = true;
@@ -3744,13 +3771,14 @@
     function boardIntent(e) {
       clearTimeout(itemTimer);
       if (!canvas.contains(e.target)) return;
+      readingIntent++;
       autoChat = false;
-      if (itemView && !itemView.full && !editor && !pad && !nodesOpen()) { leaveItem(false); holdWheel(true); }
+      if (itemView && !itemView.full && !editor && !pad) { leaveItem(false); holdWheel(true); }
     }
     root.addEventListener("pointerdown", boardIntent, true);
     root.addEventListener("wheel", boardIntent, { capture: true, passive: true });
     root.addEventListener("keydown", function (e) {
-      if (!itemView || e.key !== "Escape" || e.defaultPrevented || editor || pad || nodesOpen() ||
+      if (!itemView || e.key !== "Escape" || e.defaultPrevented || editor || pad ||
           !fly.hidden || !attachBox.hidden || !hist.hidden || !keyList.hidden || drawing) return;
       // A dialog/editor or an open menu owns its own Escape, including unsaved fields.
       if (!itemStage.contains(e.target) && !dock.contains(e.target) && e.target !== canvas) return;
@@ -3870,7 +3898,7 @@
       if (room.r > room.l) { w = Math.min(w, room.w); h = Math.min(h, room.h); }
       n.style.width = w + "px";
       n.style.height = h ? h + "px" : "";
-      n.style.maxHeight = "";   // resize.js unsets the limit during a drag
+      fitStackedReader(c, n);   // resize.js unsets the limit during a drag
       if (n.bzSized) return;
       n.bzSized = true;
       // While it is pulled, the board is busy like it is for any drag: an update from the
@@ -3917,6 +3945,12 @@
       sizeChat(c, n);
     }
     function fillCard(n, c) {
+      // A status update or debounced edit must not recreate an open node and
+      // discard its active connection, draft, or keyboard focus.
+      if (NODE_KINDS[kindOf(c)] && n.classList.contains("wb-node-open")) {
+        n.setAttribute("aria-label", KIND_LABEL[kindOf(c)] + ": " + (c.title || "Untitled"));
+        return;
+      }
       fillCardBody(n, c);
       // All kinds, including a chat rebuilt while it is streaming, share one control.
       if (!n._itemMax) {
@@ -3934,6 +3968,7 @@
       if (itemView && itemView.node === n) listAreaItems(c);
     }
     function fillCardBody(n, c) {
+      if (n._modelView && (kindOf(c) !== "model" || c.url !== n._modelView.url || !paintableModel(c))) releaseModelView(n);
       if (kindOf(c) === "chat") { fillChat(n, c); return; }
       if (kindOf(c) === "area") { fillArea(n, c); return; }
       if (kindOf(c) === "sketch") { fillSketch(n, c); return; }
@@ -3977,32 +4012,27 @@
         n.appendChild(img);
       } else if (k === "image" && c.state === "running") {
         n.appendChild(el("span", "wb-progress", c.body || "Making the picture…"));
-      } else if (k === "track") {
+      } else if (k === "track" && c.state !== "failed") {
         var waveBox = el("div", "wb-wave");
-        if (c.url && c.state !== "running" && window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.player(c.url, { title: c.title }));
-        else if (window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.placeholder(c.body || "Composing…"));
+        if (c.url && c.state !== "running") {
+          if (window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.player(c.url, { title: c.title }));
+          else { var audio = el("audio"); audio.controls = true; audio.preload = "metadata"; audio.src = c.url; waveBox.appendChild(audio); }
+        } else if (window.BeeZillaWave) waveBox.appendChild(window.BeeZillaWave.placeholder(c.body || "Composing…"));
+        else waveBox.appendChild(el("span", "wb-progress", c.body || "Composing…"));
         n.appendChild(waveBox);
       } else if (k === "model") {
         var m = el("div", "wb-model");
-        if (c.thumb) { var t = el("img", "wb-img"); t.src = c.thumb; t.alt = ""; t.draggable = false; m.appendChild(t); }
-        else m.appendChild(icon("cube", "wb-cube" + (c.state === "running" ? " wb-spin" : "")));
+        if (c.url && c.state !== "running" && paintableModel(c)) {
+          mountModelView(n, c, m);
+        } else if (c.thumb) {
+          var t = el("img", "wb-img"); t.src = c.thumb; t.alt = ""; t.draggable = false; m.appendChild(t);
+        } else m.appendChild(icon("cube", "wb-cube" + (c.state === "running" ? " wb-spin" : "")));
         if (c.state === "running") m.appendChild(el("span", "wb-progress", c.body || "Building the 3D model…"));
         else if (c.url) {
           var dl = el("a", "wb-open", "Download the 3D model");
           dl.href = c.url; dl.download = c.title || "model.glb";
           dl.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
           m.appendChild(dl);
-          // Paint the parts to change on the model itself; only those change (model-paint.js).
-          // Offered for a .glb or .gltf, which the card's own file details say (an asset number says
-          // nothing about the format: the Library also holds .obj and .usdz files the painter cannot open).
-          if (paintableModel(c)) {
-            var pb = el("button", "wb-open wb-paint3d", "Paint changes");
-            pb.type = "button";
-            pb.title = "Open the model, paint the parts you want changed (red, blue) and say how — only those parts change";
-            pb.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
-            pb.addEventListener("click", function (e) { e.stopPropagation(); openPainter(c); });
-            m.appendChild(pb);
-          }
         }
         n.appendChild(m);
       } else if (k === "video") {
@@ -4016,16 +4046,23 @@
         var g = el("span", "wb-glyph wb-g-" + k, GLYPH[k]);
         g.setAttribute("aria-hidden", "true");
         n.appendChild(g);
+        if (roleOf(k) === "output" && resultUrl(c.url)) {
+          var href = resultUrl(c.url);
+          var openResult = el("a", "wb-open", href.indexOf("/buzzy/library?") === 0 ? "Open in Library" : "Open result");
+          openResult.href = href; openResult.target = "_blank"; openResult.rel = "noopener";
+          openResult.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+          n.appendChild(openResult);
+        }
       }
       if (NODE_KINDS[k]) paintNode(n, c);
-      if ((k === "agent" || k === "skill" || k === "memory" || k === "note" || k === "person" || (roleOf(k) === "output" && !c.url)) && c.body) {
+      if ((k === "agent" || k === "skill" || k === "memory" || k === "note" || k === "person" || (roleOf(k) === "output" && k !== "track" && !c.url)) && c.body) {
         n.appendChild(el("p", "wb-body-text", c.body));
       } else if ((k === "agent" || k === "skill" || k === "note" || k === "person") && !c.body) {
         n.appendChild(el("p", "wb-body-text wb-empty", "Double-click to write it."));
       }
       // An orchestration card's words (a decision's question, an approval's ask…).
       if (FLOW[k] && c.body) n.appendChild(el("p", "wb-body-text", c.body));
-      if (c.state === "failed" && c.err) n.appendChild(el("p", "wb-err", c.err));
+      if (c.state === "failed" && (c.err || k === "track")) n.appendChild(el("p", "wb-err", c.err || "No playable track came back."));
       keep.forEach(function (x) { n.appendChild(x); });
       if (!keep.length) {
         var rm = el("button", "wb-rm");
@@ -4162,8 +4199,9 @@
     function rebuild() {
       var resume = itemView && { id: itemView.id, full: itemView.full, fromNear: itemView.fromNear };
       leaveItem(false);
+      closeInlineNode(body);
       if (side.parentNode !== sideHome) sideHome.appendChild(side);   // never thrown out with a card
-      Object.keys(nodes).forEach(function (id) { nodes[id].remove(); });
+      Object.keys(nodes).forEach(function (id) { releaseModelView(nodes[id]); nodes[id].remove(); });
       nodes = {};
       selected = {};
       state.cards.forEach(renderCard);
@@ -4193,45 +4231,227 @@
       var r = canvas.getBoundingClientRect();
       return toWorld(r.left + Math.max(140, r.width * 0.35), r.top + Math.max(80, r.height * 0.3));
     }
+
+    // End products are regular, maximizable cards. Give only a newly created
+    // panel a place: do not reflow an existing/manual arrangement at completion.
+    var RESULT_GAP = 38;
+    var outputMoves = new Map();
+    var outputFrame = 0, outputTimer = 0;
+    function phoneResults() { return window.innerWidth <= 700; }
+    function assetKey(url) {
+      var u = resultUrl(url);
+      var id = /^\/api\/buzzy\/(assets|documents)\/([^?#]+)(?:[?#]|$)/.exec(u || "");
+      return id ? id[1] + ":" + id[2] : u;
+    }
+    function sameOutput(url) {
+      var key = assetKey(url);
+      return key && state.cards.find(function (c) { return assetKey(c.url) === key; });
+    }
+    function fitStackedReader(c, n) {
+      var k = kindOf(c), cap = Infinity;
+      // A compact mobile reader scrolls inside its own space. Later transcript
+      // growth must not cover the next panel or its maximize button. A manually
+      // sized reader and the immersive stage always retain their own sizes.
+      if (phoneResults() && !c.h && (k === "chat" || k === "ask")) {
+        state.cards.forEach(function (child) {
+          var tag = String(child.flow || "");
+          var owns = k === "ask" ? tag.indexOf("out:ask:" + c.id + ":") === 0 : /^out:(?!ask:)/.test(tag);
+          if (owns && Math.abs(child.x - c.x) <= 3 && child.y - c.y >= 230) cap = Math.min(cap, child.y - c.y - RESULT_GAP);
+        });
+      }
+      var css = isFinite(cap) ? "min(var(--wb-read-room, 70vh), " + Math.max(192, cap) + "px)" : "";
+      if (n.style.maxHeight !== css) n.style.maxHeight = css;
+    }
+    function outputBox(c) {
+      var n = nodes[c.id], f = n && boardFoot(n), kind = kindOf(c);
+      var w = f && f.offsetWidth || 240, h = f && f.offsetHeight || 140;
+      // An empty media placeholder gains height after loading. Leave room now
+      // rather than moving the card later, after the person might have dragged it.
+      if (kind === "image" || kind === "video" || kind === "model") h = Math.max(h, kind === "image" ? 232 : 260);
+      if (phoneResults() && (kind === "chat" || kind === "ask")) h = Math.max(h, Math.min(390, chatRoom().h));
+      return { w: w, h: h };
+    }
+    function placeOutput(c, source) {
+      if (!c || !source || source === c) return;
+      var mobile = phoneResults(), from = outputBox(source), size = outputBox(c);
+      var x = source.x + (mobile ? 0 : from.w + RESULT_GAP);
+      var y = source.y + (mobile ? from.h + RESULT_GAP : 0);
+      // Walk along the layout axis past occupied space; don't move other cards.
+      var boxes = state.cards.filter(function (o) { return o !== c && o !== source && kindOf(o) !== "area"; }).map(function (o) {
+        var s = outputBox(o);
+        return { x1: o.x, y1: o.y, x2: o.x + s.w, y2: o.y + s.h };
+      });
+      for (var i = 0; i < boxes.length; i++) {
+        var hit = boxes.find(function (b) { return x < b.x2 + 16 && x + size.w + 16 > b.x1 && y < b.y2 + 16 && y + size.h + 16 > b.y1; });
+        if (!hit) break;
+        if (mobile) y = hit.y2 + RESULT_GAP; else x = hit.x2 + RESULT_GAP;
+      }
+      c.x = Math.round(x); c.y = Math.round(y);
+      place(c);
+      if (nodes[source.id]) fitStackedReader(source, nodes[source.id]);
+    }
+
+    function resultOrigin(source) {
+      return source ? { id: source.id, intent: readingIntent, steered: steeredAt } : null;
+    }
+    function canShowResult(origin, source) {
+      var editorAPI = window.BeeZillaBoardNodes;
+      if (!source || !origin || gone || !root.isConnected || document.hidden ||
+          origin.intent !== readingIntent || origin.steered !== steeredAt || Date.now() - steeredAt < 4000 ||
+          pointerBusy || drawing || editor || pad || (editorAPI && editorAPI.isOpen()) || dragging ||
+          (itemView && (itemView.full || itemView.id !== source.id)) ||
+          Array.from(document.querySelectorAll('[aria-modal="true"]')).some(function (n) { return n.getClientRects().length > 0; })) return false;
+      if (!itemView && Object.keys(selected).some(function (id) { return id !== source.id; })) return false;
+      var draft = source.id === CHAT_ID ? document.getElementById("chatInput") : nodes[source.id] && nodes[source.id].querySelector(".wb-ask-in");
+      if (draft && String(draft.value || "").trim()) return false;
+      var active = document.activeElement;
+      if (typingInto(active)) {
+        // An empty composer that just sent this turn can stay focused. Text
+        // being entered, or a field belonging to some other item, wins.
+        if (active.isContentEditable || active.tagName === "SELECT" || String(active.value || "").trim()) return false;
+        if (!(nodes[source.id] && nodes[source.id].contains(active)) &&
+            !(source.id === CHAT_ID && active.id === "chatInput")) return false;
+      }
+      var selection = window.getSelection && window.getSelection();
+      return !(selection && !selection.isCollapsed);
+    }
+    function overviewResult(c, origin) {
+      if (!c || !origin || outputFrame || !canShowResult(origin, cardById(origin.id))) return;
+      outputFrame = requestAnimationFrame(function () {
+        outputFrame = 0;
+        var source = cardById(origin.id);
+        if (!canShowResult(origin, source) || !cardById(c.id) || !canvas.clientWidth) return;
+        var wasReading = !!itemView;
+        if (wasReading) leaveItem(false);
+        autoChat = false;
+        var room = openArea(), b = bounds([source, c]);
+        var padding = 18, old = view.z, spread = b.x2 - b.x1, height = b.y2 - b.y1;
+        if (source.id === CHAT_ID && phoneResults() && !source.w) spread = Math.max(spread, source.x + 360 - b.x1);
+        var both = Math.min((room.w - 2 * padding) / spread, (room.h - 2 * padding) / height);
+        if (phoneResults() && both < old * 0.78) {
+          // On a narrow screen keep the conversation legible: show the second
+          // panel's title and a preview before shrinking to fit a long picture.
+          height = Math.min(height, Math.max(source.y + 100, c.y + 112) - b.y1);
+          both = Math.min((room.w - 2 * padding) / spread, (room.h - 2 * padding) / height);
+        }
+        var x1 = b.x1 * old + view.x, y1 = b.y1 * old + view.y;
+        if (!wasReading && x1 >= room.x && y1 >= room.y &&
+            x1 + spread * old <= room.x + room.w && y1 + height * old <= room.y + room.h) return;
+        var z = clamp(Math.min(old * 0.93, both), ZMIN, old);
+        stopGlide();
+        world.classList.add("wb-glide");
+        view.z = z;
+        view.x = room.x + Math.max(0, (room.w - spread * z) / 2) - b.x1 * z;
+        view.y = room.y + Math.max(0, (room.h - height * z) / 2) - b.y1 * z;
+        applyView();
+        clearTimeout(outputTimer);
+        outputTimer = setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
+        state.viewSet = true;
+        persist();
+      });
+    }
     // ── Paint changes on a 3D model (testers, 2026-11-24) ─────────────────────
     // The painter is loaded the first time it is needed. What it makes goes back on the
     // board: the changed model beside the original (kept), a note per painted colour with what
     // was asked (carrying that brush's colour), a picture of each painted area, and the lines
     // between them: original → note → changed model, and picture → note.
-    var painterOpen = false;
-    // A board that was put away (the page switched to another conversation) takes no more cards: what the painter
-    // makes then would land in a copy nobody sees and nothing would save it.
-    var GONE_SAYS = "The board this model was on is not open any more (the conversation changed). The changed model is in your Library. Open that conversation again and press Paint changes on the model; your paint is still here.";
-    function openPainter(c) {
-      if (painterOpen) return;
-      painterOpen = true;
-      var current = c;           // what the next change starts from: every change makes a new model card
-      var opener = document.activeElement;
-      say("Opening the model…");
-      import("/buzzy/model-paint.js").then(function (mod) {
-        return mod.open({
-          url: c.url,
-          title: c.title || "3D model",
-          // Said before any work is done, so nothing is made that has nowhere to go.
-          canPlace: function (cards) {
-            if (gone || !root.isConnected) return GONE_SAYS;
-            var room = MAX_CARDS - state.cards.length;
-            return room >= cards ? "" : "The board needs room for " + cards + " more cards to put the changes on it and has " + Math.max(0, room) + ". Remove a few cards, then press the button again.";
-          },
-          place: function (res) {
-            if (gone || !root.isConnected) return GONE_SAYS;      // said in words by the painter, which keeps the paint
-            var made = placePainted(current, res);
-            if (made) current = made;
-            return !!made;
-          },
-          onClose: function () {
-            painterOpen = false;
-            // Back to where the person was: the button they pressed, or the card it was on.
-            var back = opener && opener.isConnected ? opener : nodes[current.id] || nodes[c.id];
-            if (back && back.focus) { try { back.focus({ preventScroll: true }); } catch (_) { /* best effort */ } }
-          },
+    var openModels = new Set();
+    var modelContextLimit = 4;
+    var GONE_SAYS = "The board this model was on is not open any more. The changed model is in your Library.";
+    function releaseModelView(n) {
+      var v = n._modelView;
+      if (!v) return;
+      n._modelView = null;
+      v.disposed = true;
+      if (v.observer) v.observer.disconnect();
+      if (v.controller) v.controller.abort();
+      openModels.delete(v);
+    }
+    function mountModelView(n, c, m) {
+      var v = n._modelView;
+      if (v) { m.appendChild(v.slot); return; }   // board redraw keeps one live camera and paint draft
+      var slot = el("div", "wb-model-view");
+      var status = el("span", "wb-model-status", "Loading the 3D preview…");
+      status.setAttribute("role", "status");
+      var preview = el("div", "wb-model-canvas");
+      var show = el("button", "wb-open", "Open 3D preview"); show.type = "button"; show.hidden = true;
+      var paint = el("button", "wb-open wb-paint3d", "Paint changes"); paint.type = "button"; paint.disabled = true;
+      paint.setAttribute("aria-expanded", "false");
+      slot.append(preview, status, show, paint); m.appendChild(slot);
+      v = n._modelView = { url: c.url, slot: slot, observer: null, controller: null, handle: null, visible: false, disposed: false };
+      var current = c;
+      function reset(message, allowOpen) {
+        v.controller = null; v.handle = null; openModels.delete(v);
+        paint.disabled = true; paint.setAttribute("aria-expanded", "false"); paint.textContent = "Paint changes";
+        status.textContent = message; status.hidden = false; show.hidden = !allowOpen;
+        onGrown();
+      }
+      function start() {
+        if (v.disposed || v.controller || !n.isConnected) return;
+        if (openModels.size >= modelContextLimit) {
+          // Prefer a nonvisible idle card. Never discard paint/work to open another view.
+          var idle = Array.from(openModels).find(function (o) {
+            if (o.visible || !o.handle) return false;
+            var state = o.handle.state();
+            return !state.busy && !state.dirty;
+          });
+          if (idle) idle.controller.abort();
+          if (openModels.size >= modelContextLimit) {
+            reset("Close another 3D preview to view this model.", true); return;
+          }
+        }
+        var run = new AbortController();
+        v.controller = run; openModels.add(v); show.hidden = true;
+        status.textContent = "Loading the 3D preview…"; status.hidden = false;
+        import("/buzzy/model-paint.js").then(function (mod) {
+          if (run.signal.aborted || v.disposed || !n.isConnected) return null;
+          return mod.open({
+            host: preview, cardId: c.id, signal: run.signal, url: c.url, title: c.title || "3D model",
+            canPlace: function (cards) {
+              if (gone || !root.isConnected) return GONE_SAYS;
+              var room = MAX_CARDS - state.cards.length;
+              return room >= cards ? "" : "Make room for " + cards + " more cards on the board first.";
+            },
+            place: function (res) {
+              if (gone || !root.isConnected) return GONE_SAYS;
+              var made = placePainted(current, res);
+              if (made) current = made;
+              return !!made;
+            },
+            onClose: function () {
+              if (v.disposed || v.controller !== run) return;
+              reset("3D preview closed.", true);
+              if (!run.signal.aborted && show.isConnected) show.focus({ preventScroll: true });
+            },
+          });
+        }).then(function (handle) {
+          if (v.disposed || v.controller !== run) return;
+          if (!handle) { reset("3D preview is not available.", true); return; }
+          v.handle = handle;
+          status.hidden = true;
+          paint.disabled = !!handle.state().failed;
+          onGrown();
+        }).catch(function (e) {
+          if (!v.disposed && v.controller === run) reset("The model could not be opened: " + (e && e.message ? e.message : e), true);
         });
-      }).catch(function (e) { painterOpen = false; say("The model could not be opened: " + (e && e.message ? e.message : e)); });
+      }
+      slot.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      slot.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      show.addEventListener("click", start);
+      paint.addEventListener("click", function () {
+        if (!v.handle) return;
+        var editing = paint.getAttribute("aria-expanded") !== "true";
+        if (!v.handle.setPainting(editing)) return;
+        paint.setAttribute("aria-expanded", String(editing)); paint.textContent = editing ? "Hide paint controls" : "Paint changes";
+        onGrown();
+      });
+      if (window.IntersectionObserver) {
+        v.observer = new IntersectionObserver(function (entries) {
+          v.visible = entries.some(function (entry) { return entry.isIntersecting; });
+          if (v.visible && !v.controller && show.hidden) start();
+        });
+        v.observer.observe(slot);
+      } else requestAnimationFrame(start);
     }
     /** The changed model, its notes and pictures, and the lines between them; null (nothing added) when there is no room. */
     function placePainted(from, res) {
@@ -4306,7 +4526,8 @@
       if (drawing && gone[drawing.card.id]) { drawing = null; sketchStrip.hidden = true; }
       state.cards = state.cards.filter(function (c) { return !gone[c.id]; });
       state.links = state.links.filter(function (l) { return !gone[l.from] && !gone[l.to]; });
-      ids.forEach(function (id) { if (nodes[id]) { nodes[id].remove(); delete nodes[id]; } delete selected[id]; });
+      ids.forEach(function (id) { outputMoves.delete(id); if (nodes[id]) { closeInlineNode(nodes[id]); releaseModelView(nodes[id]); nodes[id].remove(); delete nodes[id]; } delete selected[id]; });
+      state.cards.forEach(function (c) { if ((c.id === CHAT_ID || c.kind === "ask") && nodes[c.id]) fitStackedReader(c, nodes[c.id]); });
       selectedLink = null;
       drawLinks();
       refreshHint();
@@ -4329,9 +4550,11 @@
     function paintSelection() {
       Object.keys(nodes).forEach(function (id) { nodes[id].classList.toggle("wb-on", !!selected[id]); });
       var n = Object.keys(selected).length;
-      // A chat or an animation alone has its own controls; the bar would sit over them.
+      // An expanded node, chat or animation alone has its own controls;
+      // the global selection bar would sit over them.
       var lone = n === 1 ? cardById(Object.keys(selected)[0]) : null;
-      selbar.hidden = n === 0 || !!(lone && (kindOf(lone) === "ask" || kindOf(lone) === "frames"));
+      var inlineNode = lone && nodes[lone.id] && nodes[lone.id].classList.contains("wb-node-open");
+      selbar.hidden = n === 0 || !!(lone && (kindOf(lone) === "ask" || kindOf(lone) === "frames" || inlineNode));
       if (n === 0) { namer.hidden = true; recipeBtn.hidden = false; }
       selCount.textContent = n === 1 ? "1 card" : n + " cards";
       areaBtn.hidden = !state.cards.some(function (c) { return selected[c.id] && kindOf(c) !== "area"; });
@@ -5591,7 +5814,7 @@
       n.className = "wb-card wb-k-ask wb-r-ask" + (selected[c.id] ? " wb-on" : "") + (busy ? " wb-s-running" : "");
       n.style.width = (Number(c.w) > 0 ? clamp(Math.round(Number(c.w)), 240, 900) : ASK_W) + "px";
       n.style.height = Number(c.h) > 0 ? Math.max(clamp(Math.round(Number(c.h)), 170, 1400), n.bzReadHeight || 0) + "px" : "";
-      n.style.maxHeight = "";
+      fitStackedReader(c, n);
       var top = el("div", "wb-ctop");
       top.appendChild(icon("chat", "wb-cico"));
       top.appendChild(el("span", "wb-ckind", c.title && c.title !== "Chat" ? c.title : "Chat"));
@@ -5776,6 +5999,7 @@
       if (!cardById(c.id)) return;
       if (freshAsk === c.id) freshAsk = null;
       showItem(c, itemView && itemView.id === c.id && itemView.full);
+      var resultsFrom = resultOrigin(c);
       delete askDrafts[c.id];
       var ctx = askContext(c.id, state.cards, state.links);
       var about = askAbout(c);
@@ -5909,7 +6133,7 @@
         ch.m = ch.m.slice(-CHAT_KEEP);
         cur.chat = chatText(ch);
         if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
-        placeAskFiles(cur, turn.f);
+        placeAskFiles(cur, turn.f, resultsFrom);
         drawLinks();
         persist();
         // The reply grew in its card. If the person went back to the board or started
@@ -5918,19 +6142,20 @@
       }
     }
     // What a chat made goes on the board beside it, joined to it, like BeeZilla's own work.
-    function placeAskFiles(c, files) {
+    function placeAskFiles(c, files, origin) {
       if (!files || !files.length) return;
-      var n0 = nodes[c.id];
-      var x = c.x + (n0 ? boardFoot(n0).offsetWidth : ASK_W) + 80;
-      var y = c.y;
       files.forEach(function (f) {
-        if (state.cards.some(function (k) { return k.url === f.u; })) return;      // already on the board
+        if (sameOutput(f.u)) return;  // a repeated receipt is not another panel or camera move
         var kind = f.k === "image" ? "image" : f.k === "audio" ? "track" : "file";
-        var spot = freeSpot(x, y, 220, 160);
         var made = addCard({ kind: kind, title: f.t || (kind === "image" ? "From the chat" : "File"), url: f.u,
-          contentType: kind === "image" ? (/\.gif(?:$|\?)/i.test(f.t || "") ? "image/gif" : "image/png") : kind === "track" ? "audio/mpeg" : "" }, { x: spot.x, y: spot.y, exact: true }, true);
-        if (made) link(c.id, made.id, null, null, true);
-        y = spot.y + 40;
+          contentType: kind === "image" ? (/\.gif(?:$|\?)/i.test(f.t || "") ? "image/gif" : "image/png") : kind === "track" ? "audio/mpeg" : "",
+          flow: "out:ask:" + c.id + ":" + uid(),
+          exact: true,
+        }, { x: c.x, y: c.y }, true);
+        if (!made) return;
+        placeOutput(made, c);
+        link(c.id, made.id, null, null, true);
+        overviewResult(made, origin);
       });
     }
     function cardAt(x, y) {
@@ -6543,6 +6768,7 @@
       var words = el("input", "wb-fpad-words");
       words.type = "text";
       words.maxLength = 300;
+      words.setAttribute("data-bz-dictate", "Animation frame description");
       words.value = f.w || "";
       words.placeholder = "What happens in this frame? (you can leave it)";
       words.setAttribute("aria-label", "What happens in this frame");
@@ -6552,6 +6778,7 @@
       foot.appendChild(done);
       box.appendChild(foot);
       body.appendChild(box);
+      if (window.BeeZillaFieldDictation) window.BeeZillaFieldDictation.scan(box);
       var st = { c: c, fid: fid, tool: "pen", color: INK[0], size: "m", dirty: false, undo: [], warned: false, box: box };
       pad = st;
       var g = cv.getContext("2d", { willReadFrequently: true });
@@ -7069,7 +7296,7 @@
     // marker as the pen a new drawing starts with.
     function setTool(t) {
       t = String(t || "select");
-      if (itemView && t !== "select" && !editor && !pad && !nodesOpen()) leaveItem(false);
+      if (itemView && t !== "select" && !editor && !pad) leaveItem(false);
       if (/^sketch:/.test(t)) { sketchPen = t.slice(7) || "pen"; t = "sketch"; }
       if (!toolInfo[t] && t !== "sketch") t = "select";
       tool = t;
@@ -7113,6 +7340,7 @@
     }
     canvas.addEventListener("pointerdown", function (e) {
       if (e.pointerType !== "touch") return;
+      if (e.target.closest && e.target.closest(".wb-nwin-inline")) return;
       fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
       var ids = fingerIds();
       if (ids.length < 2) return;
@@ -7383,7 +7611,7 @@
     }
     root.addEventListener("wheel", function (e) {
       if (wheelHere || e.ctrlKey || e.metaKey) return;
-      if (itemStage.contains(e.target)) return;
+      if (itemStage.contains(e.target) || (e.target.closest && e.target.closest(".wb-model-canvas canvas, .wb-nwin-inline"))) return;
       // Not the board's: its pan and the conversation's own scrolling never see it.
       e.stopPropagation();
       // Where nothing on the board would scroll, the browser scrolls the page as it
@@ -7811,7 +8039,7 @@
       // On a button inside a chat or an animation (Ask, Draw, a speed…), Delete is not "remove this card".
       if ((e.key === "Delete" || e.key === "Backspace") && a !== canvas && a.closest && a.closest(".wb-k-ask, .wb-k-frames") && !(a.classList && a.classList.contains("wb-card"))) return;
       if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeSelected(); return; }
-      if (e.key === "Escape") { closeMenu(); stopDrawing(); closeEditor(); closeFly(); clearArea(); closeAttach(); closeNodes(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
+      if (e.key === "Escape") { closeMenu(); stopDrawing(); closeEditor(); closeFly(); clearArea(); closeAttach(); keyList.hidden = true; hist.hidden = true; closeSell(); clearSelection(); setTool("select"); return; }
       // Enter edits the card that is selected (Miro); in a chat, it goes to its box.
       if (e.key === "Enter" && !mod && !e.altKey && a === canvas) {
         var only = Object.keys(selected);
@@ -8184,6 +8412,14 @@
       if (step.kind === "agent" && !cardByFlow("agent")) return null;
       var fid = String(step.id);
       var c = cardByFlow(fid);
+      var isOutput = step.kind === "output";
+      var readyOutput = isOutput && step.state === "done" && !!resultUrl(step.url);
+      if (isOutput && c && !c.state && c.url) return c;
+      if (isOutput && c && c.state === "failed" && step.state === "failed" && c.err === step.detail) return c;
+      if (readyOutput && !c) {
+        var already = sameOutput(step.url);
+        if (already) return already; // SSE, JSON and async pollers can all report the same file
+      }
       // A browser job BeeZilla was asked for in words: it is a globe on the board, like any other.
       if (c && c.kind === "browser") { workNode(c, step); return c; }
       if (!c && step.node && /^browser:/.test(fid)) {
@@ -8193,7 +8429,9 @@
         if (!c) return null;
         c.body = nodeBody(c);
         if (gparent) { link(gparent.id, c.id, null, null, true); drawLinks(); }
-        reveal(c);
+        // A background job has its own card, but must not pull the canvas away
+        // from the work the person is already reading or editing.
+        if (!itemView && !editor && !body.querySelector(".wb-node-open")) reveal(c, true);
         workNode(c, step);
         return c;
       }
@@ -8205,8 +8443,12 @@
         // browser node downloaded hangs from that node).
         var parent = step.parent ? (cardByFlow(String(step.parent)) || cardById(String(step.parent))) : null;
         if (!parent && step.kind !== "agent") parent = cardByFlow("agent");
+        // Keep workflow links pointing at their actual step, but start the new
+        // result panel at the conversation that the person is reading.
+        var source = isOutput ? cardById(CHAT_ID) || parent : null;
         var at;
-        if (step.kind === "agent") {
+        if (source) at = { x: source.x, y: source.y };
+        else if (step.kind === "agent") {
           // Top-left of the part of the board you can see, or right of the conversation
           // card when that is where it sits.
           var cr = canvas.getBoundingClientRect(), oa = openArea();
@@ -8229,6 +8471,7 @@
         c = addCard({
           kind: kind, title: step.title || KIND_LABEL[kind], body: step.detail || "",
           url: step.url || "", contentType: step.contentType || "", flow: fid,
+          exact: !!source,
           state: step.state === "done" ? "" : (step.state || ""), taskId: step.taskId,
         }, at, true);
         if (!c) return null;
@@ -8238,8 +8481,14 @@
           if (l) drawLinks();
         }
         fillCard(nodes[c.id], c);
+        if (source) {
+          placeOutput(c, source);
+          var origin = resultOrigin(source);
+          if (readyOutput) overviewResult(c, origin);
+          else if (step.state === "running") outputMoves.set(c.id, origin);
+        }
         drawLinks();
-        reveal(c, true);
+        if (!isOutput) reveal(c, true);
       } else {
         if (step.title && !(c.user && step.kind === "agent")) c.title = String(step.title).slice(0, 140);
         if (step.url) c.url = String(step.url);
@@ -8251,6 +8500,11 @@
         if (step.kind === "output" && step.url) c.kind = kindOf({ title: c.title, url: c.url, contentType: c.contentType });
         fillCard(nodes[c.id], c);
         drawLinks();
+        if (isOutput && step.state !== "running") {
+          var started = outputMoves.get(c.id);
+          outputMoves.delete(c.id);
+          if (readyOutput) overviewResult(c, started);
+        }
       }
       persist();
       return c;
@@ -9836,6 +10090,7 @@
         if (!root.isConnected) return;
         fitRail();
         updateReadRoom();
+        state.cards.forEach(function (c) { if ((c.id === CHAT_ID || c.kind === "ask") && nodes[c.id]) fitStackedReader(c, nodes[c.id]); });
         fitItemStage();
         placeFly();
         clearGear();
@@ -9904,7 +10159,7 @@
       write: function () { if (saveTimer) writeNow(); else save(key, state); },
       apply: applyRemote,
       patch: settleCard,
-      busy: function () { return pointerBusy || !!editor || nodesOpen(); },
+      busy: function () { var N = window.BeeZillaBoardNodes; return pointerBusy || !!editor || !!(N && N.isOpen()); },
       status: paintSync,
     };
     function leaving() {
@@ -9989,7 +10244,11 @@
       count: function () { return state.cards.length; },
       destroy: function () {
         leaveItem(false);
+        if (outputFrame) cancelAnimationFrame(outputFrame);
+        clearTimeout(outputTimer);
+        outputMoves.clear();
         edgeCleanups.forEach(function (stop) { stop(); });
+        Object.keys(nodes).forEach(function (id) { releaseModelView(nodes[id]); });
         closeNodes();
         document.removeEventListener("keydown", onKeyDown);
         document.removeEventListener("keyup", onKeyUp);

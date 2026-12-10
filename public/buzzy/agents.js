@@ -1480,10 +1480,12 @@
     box.appendChild(head);
 
     var name = el("input", "", { type: "text", maxlength: "40", autocomplete: "off", spellcheck: "false" });
+    name.setAttribute("data-bz-dictate", "Agent name");
     name.value = draft.name;
     box.appendChild(field("Name", name));
 
     var role = el("input", "", { type: "text", maxlength: "80", autocomplete: "off", placeholder: "for example: my to-do list" });
+    role.setAttribute("data-bz-dictate", "What this agent helps with");
     role.value = draft.role;
     box.appendChild(field("Helps with", role));
 
@@ -1766,6 +1768,8 @@
     box.appendChild(who);
     var name = el("input", "", { type: "text", maxlength: "40", autocomplete: "off", spellcheck: "false", placeholder: ex.name });
     var purpose = el("input", "", { type: "text", maxlength: "200", autocomplete: "off", placeholder: ex.purpose });
+    name.setAttribute("data-bz-dictate", "Colony name");
+    purpose.setAttribute("data-bz-dictate", "Colony purpose");
     if (editing) { name.value = o.colony.name || ""; purpose.value = o.colony.purpose || ""; }
     box.appendChild(field("Name", name));
     box.appendChild(field("Purpose", purpose, editing ? "" : "Filling these in helps. You can change them any time, from the colony's ⋯ button."));

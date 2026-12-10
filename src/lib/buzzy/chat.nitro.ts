@@ -77,7 +77,7 @@ import { honchoAvailable } from "./honcho";
 import { getModeReply as getPrivacyModeReply, setMode as setPrivacyMode } from "./openBoards";
 import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph, listGraphRevisions, loadGraphRevision, deleteGraph } from "./graphs";
 import { parseGraphDetailPath } from "./orchestration";
-import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
+import { gatedMusic, storeAudio, musicConfigured } from "./music";
 import { conversationPictures } from "./chatPictures";
 import { recordPolledVideoState } from "./videoPoll";
 import { createModelTask, readModelTask, storeModel, threeDConfigured, parseJobId, jobOwner, nextStep, fetchModel, glbSummary } from "./models3d";
@@ -1515,7 +1515,8 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 400);
       return { ok: false, error: "Send JSON: { prompt, seconds }.", code: "bad_json" };
     }
-    const r = await gatedMusic(user.id, String(body.prompt || ""), (Number(body.seconds) || 20) * 1000);
+    const lengthMs = body.seconds === undefined ? undefined : Number(body.seconds) * 1000;
+    const r = await gatedMusic(user.id, String(body.prompt || ""), lengthMs);
     if (!r.ok) {
       // 402 is the account's plan, not the caller's mistake — keep that status.
       setResponseStatus(
@@ -1531,7 +1532,7 @@ export default defineEventHandler(async (event) => {
       return { ok: false, error: r.error, code: r.code };
     }
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-    const stored = await storeAudio(user.id, r.bytes!, `music-${stamp}.mp3`, r.contentType || "audio/mpeg");
+    const stored = await storeAudio(user.id, r.bytes, `music-${stamp}.mp3`, r.contentType);
     return {
       ok: true,
       asset: {
@@ -1539,7 +1540,8 @@ export default defineEventHandler(async (event) => {
         url: `/api/buzzy/assets/${stored.id}`,
         name: `music-${stamp}.mp3`,
         bytes: stored.bytes,
-        type: "audio/mpeg",
+        type: r.contentType,
+        durationMs: r.durationMs,
       },
       duplicate: stored.duplicate,
     };
@@ -2304,6 +2306,7 @@ export default defineEventHandler(async (event) => {
       onText?: (t: string) => void;
       onTool?: (e: { name: string; state: "running" | "done" | "failed"; ms?: number }) => void;
       onStage?: (s: { phase: string; label: string; etaMs?: number }) => void;
+      onClarification?: NonNullable<Parameters<typeof chatLoop>[0]["onClarification"]>;
       onFlow?: (f: FlowStep) => void;
       onTalk?: (e: TalkEvent) => void;
     }) =>
@@ -2334,6 +2337,7 @@ export default defineEventHandler(async (event) => {
         // only a stream of events the page throws away.
         onTool: (e) => { turnTools.push(e); opts?.onTool?.(e); },
         onStage: (st) => { turnStages.push({ ...st, atMs: Date.now() - turnStarted }); opts?.onStage?.(st); },
+        onClarification: body.liveClarification === true ? opts?.onClarification : undefined,
         onFlow: opts?.onFlow,
         // talk {state,thread,from,to,question,answer?}: one bot asking another, so the page shows
         // both faces in the conversation while it happens (agentTalk.ts).
@@ -2394,6 +2398,7 @@ export default defineEventHandler(async (event) => {
               onTool: (e) => send("tool", e),
               // stage {phase,label,etaMs} — what the turn is doing, and how long it should take.
               onStage: (st) => send("stage", st),
+              onClarification: (question) => send("clarification", question),
               // flow {kind,id,title,parent,state,url} — the live whiteboard.
               onFlow: (f) => send("flow", f),
               // talk {state,thread,from,to,question,answer?} — one bot asking another, with both faces.
@@ -2471,6 +2476,7 @@ export default defineEventHandler(async (event) => {
               onText: (t) => send("text", { t }),
               onTool: (e) => send("tool", e),
               onStage: (st) => send("stage", st),
+              onClarification: (question) => send("clarification", question),
               onFlow: (f) => send("flow", f),
               onTalk: (t) => send("talk", t),
             });

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getSql } from "@/lib/db";
+import { mp3DurationMs, musicRequestSeconds } from "./musicDuration";
 
 /**
  * Music, from ElevenLabs.
@@ -14,19 +14,35 @@ import { getSql } from "@/lib/db";
  *  2. Write the key anywhere. It comes from BZ_ELEVEN_KEY, set on the service.
  */
 
-const BASE = "https://api.elevenlabs.io/v1";
-const KEY = process.env.BZ_ELEVEN_KEY || "";
+const COMPOSE = "https://api.elevenlabs.io/v1/music?output_format=mp3_48000_192";
+const KEY = () => (process.env.BZ_ELEVEN_KEY ?? "").trim();
 
-export interface MusicResult {
-  ok: boolean;
-  bytes?: Buffer;
-  contentType?: string;
-  code?: string;
-  error?: string;
+export type MusicResult =
+  | { ok: true; bytes: Buffer; contentType: "audio/mpeg"; durationMs: number }
+  | { ok: false; code: string; error: string };
+
+function durationRequestMs(prompt: string, lengthMs?: number): number {
+  return Math.round(musicRequestSeconds(prompt, lengthMs === undefined ? undefined : lengthMs / 1000) * 1000);
 }
 
-export function musicConfigured(): boolean {
-  return Boolean(KEY);
+async function verifiedAudio(response: Response, requestedMs: number): Promise<MusicResult> {
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length) return { ok: false, code: "empty_audio", error: "The music service returned no audio." };
+  const receivedMs = response.status === 206 ? null : mp3DurationMs(bytes);
+  if (receivedMs === null) {
+    return { ok: false, code: "invalid_audio", error: "The music service returned an unreadable or incomplete MP3." };
+  }
+  // A few MP3 frames or a small timing difference is fine; seconds missing from a
+  // completed track are not. A 3-second jingle is fine when 3 seconds was requested.
+  const allowanceMs = Math.max(150, Math.min(1500, requestedMs * .02));
+  if (receivedMs + allowanceMs < requestedMs) {
+    return {
+      ok: false,
+      code: "music_too_short",
+      error: `The music service returned ${(receivedMs / 1000).toFixed(1)} seconds, but the requested track was ${requestedMs / 1000} seconds.`,
+    };
+  }
+  return { ok: true, bytes, contentType: "audio/mpeg", durationMs: receivedMs };
 }
 
 /** Human sentences for the two account-level refusals that will actually happen. */
@@ -67,10 +83,10 @@ export const GENERATE_MUSIC_TOOL = {
   function: {
     name: "generate_music",
     description:
-      "Compose instrumental music and save it to the owner's Library as an audio file. " +
+      "Compose music and save it to the owner's Library as an audio file. " +
       "Use when the owner asks for a song, track, score, jingle or background music. " +
-      "Put every musical instruction (tempo, key, instrumentation, structure, duration) in `prompt`: " +
-      "the provider reads style and structure from prose, not from separate fields. " +
+      "Put musical instructions (tempo, key, instrumentation and section timing) in `prompt`. " +
+      "Only pass `seconds` when the owner specifies an overall track length. " +
       "Call it once per request — never claim a track without calling it.",
     parameters: {
       type: "object",
@@ -84,7 +100,7 @@ export const GENERATE_MUSIC_TOOL = {
         },
         seconds: {
           type: "number",
-          description: "Length in seconds (3-300). Defaults to the length implied by the brief, or 20.",
+          description: "Whole-track length (3–300 seconds), not the length of one section. If omitted, infer from the brief; full tracks default to 120s, short previews to 20s.",
         },
       },
       required: ["prompt"],
@@ -100,9 +116,18 @@ export const GENERATE_MUSIC_TOOL = {
 const VIA_GATEWAY = () => (process.env.BZ_MUSIC_VIA_GATEWAY ?? "").trim().replace(/\/+$/, "");
 const GATEWAY_TOKEN = () => (process.env.BZ_CHAT_KEY ?? "").trim();
 
-export async function generateMusic(prompt: string, lengthMs = 20000): Promise<MusicResult> {
-  const via = VIA_GATEWAY();
-  if (!via && !KEY) {
+export function musicConfigured(): boolean {
+  return VIA_GATEWAY() ? Boolean(GATEWAY_TOKEN()) : Boolean(KEY());
+}
+
+// The hosted gateway itself must have a provider key, not route back to itself.
+export function directMusicConfigured(): boolean {
+  return Boolean(KEY()) && !VIA_GATEWAY();
+}
+
+export async function generateMusic(prompt: string, lengthMs?: number): Promise<MusicResult> {
+  const via = VIA_GATEWAY(), key = KEY();
+  if (!via && !key) {
     return {
       ok: false,
       code: "not_configured",
@@ -112,7 +137,7 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
   }
   const text = prompt.trim().slice(0, 2000);
   if (!text) return { ok: false, code: "no_prompt", error: "Describe the music you want." };
-  const ms = Math.min(Math.max(lengthMs, 3000), 300000);
+  const ms = durationRequestMs(prompt, lengthMs);
 
   // Managed first: a connected account is the normal case, and it needs no key on
   // this machine at all. Quota, plan and revocation are enforced by the gateway.
@@ -125,7 +150,7 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
       const res = await fetch(`${via}/music`, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "audio/mpeg" },
-        body: JSON.stringify({ prompt: text, seconds: Math.round(ms / 1000) }),
+        body: JSON.stringify({ prompt: text, seconds: ms / 1000 }),
         signal: AbortSignal.timeout(180000),
       });
       if (!res.ok) {
@@ -147,18 +172,16 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
                 : `BeeZilla music answered ${res.status}.`),
         };
       }
-      const buf = Buffer.from(await res.arrayBuffer());
-      if (!buf.length) return { ok: false, code: "empty_audio", error: "BeeZilla music returned no audio." };
-      return { ok: true, bytes: buf, contentType: res.headers.get("content-type") || "audio/mpeg" };
+      return await verifiedAudio(res, ms);
     } catch (e) {
       return { ok: false, code: "unreachable", error: `Could not reach BeeZilla music: ${(e as Error).message.slice(0, 120)}` };
     }
   }
 
   try {
-    const res = await fetch(`${BASE}/music`, {
+    const res = await fetch(COMPOSE, {
       method: "POST",
-      headers: { "xi-api-key": KEY, "content-type": "application/json", accept: "audio/mpeg" },
+      headers: { "xi-api-key": key, "content-type": "application/json", accept: "audio/mpeg" },
       // music_v2_5 is the current model; without model_id the API silently serves
       // music_v1, which is older and 128 kbps. Verified against the compose docs.
       body: JSON.stringify({ prompt: text, music_length_ms: ms, model_id: "music_v2_5" }),
@@ -169,9 +192,7 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
       const e = explain(res.status, body);
       return { ok: false, ...e };
     }
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (!buf.length) return { ok: false, code: "empty_audio", error: "ElevenLabs returned no audio." };
-    return { ok: true, bytes: buf, contentType: res.headers.get("content-type") || "audio/mpeg" };
+    return await verifiedAudio(res, ms);
   } catch (e) {
     return { ok: false, code: "unreachable", error: `Could not reach ElevenLabs: ${(e as Error).message.slice(0, 120)}` };
   }
@@ -186,8 +207,9 @@ export async function generateMusic(prompt: string, lengthMs = 20000): Promise<M
  * plan=free, POST /api/buzzy/music → 200, 144,620 B). Every server-side call goes
  * through this function so there is one place that can spend our music quota.
  */
-export async function gatedMusic(userId: string, prompt: string, lengthMs = 20000): Promise<MusicResult> {
-  const seconds = Math.max(3, Math.round(lengthMs / 1000));
+export async function gatedMusic(userId: string, prompt: string, lengthMs?: number): Promise<MusicResult> {
+  const ms = durationRequestMs(prompt, lengthMs);
+  const seconds = Math.ceil(ms / 1000);
   const { checkQuota, recordUsage } = await import("./entitlements");
   const verdict = await checkQuota({ userId, scope: "music", units: seconds });
   if (!verdict.ok) {
@@ -203,7 +225,7 @@ export async function gatedMusic(userId: string, prompt: string, lengthMs = 2000
     return { ok: false, code: verdict.code ?? "quota_exhausted", error: verdict.error ?? "music quota reached" };
   }
   const started = Date.now();
-  const made = await generateMusic(prompt, lengthMs);
+  const made = await generateMusic(prompt, ms);
   await recordUsage({
     userId,
     scope: "music",
@@ -223,6 +245,7 @@ export async function storeAudio(
   filename: string,
   contentType: string,
 ): Promise<{ id: number; path: string; bytes: number; duplicate: boolean }> {
+  const { getSql } = await import("@/lib/db");
   const sql = await getSql();
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const inserted = await sql<{ id: number; rel_path: string }>`

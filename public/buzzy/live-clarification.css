@@ -1,0 +1,19 @@
+.bz-live-clarification {
+  flex: 0 0 auto;
+  margin: .4rem .15rem .35rem;
+  padding: .55rem .7rem;
+  border: 1px solid var(--bz-yellow-dim, #746120);
+  border-radius: 8px;
+  background: var(--bz-panel, #181818);
+  color: var(--bz-text, #e8e8e8);
+  font-size: .86rem;
+  overflow-wrap: anywhere;
+}
+.bz-lq-question { margin: 0 0 .35rem; font-weight: 600; }
+.bz-lq-detail { margin: .35rem 0; }
+.bz-live-clarification .bz-lq-draft {
+  width: 100%; min-height: 2.7em; max-height: 7em; box-sizing: border-box;
+  resize: vertical; font: inherit; padding: .35rem; color: inherit;
+  border: 1px solid #575757; background: #171717; border-radius: 4px;
+}
+.bz-lq-copy { margin-inline-end: .4rem; }

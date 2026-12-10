@@ -652,6 +652,7 @@
     function newFolderDialog(opener) {
       dialog("New folder in brain/" + M.path, function (box, note) {
         var input = el("input", "bzb-input", { type: "text", maxlength: "48", autocomplete: "off", placeholder: "for example: kitchen remodel", "aria-label": "Folder name" });
+        input.setAttribute("data-bz-dictate", "Folder name");
         box.appendChild(input);
         box.appendChild(text("p", "bzb-box-text", "Letters, numbers and spaces. It is yours: the tidy never removes it."));
         var row = el("div", "bzb-box-row");

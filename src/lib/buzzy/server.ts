@@ -16,6 +16,7 @@
  * 9. Return structured response.
  */
 
+import { randomUUID } from "node:crypto";
 import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion } from "./llm";
 import { selectModel } from "./modelPolicy";
 import { readModelPrefs } from "./modelPrefs";
@@ -75,12 +76,14 @@ import {
   type ChoiceOption,
   type OneModeStep,
 } from "./oneMode";
-import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
+import { gatedMusic, storeAudio, musicConfigured } from "./music";
+import { musicRequestSeconds } from "./musicDuration";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, claimsImage, withoutImageClaims } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 import { followUpTools, echoRetryMessages, pendingToolError } from "./chatToolFollowup";
+import { canClarifyDuring, LIVE_CLARIFICATION_NOTE, skipsParallelClarification, splitLiveClarification, type LiveClarification } from "./liveClarification";
 import { claimsAudio } from "./audioClaim";
 import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./deliveryClaims";
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
@@ -147,7 +150,7 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable } from "./intent";
+import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, declinesGeneratedMusic, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, boardReferencePrompt, type MadeThing } from "./pictureChange";
@@ -182,7 +185,7 @@ import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
 import { REAL_VIDEO, VIDEO_RECIPES, chalkBoardForBrand, clipFirstFrame, createClipJob, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import { clipConfigured } from "./clip";
 import type { VideoTopicInput } from "./video";
-import { browserCommand, cleanToolNodes, useBrowserTool, wantsBrowser } from "./browserRun";
+import { browserCommand, cleanToolNodes, explicitMusicBrowserJob, useBrowserTool, wantsBrowser, wantsBrowserForTurn } from "./browserRun";
 import { ALREADY_THE_CLOUD, PUSH_DECLINE, PUSH_ONE_THING, asksToPush, asksToPushEverything, asksToPushSomethingElse, isLocalRuntime, offerIdOfChoice, whereThingsLiveNote } from "./cloudSync";
 import { acceptOffer, offerPush } from "./cloudSyncLocal";
 import { browserConfigured } from "./remoteBrowser";
@@ -404,6 +407,8 @@ export interface ChatRequest {
   /** Coarse progress: which part of the turn is running, and roughly how long it
    *  should take. A clock without a stage cannot tell "thinking" from "hung". */
   onStage?: (s: { phase: string; label: string; etaMs?: number }) => void;
+  /** Optional preference alongside authorized work, never an approval. */
+  onClarification?: (question: LiveClarification) => void;
   /** Preferred audio voice for the voice lane. */
   voiceName?: string;
   /** The composer's "Do it now" control. An explicit execute flag beats any
@@ -591,7 +596,11 @@ export interface ChatResponse {
   /** Per-turn latency breakdown (ms). */
   timings?: TurnTimings;
   /** Audio this turn produced — the chat renders a player for it. */
-  audio?: { url: string; name: string; bytes: number; type: string };
+  audio?: { url: string; name: string; bytes: number; type: string; durationMs?: number };
+  /** Transient board card identity and the outcome, including on non-streamed turns. */
+  music?:
+    | { ok: true; flowId: string; durationMs: number; url: string }
+    | { ok: false; flowId: string; code: string; error: string };
   /**
    * A 3D model this turn STARTED. It takes a minute or two, so the page polls
    * GET /api/buzzy/model3d/:taskId and shows the file when it is stored.
@@ -1330,8 +1339,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // write a document instead of doing the job. A bare "do it" with globes on the board
   // is left to one mode (it may be the answer to its own question).
   const browserNodes = cleanToolNodes(req.browserNodes);
+  const musicAsked = !wants3d && !wantsVideo && isMusicRequest(message);
+  const musicBrowserJob = musicAsked ? explicitMusicBrowserJob(message) : null;
   const browserGo = !lockdown && !orchestrating &&
-    ((browserConfigured() && browserCommand(message, [])) || setsUpBrowserJob(message));
+    ((browserConfigured() && (musicAsked ? !!musicBrowserJob : browserCommand(message, []))) || setsUpBrowserJob(message));
   // CR-24, first-turn fix (#475 QA by buzzygrok): a request that asks BeeZilla to WORK OUT
   // WHEN is answered by plan_dates, never by the one-mode choice. This was computed only
   // ~900 lines below, while the offer returned above it, so a clear "Work out when I can do
@@ -1364,7 +1375,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // answer, then a ticket and the work. "Just go" or Do it ends the asking at once.
   const conversationKey = jobId || sessionId;
   const savedStep = decodeState(factsText.find((f) => f.key === STATE_KEY)?.value);
-  const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || isMusicRequest(message) || isImageRequest(message, { history });
+  const nativeMusicAsk = musicAsked && !musicBrowserJob;
+  const makerLane = wants3d || wantsVideo || animateAsk || continuingAsk || musicAsked || isImageRequest(message, { history });
   // Work handed to agents (a coding project, research at scale) costs more than a
   // reply: it needs a budget before it starts (askOrGo.ts). Lockdown sends nothing to
   // outside agents, and a maker lane makes its thing inside the turn.
@@ -1982,7 +1994,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Audio this turn actually produced. The reply may only claim a track when this
   // is set — that is the difference between "here it is" and "the track is in
   // your Library" said over an empty Library.
-  let renderedAudio: { url: string; name: string; bytes: number; type: string } | null = null;
+  let renderedAudio: NonNullable<ChatResponse["audio"]> | null = null;
   // A music turn can be the first thing in a conversation: no jobId, session still
   // being minted. Fix the id once so the registration, the project row and the
   // studio link all point at the same project.
@@ -2014,74 +2026,70 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     { role: "user", content: (focusNote ? `${message}\n\n${focusNote}` : message) + (picturesText ? `\n\n${picturesText}` : "") },
   ];
 
-  // ── Music pre-pass ────────────────────────────────────────────────
-  // Twice the model answered "your pad is done — the player is attached below" in
-  // under 7 seconds without calling generate_music. A capability the product sells
-  // cannot depend on the model choosing to use it, so the harness performs it, the
-  // same way the research pre-pass performs a lookup. The model then narrates a
-  // result that actually exists.
-
-  // No gate on mode: a person who types "just make me a lullaby" in Chat mode
-  // asked for a file, not a conversation about files. The quota check inside
-  // gatedMusic is what decides whether this account may spend, not the UI tab.
-  // A command for the page ("add a step called draw the poster") makes nothing itself.
-  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && musicConfigured()) {
-    const brief = message.slice(0, 2000);
-    const said = brief.match(/\b(\d+(?:\.\d+)?)\s*(minute|min|second|sec)s?\b/i);
-    const implied = said
-      ? said[2].toLowerCase().startsWith("m") ? Number(said[1]) * 60 : Number(said[1])
-      : 20;
-    const seconds = Math.min(300, Math.max(3, implied));
-    // Music latency tracks the length of the piece: ~4s fixed plus ~150ms/second,
-    // measured on 15-20s tracks. Cap the estimate so a 5-minute ask does not claim
-    // five minutes of silence is normal.
-    req.onStage?.({
-      phase: "music",
-      label: `Composing ${seconds}s of audio`,
-      etaMs: Math.min(120_000, 4000 + seconds * 150),
-    });
-    req.onFlow?.({ kind: "skill", id: "skill:music", title: "Music maker", parent: "agent", state: "running", detail: brief.slice(0, 240) });
-    const made = await gatedMusic(userId, brief, seconds * 1000);
-    if (!(made.ok && made.bytes)) {
-      req.onFlow?.({ kind: "skill", id: "skill:music", title: "Music maker", parent: "agent", state: "failed", detail: String(made.error ?? "No audio came back") });
-    }
-    if (made.ok && made.bytes) {
+  // Native music is driven by the request, not an optional LLM tool call or a
+  // claim in prose. One card follows the one attempt, from composing to either
+  // a verified playable asset or the actual reason it could not be produced.
+  let musicFlowId: string | null = null;
+  const postMusic = (state: "running" | "done" | "failed", detail?: string, url?: string) => {
+    musicFlowId ??= "out:music:" + randomUUID();
+    req.onFlow?.({ kind: "output", id: musicFlowId, title: "Music", parent: "agent", state, detail, url, contentType: "audio/mpeg" });
+  };
+  const noTrack = (reason: { error: string }) => `${reason.error.trim().replace(/[.!?]+$/, "")}. No track was saved.`;
+  type TrackAttempt = { ok: true; audio: NonNullable<ChatResponse["audio"]> & { durationMs: number } } | { ok: false; code: string; error: string };
+  async function makeTrack(brief: string, seconds: number): Promise<TrackAttempt> {
+    const fail = (reason: { code: string; error: string }): TrackAttempt => {
+      postMusic("failed", reason.error);
+      return { ok: false, ...reason };
+    };
+    if (lockdown) return fail({ code: "lockdown", error: "Music generation is off in Lockdown. It needs a connection to the music service" });
+    if (!musicConfigured()) return fail({ code: "not_configured", error: "There is no music provider connected for this deployment" });
+    req.onStage?.({ phase: "music", label: `Composing ${seconds}s of audio`, etaMs: Math.min(120_000, 4000 + seconds * 150) });
+    postMusic("running", `Composing ${seconds} seconds`);
+    try {
+      const made = await gatedMusic(userId, brief, seconds * 1000);
+      if (!made.ok) return fail(made);
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
       const name = `music-${stamp}.mp3`;
       req.onStage?.({ phase: "saving", label: "Saving the track", etaMs: 1500 });
-      const stored = await storeAudio(userId, made.bytes, name, made.contentType || "audio/mpeg");
-      // Search words for the track, written from the brief (never blocks the reply).
-      void enrichLater(sql, userId, stored.id, { prompt: brief, filename: name, contentType: made.contentType || "audio/mpeg" });
-      renderedAudio = {
-        url: `/api/buzzy/assets/${stored.id}`,
-        name,
-        bytes: stored.bytes,
-        type: made.contentType || "audio/mpeg",
+      const stored = await storeAudio(userId, made.bytes, name, made.contentType);
+      const audio = {
+        url: `/api/buzzy/assets/${stored.id}`, name, bytes: stored.bytes, type: made.contentType, durationMs: made.durationMs,
       };
-      req.onFlow?.({ kind: "skill", id: "skill:music", title: "Music maker", parent: "agent", state: "done" });
-      req.onFlow?.({
-        kind: "output", id: "out:" + stored.id, title: name, parent: "skill:music", state: "done",
-        url: renderedAudio.url, contentType: renderedAudio.type,
-      });
-      // A track born in chat is a studio track: register the plan and the first
-      // change so /buzzy/studio?job=… opens on it instead of an empty page.
+      void enrichLater(sql, userId, stored.id, { prompt: brief, filename: name, contentType: audio.type });
+      // The plan keeps its requested length for edits. The render's measured
+      // duration is separate, as it is in the audio card and the gateway.
       try {
         await registerChatTrack(userId, musicProject(), {
-          brief, seconds, assetId: stored.id, bytes: stored.bytes, sessionId,
+          brief, seconds, durationMs: made.durationMs, assetId: stored.id, bytes: stored.bytes, sessionId,
         });
       } catch (e) {
         console.error("music plan registration failed", (e as Error).message);
       }
-      messages[0]!.content +=
-        `\n\nThe track has ALREADY been generated this turn: ${name}, ${seconds}s, ${stored.bytes} bytes, ` +
-        "attached to your reply as a player. Do not call generate_music. Describe what you made in one or two " +
-        "sentences and stop.";
-    } else if (!made.ok) {
-      musicRefusal = { code: String(made.code ?? "music_failed"), error: String(made.error ?? "unknown error") };
-      messages[0]!.content +=
-        `\n\nMusic generation was attempted and FAILED (${made.code}): ${made.error}. ` +
-        "Tell the owner this exact reason. Do not claim any audio exists.";
+      postMusic("done", `Ready · ${(made.durationMs / 1000).toFixed(1)} seconds`, audio.url);
+      return { ok: true, audio };
+    } catch (e) {
+      console.error("[buzzy/music] could not finish track:", (e as Error).message);
+      return fail({ code: "music_failed", error: "BeeZilla couldn't finish saving the track" });
     }
+  }
+
+  if (!appPlan && nativeMusicAsk) {
+    const brief = message.slice(0, 2000);
+    const made = await makeTrack(brief, musicRequestSeconds(message));
+    if (made.ok) {
+      renderedAudio = made.audio;
+      messages[0]!.content +=
+        `\n\nThe track already exists: ${made.audio.name}, ${(made.audio.durationMs / 1000).toFixed(1)} seconds. ` +
+        "The player is attached automatically. Do not call generate_music again.";
+    } else {
+      musicRefusal = made;
+    }
+  } else if (!appPlan && musicBrowserJob && (lockdown || !browserConfigured())) {
+    // They named a destination, so do not silently spend on BeeZilla instead.
+    musicRefusal = { code: "browser_unavailable", error: lockdown
+      ? "Opening the named music website is off in Lockdown"
+      : "BeeZilla's browser isn't available to open the named music website" };
+    postMusic("failed", musicRefusal.error);
   }
 
   // ── Video pre-pass ────────────────────────────────────────────────────
@@ -2626,6 +2634,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // The lying checks further down stay the guarantee; this exists so the audio
   // lane is not already speaking the wrong sentence before any text can repair it.
   const afterNotes: string[] = [];
+  if (musicAsked && !musicBrowserJob) {
+    afterNotes.push("This is a BeeZilla music request, not permission to open another website or sign up. If the built-in music maker fails, report the real reason and stop; don't suggest that a browser job was started.");
+  }
   // Building on the board this turn (pilot.ts ORCHESTRATE_USER_LINE says why it goes here).
   const buildsOnBoard = !!appPlan && appPlan.some((s) => s.do === "board" && s.value === "orchestrate");
   if (buildsOnBoard) {
@@ -2746,7 +2757,9 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // Not when the message set a browser job up on the board ("when you get to that step, go to…"):
   // the page does that (appPlan), and the job runs when the work gets there.
   const browserTurn = !lockdown && browserConfigured() && !appPlan &&
-    (wantsBrowser(message, browserNodes) || (browserNodes.length > 0 && (req.execute === true || isExecuteCommand(message))));
+    wantsBrowserForTurn(message, browserNodes, {
+      execute: req.execute === true || isExecuteCommand(message), music: musicAsked, musicJob: musicBrowserJob,
+    });
   // CR-21: is there a paper on this job? The existence query runs only when a
   // tool surface is being built anyway — an ordinary chat turn keeps an EMPTY
   // tool list so the answer still streams (a non-empty list is what turns
@@ -2849,6 +2862,14 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // When the owner EXPLICITLY asks for the file, force the tool call (plan doc
   // 23, open decision #3: native tool_calls with a fallback path).
   const explicitDocumentRequest = isExplicitDocumentRequest(message);
+  // Wait paths returned before this point. No new authority, model call, tool,
+  // or network request is attached to an optional question. This one-way stream
+  // cannot take an answer; the editor offers a draft for a later intentional turn.
+  const canAskDuring = Boolean(req.onClarification && req.attemptId && sessionId && loopTools.length &&
+    step.kind === "go" && goHow === "fresh" && !savedStep && !oneState && !req.choice && !req.execute &&
+    !skipsParallelClarification(message) && !assessment.irreversible && !assessment.performsDoor && assessment.stakes !== "critical" &&
+    !agentWork && !makerLane && !browserTurn && !browserGo && !orchestrating && !appPlan && !runFlowAsk &&
+    !scheduleJobAsk && !paperWriteAsk && !codeRequest && !hive.makeAgent);
   const toolChoice =
     // A message that only asks WHEN forces its one read-only tool: an optional tool is
     // optional, and the #475 QA sentence is what prose costs (a chat turn with no dates).
@@ -2925,7 +2946,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     : readTableAsk && !searchWorkAsk && !openItemAsk && !explicitDocumentRequest && !browserTurn && !diagramIntent && !codeRequest && !paperWriteAsk && !paperChangesAsk && !paperDatesAsk && !paperMoneyAsk && !paperPartiesAsk
       ? { type: "function", function: { name: "read_table" } }
     // Told to do the job now, in its browser: it does (a model treats an optional tool as optional).
-    : browserTurn && (req.execute === true || browserCommand(message, browserNodes))
+    : browserTurn && (musicBrowserJob || req.execute === true || browserCommand(message, browserNodes))
       ? { type: "function", function: { name: "use_browser" } }
       : undefined;
   // A board's work can reach more than one browser node (make the song, then post it).
@@ -2951,7 +2972,15 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
    *  line-item checks must read the sheet, not only the prose document. */
   let renderedSheetText: string | null = null;
   let renderedDocTitle: string | null = null;
-  try {
+  // Direct music doesn't need a model to announce which of these two outcomes
+  // happened. Do not stream a guessed success while the failed card is visible.
+  const settledMusic = musicAsked && musicFlowId && !explicitDocumentRequest && !renderedImage && !diagramIntent
+    ? musicRefusal ? noTrack(musicRefusal)
+      : renderedAudio?.durationMs !== undefined ? `Your track is ready (${(renderedAudio.durationMs / 1000).toFixed(1)} seconds).` : null
+    : null;
+  if (settledMusic) {
+    reply = { content: settledMusic, toolCalls: [], usage: null, latencyMs: 0, model: "music_v2_5", finishReason: "stop" };
+  } else try {
     // BZ-F012 / BZ-F041 / BZ-F043: versioned, reasoned model-selection policy.
     // The operator's saved controls are read here (ownership-scoped to this
     // turn's userId) and validated before use — a stale or hand-edited pref
@@ -3076,7 +3105,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       });
       if (bufferedStage) req.onStage?.(bufferedStage);
       try {
-        reply = await chatCompletionFull(messages, { model: routedModel, tools: loopTools, toolChoice, maxTokens: loopTools ? 4096 : undefined });
+        const plannedMessages = canAskDuring
+          ? [{ ...messages[0]!, content: messages[0]!.content + "\n\n" + LIVE_CLARIFICATION_NOTE }, ...messages.slice(1)]
+          : messages;
+        reply = await chatCompletionFull(plannedMessages, { model: routedModel, tools: loopTools, toolChoice, maxTokens: loopTools ? 4096 : undefined });
       } catch (err) {
         // A model that refuses a tool list must not cost the person their agents. When the only
         // tools on this turn were the asking ones (an ordinary chat turn used to carry none), a request
@@ -3119,6 +3151,18 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     let carried: Array<{ role: string; content: string }> = [];
     const turnFiles: string[] = [];
     let lastFollowUpMessages = messages;
+    let musicBrowserStarted = false;
+    let optionalQuestion: string | null = null;
+    if (canAskDuring && lane === "text" && reply.toolCalls.length) {
+      const offeredNames = new Set(loopTools.map((schema) => (schema as { function?: { name?: string } }).function?.name));
+      const info = splitLiveClarification(reply.content || "");
+      reply.content = info.prose;
+      if (info.question && canClarifyDuring(
+        reply.toolCalls.map((call) => call.name),
+        (name) => offeredNames.has(name) && !refusalFor(name, toolCtx),
+        { publicResearch: !lockdown && wantsSources, localDraft: draftGateOpen && explicitDocumentRequest },
+      )) optionalQuestion = info.question;
+    }
     for (let iteration = 0; iteration < toolMax && reply.toolCalls.length > 0; iteration++) {
       const followUpMessages: Array<{ role: string; content: string }> = [...messages, ...carried];
       followUpMessages.push({ role: "assistant", content: reply.content || "" });
@@ -3126,7 +3170,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         // A declared-but-withheld tool gets a REASON, never the dead phrase
         // "not available" — that phrase is what made the model invent a
         // limitation the product does not have.
-        const refusal = refusalFor(tc.name, toolCtx);
+        const musicBrowserRefusal = tc.name === "use_browser" && !musicBrowserJob &&
+          (musicFlowId !== null || (reply.toolCalls.some((call) => call.name === "generate_music") && !wantsBrowser(message, [])));
+        const refusal = tc.name === "generate_music" && musicBrowserJob
+          ? "The owner asked to use a specific website, not BeeZilla's music generator; do not start both."
+          : musicBrowserRefusal
+            ? "The music maker is the requested action. The owner has not authorized a browser fallback; do not visit a website or sign up."
+            : refusalFor(tc.name, toolCtx);
         if (refusal) {
           followUpMessages.push({
             role: "user",
@@ -3181,6 +3231,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         }
 
         req.onTool?.({ name: tc.name, state: "running" });
+        if (optionalQuestion && iteration === 0 && req.attemptId && sessionId) {
+          req.onClarification?.({ attemptId: req.attemptId, sessionId, question: optionalQuestion });
+          optionalQuestion = null;
+        }
         // BeeZilla's browser shows on the board as its globe (browserRun.ts), not as a second card, and
         // one bot asking another as a card that says who asked whom (onTalk below), not as "Ask an agent".
         if (tc.name !== "use_browser" && !TALK_TOOLS.has(tc.name)) req.onFlow?.({ kind: "skill", id: "tool:" + tc.name, title: toolSkillTitle(tc.name), parent: "agent", state: "running" });
@@ -3728,51 +3782,25 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               };
             }
             if (tc.name === "generate_music") {
-              const brief = String(content.prompt ?? "").trim();
-              // Length from the brief when it says one ("two-minute", "90 seconds").
-              const said = brief.match(/\b(\d+(?:\.\d+)?)\s*(minute|min|second|sec)s?\b/i);
-              const implied = said
-                ? said[2].toLowerCase().startsWith("m") ? Number(said[1]) * 60 : Number(said[1])
-                : 20;
-              const seconds = Math.min(300, Math.max(3, Number(content.seconds) || implied));
-              const made = await gatedMusic(userId, brief, seconds * 1000);
-              if (!made.ok || !made.bytes) {
-                // Name the real reason. "music failed" teaches nobody anything, and a
-                // vague failure is what invites an invented success.
-                return {
-                  message:
-                    `generate_music failed (${made.code}): ${made.error} ` +
-                    "Report this exact reason to the owner. Do NOT claim any audio was produced.",
-                  errorCode: made.code ?? "music_failed",
-                };
-              }
-              const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
-              const name = `music-${stamp}.mp3`;
-              const stored = await storeAudio(userId, made.bytes, name, made.contentType || "audio/mpeg");
-              renderedAudio = {
-                url: `/api/buzzy/assets/${stored.id}`,
-                name,
-                bytes: stored.bytes,
-                type: made.contentType || "audio/mpeg",
+              if (declinesGeneratedMusic(message)) return {
+                message: "This request is not for generated audio. No track was started.",
+                errorCode: "music_not_requested",
               };
-              void enrichLater(sql, userId, stored.id, { prompt: brief, filename: name, contentType: renderedAudio.type });
-              req.onFlow?.({
-                kind: "output", id: "out:" + stored.id, title: name, parent: "tool:generate_music", state: "done",
-                url: renderedAudio.url, contentType: renderedAudio.type,
-              });
-              try {
-                await registerChatTrack(userId, musicProject(), {
-                  brief, seconds, assetId: stored.id, bytes: stored.bytes, sessionId,
-                });
-              } catch (e) {
-                console.error("music plan registration failed", (e as Error).message);
+              if (musicFlowId) return {
+                message: renderedAudio ? "This turn's track is already attached." : musicRefusal ? noTrack(musicRefusal) : "Music already started on this turn.",
+                ...(musicRefusal ? { errorCode: musicRefusal.code } : {}),
+              };
+              const brief = String(content.prompt ?? "").trim();
+              const seconds = nativeMusicAsk ? musicRequestSeconds(message) : musicRequestSeconds(brief, content.seconds);
+              const made = await makeTrack(brief, seconds);
+              if (!made.ok) {
+                musicRefusal = made;
+                return { message: noTrack(made), errorCode: made.code };
               }
+              renderedAudio = made.audio;
               return {
-                message:
-                  `generate_music succeeded: ${name}, ${stored.bytes} bytes, ${seconds}s. ` +
-                  "It is saved in the owner's Library. Tell them what you made in one or two sentences — " +
-                  "the player is attached to your reply automatically. Do not call the tool again.",
-                bytes: stored.bytes,
+                message: `The track is saved and attached: ${(made.audio.durationMs / 1000).toFixed(1)} seconds. Do not call generate_music again.`,
+                bytes: made.audio.bytes,
               };
             }
             if (tc.name === "generate_video") {
@@ -3998,17 +4026,25 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               };
             }
             if (tc.name === "use_browser") {
+              if (musicBrowserJob && musicBrowserStarted) return {
+                message: "The requested music website was already given this job. Do not open another browser job or run a separate globe.",
+                errorCode: "already_started",
+              };
+              if (musicBrowserJob) musicBrowserStarted = true;
               // The job runs in the owner's server browser (their window shows it if it is open);
               // its steps and the files it downloads appear on the board as it goes.
               const r = await useBrowserTool({
                 userId,
-                args: content,
-                nodes: browserNodes,
+                // For music on a named site use only the current owner's task and destination,
+                // never a replacement proposed by the model or a stale globe on the board.
+                args: musicBrowserJob ? { task: musicBrowserJob.task, start_url: musicBrowserJob.startUrl } : content,
+                nodes: musicBrowserJob ? [] : browserNodes,
                 model: routedModel,
                 // What the owner said, and their board without its browser nodes' lines (those hold a
                 // website's words): a Library file can be handed to a website only if it is named there.
                 said: message + "\n" + boardText.split("\n").filter((l) => !/^- Browser node/.test(l)).join("\n"),
                 turnFiles,
+                allowAdHoc: Boolean(musicBrowserJob) || wantsBrowser(message, []),
                 later: iteration > 0,
                 onFlow: (f) => req.onFlow?.(f as FlowStep),
                 waitSeconds: Number(process.env.BZ_BROWSER_TURN_WAIT_SECONDS) || 240,
@@ -4134,6 +4170,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       const laterTools = followUpTools(loopTools as Array<{ function?: { name?: string } }>, browserTurn, reply.toolCalls.map((tc) => tc.name));
       reply = await chatCompletionFull(followUpMessages, { model: routedModel, tools: laterTools.length ? laterTools : undefined, maxTokens: loopTools ? 4096 : undefined });
     }
+    if (canAskDuring && lane === "text") {
+      const info = splitLiveClarification(reply.content || "");
+      // If a model answered with just a legitimate question and no work, it is
+      // an ordinary reply, never a false "working meanwhile" event.
+      reply.content = info.prose || info.question || "";
+    }
     // ── Guard: a tool name is not an answer ────────────────────────────
     // Observed live: after a search the model returned
     // "read_web_page: https://…" as its whole reply. That is a tool artifact,
@@ -4241,7 +4283,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // "what is a fence quote?" grows a Download card). See producesDeliverable.
   // A 3D turn delivers the model, not a document: in a conversation that already
   // holds a draft, "make a 3D model of it" must not become the draft's next version.
-  const deliversThisTurn = !wants3d && producesDeliverable({
+  const deliversThisTurn = !wants3d && !settledMusic && producesDeliverable({
     renderedDocText,
     requestedDraft,
     draftGateOpen,
@@ -4284,10 +4326,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // produced nothing could still announce a file. Measured: a two-minute track
   // request answered "The track is in your Library." with the Library empty.
   // A reply may only point at an artifact this turn actually produced.
-  // Media claims are checked separately and always fail today: the chat has no
-  // music tool, so a "track/song/audio" was never produced by this turn no matter
-  // what the document says. Measured: "The track has been generated and is saved
-  // in your Library" with the Library holding no audio at all.
+  // Media claims are checked separately, against what was actually produced
+  // and saved on this turn, not what the model said it made.
   // Sentence-level, because the claim rarely uses the verb we expect: "The track
   // is in your Library." has no create/save verb at all, yet it is the exact
   // sentence a user saw while the Library held no audio.
@@ -4332,28 +4372,6 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     finalReply = `Here it is — your track is attached below (${kb} KB).`;
   }
 
-  // "I can't save audio files directly here" — said by a product with a music tool,
-  // to a customer who had just asked for a lullaby. Denying a capability we have is
-  // worse than failing at it, because it teaches the person not to ask again.
-  const DENIES_AUDIO = DENIES_AUDIO_RE;
-  // A music request that produced no audio must say why, even when the model
-  // answers with a lyric instead: "just make me a lullaby" got four lines of verse
-  // and no mention that no audio was made. Honesty first, then the words.
-  if (musicRefusal && !renderedAudio && isMusicRequest(message) && !/\bplan\b|upgrade|paid plan/i.test(finalReply)) {
-    const why =
-      musicRefusal.code === "plan_required" || musicRefusal.code === "paid_plan_required"
-        ? "I can't produce audio on this account: music is part of BeeZilla's paid plans, and this one is free."
-        : `I couldn't produce that audio — the provider refused: ${musicRefusal.error}.`;
-    finalReply = why + "\n\n" + finalReply;
-  }
-  if (!renderedAudio && musicConfigured() && DENIES_AUDIO.test(finalReply)) {
-    finalReply = musicRefusal
-      ? musicRefusal.code === "plan_required" || musicRefusal.code === "paid_plan_required"
-        ? "I can make music — but this account's plan does not include it. Music is part of the paid plans; " +
-          "upgrading is what unlocks generation. Nothing is missing from the tool itself."
-        : `I tried to make that audio and the provider refused: ${musicRefusal.error}. That is the real reason — not a missing capability.`
-      : "I can make music here. Ask for a track and I will generate the audio and attach it to my reply.";
-  }
   // The same lie, one medium over: "I have created an image and attached it below"
   // with no image in the envelope (claimsImage, artReply.ts). When the turn delivered
   // a document, the sentence is about the document's content ("a banner with your
@@ -4395,16 +4413,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     }
   }
 
-  if (!renderedAudio && claimsAudio(finalReply)) {
+  if (!renderedAudio && musicRefusal) {
+    // The provider/deployment actually gave a reason. Do not replace it with an
+    // invitation to repeat the same request, and do not claim we returned a file.
+    finalReply = noTrack(musicRefusal);
+  } else if (!renderedAudio && claimsAudio(finalReply)) {
     console.warn("[buzzy] reply claimed an audio deliverable the chat cannot produce");
-    // This copy has to stay true to the CURRENT build. It once said "chat has no
-    // music tool wired yet" long after music was wired, which is the same class of
-    // lie as the claim it replaces. Say only what is certain: nothing was made.
-    finalReply =
-      "I didn't produce audio on that turn — nothing was generated and nothing was saved. " +
-      (musicConfigured()
-        ? "Ask me to make the track and I'll generate it now."
-        : "Music isn't configured on this deployment, so no track can be produced here.");
+    finalReply = "No audio was generated or saved on this turn.";
   } else if (
     claimsDelivery(finalReply) &&
     deliveryClaimIsFalse({ document: deliversThisTurn, audio: Boolean(renderedAudio), image: Boolean(renderedImage) })
@@ -5157,6 +5172,12 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // for is not "delivered".
   // The model sometimes opens with the file's own name. Strip that token: it is
   // machine noise where a sentence belongs, and it is not content.
+  if (musicFlowId) {
+    if (renderedAudio?.durationMs !== undefined) response.music = {
+      ok: true, flowId: musicFlowId, durationMs: renderedAudio.durationMs, url: renderedAudio.url,
+    };
+    else if (musicRefusal) response.music = { ok: false, flowId: musicFlowId, code: musicRefusal.code, error: musicRefusal.error };
+  }
   if (renderedAudio) {
     response.audio = renderedAudio;
     // The interface, not just the player: every track opens in the studio.

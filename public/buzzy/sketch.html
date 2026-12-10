@@ -405,7 +405,7 @@
            to guess which pixels the owner meant. -->
       <div id="regionOverlay" title="Drag to mark the area to change"><div id="regionRect"></div></div>
       <div id="regionPanel">
-        <input id="regionPrompt" type="text" placeholder="What should change inside the box? e.g. 'make the coat red'" />
+        <input id="regionPrompt" data-bz-dictate="Change this area" type="text" placeholder="What should change inside the box? e.g. 'make the coat red'" />
         <button class="primary" id="regionApply">Change this area</button>
         <span class="hint" id="regionStatus">Drag a box on the picture, then describe the change.</span>
       </div>
@@ -415,7 +415,7 @@
 </div>
 
 <footer>
-  <input id="prompt" type="text" placeholder="Describe what to create — e.g. 'a red car driving along the road I drew, evening light'" />
+  <input id="prompt" data-bz-dictate="Picture description" type="text" placeholder="Describe what to create — e.g. 'a red car driving along the road I drew, evening light'" />
   <label class="hint" style="display:flex;align-items:center;gap:0.35rem" title="Send the last rendered picture as the reference instead of the board">
     <input type="checkbox" id="iterate" /> Iterate from last render
   </label>

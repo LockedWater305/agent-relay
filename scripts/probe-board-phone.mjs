@@ -200,7 +200,7 @@ for (const size of SIZES) {
     bar ? bar.btns.map((b) => `${b.text || "(icon)"}@${b.x},${b.y} ${b.w}x${b.h} tap=${b.tap}`).join(" | ") : "no bar");
   check("nothing in it is cut off its own box", !!bar && !bar.scrolls, bar ? `scroll=${bar.scrolls}` : "");
 
-  // ── the Browser skill window's X ────────────────────────────────────────
+  // ── the Browser skill card's collapse control ───────────────────────────
   await page.locator(".wb-canvas").press("Escape");
   await page.waitForTimeout(150);
   await page.evaluate(() => {
@@ -237,9 +237,10 @@ for (const size of SIZES) {
         x: [Math.round(xr.left), Math.round(xr.top), Math.round(xr.width), Math.round(xr.height)],
         header: hr ? [Math.round(hr.left), Math.round(hr.top), Math.round(hr.right), Math.round(hr.bottom)] : null,
         meets, tap: !!hit && (hit === x || x.contains(hit)),
+        inline: !!w.closest(".wb-k-browser.wb-browser-open") && !w.closest(".wb-item-screen") && getComputedStyle(w).position === "static",
       };
     });
-    check("the Browser skill window opens", !!win, win ? JSON.stringify(win.x) : "no window");
+    check("the Browser controls open in their own board card", !!win && win.inline, win ? JSON.stringify(win.x) : "no open card");
     check("its X is not under the page header", !!win && !win.meets, win ? `X ${JSON.stringify(win.x)} header ${JSON.stringify(win.header)}` : "");
     check("a tap at the X lands on the X", !!win && win.tap);
     check("the X is a 40px target", !!win && win.x[2] >= 40 && win.x[3] >= 40, win ? `${win.x[2]}x${win.x[3]}` : "");

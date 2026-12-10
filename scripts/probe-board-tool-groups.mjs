@@ -665,9 +665,8 @@ const y1 = await boardY();
 check("one wheel notch (100) moves the board about 60, gliding, not the whole 100", y0 !== null && y1 !== null && Math.abs(y0 - y1) >= 45 && Math.abs(y0 - y1) <= 70, `${y0} → ${y1}`);
 await resetTool();
 
-// ── G. a node window's exit ──────────────────────────────────────────────
-console.log("\nG. A node window's X");
-// His words were about the Browser skill's window; the API skill's shares the same head.
+// ── G. a node's exit ─────────────────────────────────────────────────────
+console.log("\nG. A node's X");
 for (const [tool, label] of [["browser", "Browser skill"], ["api", "API skill"]]) {
   await pick("agent", tool);
   spot = await emptySpot();
@@ -677,13 +676,15 @@ for (const [tool, label] of [["browser", "Browser skill"], ["api", "API skill"]]
     const b = document.querySelector(".wb-nwin-" + k + " .wb-nwin-x");
     if (!b) return null;
     const win = b.closest(".wb-nwin"), r = b.getBoundingClientRect(), w = win.getBoundingClientRect();
-    // The Browser skill's head holds the job's own name, to edit; the window itself is named.
+    // The Browser skill's head holds the job's editable name.
     const t = win.querySelector(".wb-nwin-title");
-    return { w: r.width, h: r.height, text: b.innerText.trim(), label: b.getAttribute("aria-label"), title: t ? t.textContent : win.getAttribute("aria-label"),
+    return { w: b.offsetWidth, h: b.offsetHeight, text: b.innerText.trim(), label: b.getAttribute("aria-label"), title: t ? t.textContent : win.getAttribute("aria-label"),
+      inline: !!win.closest(".wb-card.wb-node-open"),
       topRight: Math.abs(r.right - w.right) <= 24 && Math.abs(r.top - w.top) <= 24 };
   }, tool);
-  check(`the ${label}'s window is called ${label}; its exit is an X alone, 40px, at its top right`,
-    nx && nx.w >= 36 && nx.h >= 36 && nx.text === "" && nx.label === "Close " + label && nx.title === label && nx.topRight, JSON.stringify(nx));
+  const exit = tool === "browser" ? "Collapse browser controls" : "Collapse API controls";
+  check(`the ${label}'s exit is an X alone, 40px, at its top right`,
+    nx && nx.w >= 36 && nx.h >= 36 && nx.text === "" && nx.label === exit && nx.title === label && nx.topRight && nx.inline, JSON.stringify(nx));
   await shot(tool === "browser" ? "13-browser-skill-x" : "13-api-skill-x");
   await page.locator(`.wb-nwin-${tool} .wb-nwin-x`).click();
   await page.waitForTimeout(250);
