@@ -482,17 +482,17 @@ html.wb-site-full :is(.wb-site-edge,.wb-site-panel,#bzGear) { display: none !imp
   position: fixed; z-index: 44; box-sizing: border-box; margin: 0; min-height: 0;
   padding: 4px 8px !important; border: 1px solid #606875; background: #22272e;
   color: #eee; font: 600 11px/1.15 system-ui,sans-serif; white-space: nowrap;
-  cursor: pointer; touch-action: manipulation; clip-path: none !important;
+  cursor: pointer; touch-action: manipulation; clip-path: none;
 }
 .wb-site-edge:focus-visible, .wb-site-edge:hover {
   border-color: var(--ob-yellow); outline: 2px solid var(--ob-yellow); outline-offset: -2px;
 }
 .wb-site-edge[data-for="bzAgents"] {
   left: 0; top: max(80px, 18dvh); width: 26px; height: 68px; writing-mode: vertical-rl;
-  border-left: 0; border-radius: 0 8px 8px 0 !important;
+  border-left: 0; border-radius: 0 8px 8px 0;
 }
 .wb-site-edge[data-for="bzBrowse"] {
-  left: 8px; bottom: 0; min-height: 26px; border-bottom: 0; border-radius: 8px 8px 0 0 !important;
+  left: 8px; bottom: 0; min-height: 26px; border-bottom: 0; border-radius: 8px 8px 0 0;
 }
 html.wb-site-peeking #bzAgents.wb-site-revealed {
   left: 26px; top: max(48px, var(--bz-chrome-h, 0px)); bottom: auto; transform: none;
