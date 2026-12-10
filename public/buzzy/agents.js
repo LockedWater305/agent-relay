@@ -123,6 +123,7 @@
     layout: [],           // the top-level order: [{ type: "agent"|"colony", id }]
     colors: [],
     creatures: [],
+    next: null,
     open: false,
     width: OPEN_W,
     current: "bzilla",    // the id of the agent whose conversation is open ("bzilla" for none)
@@ -806,6 +807,14 @@
     ttl.appendChild(words("h2", "bzap-name", name));
     ttl.appendChild(words("p", "bzap-job", a ? jobWords(a) : ""));
     panelHead.appendChild(ttl);
+    if (a && !isBz(a)) {
+      var manage = el("button", "bzap-x", { type: "button", "aria-label": "Manage " + name, title: "Edit or remove " + name });
+      var icon = svg(ICON_MORE);
+      icon.setAttribute("width", "18"); icon.setAttribute("height", "18"); icon.setAttribute("fill", "currentColor");
+      manage.appendChild(icon);
+      manage.addEventListener("click", function () { editDialog(a, manage); });
+      panelHead.appendChild(manage);
+    }
     panelHead.appendChild(panelX());
     var d = S.panel.data;
     if (!d) { panelBody.appendChild(words("p", "bzap-note", "Loading " + name + "'s conversations…")); return; }
@@ -1125,23 +1134,100 @@
   }
 
   function add() {
-    var waiting = S.agents.filter(function (a) { return !isSet(a); })[0];
-    // One waiting seat at a time: the plus brings you to it instead of piling up grey faces.
-    if (waiting) { say(waiting.name + " is still waiting for a job. Tell it what to take care of first."); scrollTo(waiting.id); openAgent(waiting); return; }
-    if (addBtn.getAttribute("aria-busy") === "true") return;
-    addBtn.setAttribute("aria-busy", "true");
-    api("POST", API, {}).then(function (res) {
-      addBtn.removeAttribute("aria-busy");
-      if (!res.ok || !res.body.agent) { say((res.body && res.body.error) || "That agent couldn't be added. Try again in a moment."); return; }
-      S.agents.push(res.body.agent);
-      S.layout.push({ type: "agent", id: res.body.agent.id });
-      render();
-      scrollTo(res.body.agent.id);
-      openAgent(res.body.agent);
-    }).catch(function () {
-      addBtn.removeAttribute("aria-busy");
-      say("Couldn't reach BeeZilla to add an agent. Check the connection and try again.");
+    if (modal && modal.classList.contains("open")) return;
+    var creatures = S.creatures.filter(function (c) { return c.id !== "monkey"; });
+    if (!creatures.length) { say("The avatar choices are not ready yet. Try again in a moment."); return; }
+    var colors = S.colors.filter(function (c) { return c.name && c.hex; });
+    var suggestion = S.next || {};
+    var creature = creatures.find(function (c) { return c.id === suggestion.creature; }) ||
+      creatures.find(function (c) { return c.id !== "bee"; }) || creatures[0];
+    var look = colors.find(function (c) { return c.name === suggestion.look; }) || null;
+    if (creature.id === "bee" && !look) look = colors[0] || null;
+
+    var box = el("form", "bzag-box", { role: "dialog", "aria-modal": "true", "aria-labelledby": "bzagTitle" });
+    var head = el("div", "bzag-head");
+    var preview = el("img", "", { alt: "" });
+    var title = el("h2", "", { id: "bzagTitle" }); title.textContent = "Create an agent";
+    var x = el("button", "bzag-x", { type: "button", "aria-label": "Close" }); x.textContent = "×";
+    head.append(preview, title, x); box.appendChild(head);
+    var name = el("input", "", { type: "text", maxlength: "40", autocomplete: "off", placeholder: "What would you like to call it?", required: "" });
+    box.appendChild(field("Name", name));
+
+    var avatars = el("div", "bzag-field", { role: "group", "aria-label": "Avatar" });
+    var avatarTitle = el("span"); avatarTitle.textContent = "Avatar";
+    var pics = el("div", "bzag-pics");
+    var palette = el("div", "bzag-field", { role: "group", "aria-label": "Colour" });
+    var paletteTitle = el("span"); paletteTitle.textContent = "Colour";
+    var swatches = el("div", "bzag-swatches");
+    var picsWithChoice = [], swatchesWithChoice = [];
+    function artFor(c) { return safeImage("/buzzy/zillas/" + c.id + (look ? "-" + look.name : "") + ".webp"); }
+    function paintDraft() {
+      preview.src = artFor(creature);
+      preview.style.backgroundColor = safeColor(look ? look.hex : creature.color);
+      picsWithChoice.forEach(function (p) {
+        p.button.setAttribute("aria-pressed", String(p.value === creature));
+        p.button.firstChild.src = artFor(p.value);
+      });
+      swatchesWithChoice.forEach(function (p) {
+        p.button.setAttribute("aria-pressed", String(p.value === look));
+        p.button.disabled = box.getAttribute("aria-busy") === "true" || (!p.value && creature.id === "bee");
+      });
+    }
+    creatures.forEach(function (c) {
+      var b = el("button", "bzag-pick", { type: "button", "aria-label": "Avatar: " + (c.name || c.id), title: c.name || c.id });
+      b.appendChild(el("img", "", { alt: "", draggable: "false" }));
+      b.addEventListener("click", function () {
+        creature = c;
+        if (c.id === "bee" && !look) look = colors[0] || null;
+        paintDraft();
+      });
+      picsWithChoice.push({ button: b, value: c }); pics.appendChild(b);
     });
+    [null].concat(colors).forEach(function (c) {
+      var label = c ? c.name : "Original";
+      var b = el("button", "bzag-sw" + (c ? "" : " bzag-sw-own"), { type: "button", "aria-label": "Colour: " + label, title: label });
+      if (c) b.style.setProperty("--c", safeColor(c.hex));
+      b.addEventListener("click", function () { look = c; paintDraft(); });
+      swatchesWithChoice.push({ button: b, value: c }); swatches.appendChild(b);
+    });
+    avatars.append(avatarTitle, pics); palette.append(paletteTitle, swatches); box.append(avatars, palette);
+    var msg = el("p", "bzag-msg", { role: "status", "aria-live": "polite" });
+    var row = el("div", "bzag-row");
+    var cancel = el("button", "bzag-btn", { type: "button" }); cancel.textContent = "Cancel";
+    var submit = el("button", "bzag-btn primary", { type: "submit" }); submit.textContent = "Create agent";
+    row.append(cancel, el("span", "bzag-gap"), submit); box.append(msg, row);
+    function cancelDraft() { if (box.getAttribute("aria-busy") !== "true") closeModal(); }
+    cancel.addEventListener("click", cancelDraft); x.addEventListener("click", cancelDraft);
+
+    box.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (box.getAttribute("aria-busy") === "true") return;
+      var nm = name.value.replace(/\s+/g, " ").trim();
+      if (!nm) { msg.textContent = "Give it a name first."; name.focus(); return; }
+      if (creature.id === "bee" && !look) { msg.textContent = "Pick a colour for this bee first."; return; }
+      var payload = { name: nm, creature: creature.id, look: look ? look.name : "", color: safeColor(look ? look.hex : creature.color) };
+      function busy(on) {
+        box.setAttribute("aria-busy", String(on));
+        addBtn.setAttribute("aria-busy", String(on));
+        submit.disabled = cancel.disabled = x.disabled = on;
+        name.readOnly = on;
+        picsWithChoice.forEach(function (p) { p.button.disabled = on; });
+        paintDraft();
+        submit.textContent = on ? "Creating…" : "Create agent";
+      }
+      busy(true); msg.textContent = "";
+      api("POST", API, payload).then(function (res) {
+        busy(false);
+        if (!res.ok || !res.body.agent) { msg.textContent = (res.body && res.body.error) || "That agent could not be created. Try again."; submit.focus(); return; }
+        var a = res.body.agent;
+        if (!byId(a.id)) S.agents.push(a);
+        if (!S.layout.some(function (it) { return it.type === "agent" && it.id === a.id; })) S.layout.push({ type: "agent", id: a.id });
+        closeModal(); render(); scrollTo(a.id); openAgent(a);
+      }).catch(function () {
+        busy(false); msg.textContent = "Couldn't confirm whether the agent was created. Check your agents before trying again."; submit.focus();
+      });
+    });
+    paintDraft(); openModal(box, addBtn); name.focus();
   }
   function scrollTo(id) {
     var n = list && list.querySelector('[data-agent="' + id + '"]');
@@ -1290,6 +1376,7 @@
       S.layout = Array.isArray(b.layout) ? b.layout : S.agents.map(function (a) { return { type: "agent", id: a.id }; });
       S.colors = Array.isArray(b.colors) ? b.colors : [];
       S.creatures = Array.isArray(b.creatures) ? b.creatures : [];
+      S.next = b.next || null;
       S.loaded = true; S.failed = false;
       build();
       render();
@@ -1435,9 +1522,9 @@
   }
   function onModalKey(e) {
     if (!modal || !modal.classList.contains("open")) return;
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeModal(); return; }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (!modal.querySelector('[aria-busy="true"]')) closeModal(); return; }
     if (e.key === "Tab") {
-      var f = Array.prototype.filter.call(modal.querySelectorAll("button, input, [tabindex]:not([tabindex='-1'])"), function (n) { return !n.disabled && n.offsetParent !== null; });
+      var f = Array.prototype.filter.call(modal.querySelectorAll("button, input, select, textarea, [tabindex]:not([tabindex='-1'])"), function (n) { return !n.disabled && n.offsetParent !== null; });
       if (!f.length) return;
       var first = f[0], last = f[f.length - 1];
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
@@ -1657,17 +1744,36 @@
     row.appendChild(del); row.appendChild(gap); row.appendChild(save);
     box.appendChild(row);
 
-    var armed = false;
+    // Keep the destructive confirmation at a distinct target. A double click on
+    // "Remove this agent" must not accept removal.
+    var confirmation = el("div", "bzag-field bzag-confirm", { role: "group", "aria-label": "Confirm removal" });
+    confirmation.hidden = true;
+    var explain = el("p", "bzag-note"); explain.textContent = "Remove " + agent.name + "? Its conversations stay in History.";
+    var confirmRow = el("div", "bzag-row");
+    var keep = el("button", "bzag-btn", { type: "button" }); keep.textContent = "Keep agent";
+    var confirm = el("button", "bzag-btn danger", { type: "button" }); confirm.textContent = "Yes, remove " + agent.name;
+    confirmRow.append(keep, el("span", "bzag-gap"), confirm);
+    confirmation.append(explain, confirmRow); box.appendChild(confirmation);
     del.addEventListener("click", function () {
-      if (!armed) {
-        armed = true;
-        del.textContent = "Yes, remove " + agent.name;
-        msg.textContent = "Its conversations stay in History. Press again to remove it.";
-        return;
+      confirmation.hidden = false; del.disabled = true; save.disabled = true;
+      keep.focus();
+    });
+    keep.addEventListener("click", function () {
+      confirmation.hidden = true; del.disabled = false; save.disabled = false; msg.textContent = "";
+      del.focus({ preventScroll: true });
+    });
+    confirm.addEventListener("click", function () {
+      if (confirmation.hidden || confirm.disabled) return;
+      box.setAttribute("aria-busy", "true");
+      confirm.disabled = keep.disabled = x.disabled = true;
+      msg.textContent = "";
+      function restoreRemoval() {
+        box.removeAttribute("aria-busy");
+        confirm.disabled = keep.disabled = x.disabled = false;
+        confirm.focus({ preventScroll: true });
       }
-      del.disabled = true;
       api("DELETE", API + "/" + encodeURIComponent(agent.id)).then(function (res) {
-        if (!res.ok) { del.disabled = false; msg.textContent = (res.body && res.body.error) || "That agent couldn't be removed."; return; }
+        if (!res.ok) { restoreRemoval(); msg.textContent = (res.body && res.body.error) || "That agent couldn't be removed."; return; }
         S.agents = S.agents.filter(function (a) { return a.id !== agent.id; });
         S.layout = S.layout.filter(function (it) { return !(it.type === "agent" && it.id === agent.id); });
         S.colonies.forEach(function (c) { c.agentIds = c.agentIds.filter(function (x) { return x !== agent.id; }); });
@@ -1677,8 +1783,10 @@
         render();
         closeModal();
         if (S.panel.open && S.panel.agentId === agent.id) closePanel();
+        var next = phone.matches && !root.classList.contains("bz-agents-drawer") ? tab : addBtn;
+        if (next) next.focus({ preventScroll: true });
         if (wasCurrent && window.BeeZillaTalk && window.BeeZillaTalk.talkAs) window.BeeZillaTalk.talkAs(null);
-      }).catch(function () { del.disabled = false; msg.textContent = "Couldn't reach BeeZilla. Try again."; });
+      }).catch(function () { restoreRemoval(); msg.textContent = "Couldn't reach BeeZilla. Try again."; });
     });
     save.addEventListener("click", function () {
       var patch = {};
