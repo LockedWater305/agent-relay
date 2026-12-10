@@ -16,7 +16,11 @@
   function hrefFor(raw) {
     var href = entities(raw);
     // No implicit loads, local/file/data schemes or protocol-relative links.
-    if (!/^(?:https?:\/\/|\/(?!\/)|#)/i.test(href) || /[\s\\\u0000-\u001f\u007f]/.test(href)) return null;
+    if (!/^(?:https?:\/\/|\/(?!\/)|#)/i.test(href) || /[\s\\]/.test(href)) return null;
+    for (var i = 0; i < href.length; i++) {
+      var cp = href.charCodeAt(i);
+      if (cp < 32 || cp === 127) return null;
+    }
     try {
       var link = new URL(href, win.location.href);
       return /^(https?:)$/.test(link.protocol) && link.hostname && !link.username && !link.password ? link : null;

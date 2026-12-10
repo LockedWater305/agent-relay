@@ -19,7 +19,7 @@ function fixture() {
     for (const frame of frames.splice(0)) frame();
   }
   sandbox.window = sandbox;
-  for (const file of ['marked-17.0.5.js', 'board-markdown.js']) {
+  for (const file of ['vendor/marked/marked-17.0.5.js', 'board-markdown.js']) {
     vm.runInNewContext(readFileSync(new URL('../public/buzzy/' + file, import.meta.url), 'utf8'), sandbox);
   }
   // No HTML parser in this DOM: every actual element must come from createElement.
