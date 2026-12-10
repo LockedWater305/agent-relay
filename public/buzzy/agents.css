@@ -21,6 +21,7 @@ html.bz-has-agents { scroll-padding-left: var(--bzag-w, 72px); }
 
 /* ── The strip ─────────────────────────────────────────────────────────── */
 #bzAgents {
+  --bzag-face-inset: 8px;
   position: fixed;
   left: 0;
   top: 0;
@@ -69,7 +70,7 @@ html.bz-has-agents { scroll-padding-left: var(--bzag-w, 72px); }
   align-items: center;
   gap: 10px;
   min-height: 64px;
-  padding: 6px 0 6px 8px;
+  padding: 6px 0 6px var(--bzag-face-inset);
   cursor: grab;
   color: #e8e8e8;
   -webkit-tap-highlight-color: transparent;
@@ -245,7 +246,7 @@ html.bz-agents-open #bzAgents .bzag-fold, html.bz-agents-drawer #bzAgents .bzag-
   z-index: 2;
   display: flex;
   align-items: center;
-  padding: 8px 0 10px 8px;
+  padding: 8px 0 10px var(--bzag-face-inset);
   background: linear-gradient(180deg, rgba(11, 11, 11, 0), #0b0b0b 22%);
 }
 #bzAgents .bzag-add {
@@ -260,8 +261,11 @@ html.bz-agents-open #bzAgents .bzag-fold, html.bz-agents-drawer #bzAgents .bzag-
 }
 #bzAgents .bzag-plus {
   flex: 0 0 auto;
-  /* Centred in the faces' 56 px column (.bzag-slot), whatever size the faces are. */
-  margin-left: calc((56px - var(--s, 46px)) / 2);
+  /* Its .bzag-slot already centres it on the same axis as every avatar. A
+     second horizontal offset moves the ring off that axis. Match the outside
+     diameter of a medium avatar, including the dashed border. */
+  margin: 0;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -549,6 +553,7 @@ html[data-bz-agent] .bz-brand .bz-agent-face.is-picture { background-color: tran
 #bzAgentsModal .bzag-x:focus-visible, #bzAgentsModal .bzag-btn:focus-visible, #bzAgentsModal .bzag-sw:focus-visible, #bzAgentsModal .bzag-emo:focus-visible, #bzAgentsModal .bzag-size button:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: 2px; }
 #bzAgentsModal .bzag-note { margin: 0; color: #a8a8a8; font-size: 0.88rem; line-height: 1.5; }
 #bzAgentsModal .bzag-field { display: flex; flex-direction: column; gap: 5px; font-size: 0.85rem; color: #bdbdbd; margin: 0; }
+#bzAgentsModal .bzag-confirm[hidden] { display: none; }
 #bzAgentsModal .bzag-field > span { font-weight: 600; }
 #bzAgentsModal input[type="text"] { all: unset; box-sizing: border-box; width: 100%; height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid #333; background: #0d0d0d; color: #fff; font: inherit; }
 #bzAgentsModal input[type="text"]::placeholder { color: #707070; }
@@ -656,8 +661,8 @@ html.bz-has-agents.bz-agent-panel #bzFeedback.min { left: calc(var(--bzag-w, 72p
 #bzAgentPanel .bzap-title { flex: 1 1 auto; min-width: 0; }
 #bzAgentPanel .bzap-name { margin: 0; font-size: 1.02rem; font-weight: 800; color: #fff; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; letter-spacing: 0; border: 0; padding: 0; }
 #bzAgentPanel .bzap-job { margin: 2px 0 0; color: #a5a5a5; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#bzAgentPanel .bzap-x, #bzAgentPanel .bzap-back { flex: 0 0 auto; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid #2f2f2f; color: #d8d8d8; }
-#bzAgentPanel .bzap-x:hover, #bzAgentPanel .bzap-back:hover { border-color: #777; color: #fff; }
+#bzAgentPanel .bzap-manage, #bzAgentPanel .bzap-x, #bzAgentPanel .bzap-back { flex: 0 0 auto; width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid #2f2f2f; color: #d8d8d8; }
+#bzAgentPanel .bzap-manage:hover, #bzAgentPanel .bzap-x:hover, #bzAgentPanel .bzap-back:hover { border-color: #777; color: #fff; }
 #bzAgentPanel .bzap-back svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 #bzAgentPanel .bzap-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 10px 18px; }
 #bzAgentPanel .bzap-sec { margin-top: 12px; }

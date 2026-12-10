@@ -85,6 +85,20 @@ const strip = () => page.evaluate(() => {
     names: [...document.querySelectorAll("#bzAgents .bzag-item")].map((n) => n.getAttribute("aria-label")),
   };
 });
+// The add ring uses the avatar slot, not a second offset within it.
+const checkFaceColumn = async (mode) => {
+  const m = await page.evaluate(() => {
+    const rail = document.getElementById("bzAgents");
+    const ring = rail.querySelector(".bzag-plus"), shape = ring.querySelector("svg");
+    const center = n => { const r = n.getBoundingClientRect(); return r.x + r.width / 2; };
+    const avatars = [...rail.querySelectorAll(".bzag-row:not(.in-colony) .bzag-av")];
+    return { ring: center(ring), glyph: center(shape), avatars: avatars.map(center),
+      diameter: ring.getBoundingClientRect().width, intended: parseFloat(getComputedStyle(ring).getPropertyValue("--s")) };
+  });
+  check(`the add ring and its glyph line up with every top-level face: ${mode}`,
+    m.avatars.length > 0 && m.diameter === m.intended &&
+      [m.glyph, ...m.avatars].every(x => Math.abs(x - m.ring) <= 0.5), m);
+};
 const hop = async (path) => {
   await page.evaluate((p) => window.BeeZillaShell.go(p), path);
   // A cold server answers its first request for a page slowly, so this waits a good while.
@@ -98,6 +112,7 @@ const thread = () => page.evaluate(() => (document.getElementById("chatMessages"
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
 await page.waitForSelector("#bzAgents .bzag-item", { timeout: 15000 });
 let s = await strip();
+await checkFaceColumn("collapsed desktop");
 check("the strip is on Talk, 72px wide, and the page has moved over", s.strips === 1 && s.left === 0 && s.width === 72 && s.pad === "72px" && s.head >= 72, s);
 check("a new account has BeeZilla and one grey bunny", s.names.length === 2 && /^BeeZilla/.test(s.names[0]) && /^Bunnyzilla, waiting for a job/.test(s.names[1]), s.names);
 check("there is a plus", (await page.locator("#bzAgents .bzag-add").count()) === 1);
@@ -167,16 +182,48 @@ await page.evaluate((id) => window.bzOpenSession({ id }), sid);
 await page.waitForFunction(() => document.documentElement.getAttribute("data-bz-agent"), null, { timeout: 8000 }).catch(() => {});
 check("opening an agent's conversation from History brings the agent back", await page.evaluate(() => document.querySelector(".bz-brand strong")?.textContent === "Bunnyzilla" && !!document.documentElement.getAttribute("data-bz-agent")));
 
-// 6. The plus: the next one, once.
-await page.locator("#bzAgents .bzag-add").click();
+// 6. The plus first edits a draft; only a submitted name and look create an agent.
+const addAgent = page.getByRole("button", { name: "Add an agent", exact: true });
+const create = page.getByRole("dialog", { name: "Create an agent" });
+let createRequests = 0;
+const onAgentRequest = request => {
+  if (new URL(request.url()).pathname === "/api/buzzy/agents" && request.method() === "POST") createRequests++;
+};
+page.on("request", onAgentRequest);
+const centres = await page.evaluate(() => {
+  const x = e => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; };
+  return [x(document.querySelector("#bzAgents .bzag-slot .bzag-av")), x(document.querySelector("#bzAgents .bzag-plus"))];
+});
+check("the dotted plus shares the avatar centreline", Math.abs(centres[0] - centres[1]) < 1, centres);
+await addAgent.click();
+await create.waitFor();
+check("opening setup has not posted or added a bot", createRequests === 0 && (await strip()).names.length === 2);
+await create.getByRole("textbox", { name: "Name", exact: true }).fill("Cancelled draft");
+await create.getByRole("button", { name: "Cancel", exact: true }).click();
+await create.waitFor({ state: "hidden" });
+check("cancelling setup writes nothing", createRequests === 0 && (await strip()).names.length === 2);
+
+await addAgent.click();
+await create.getByRole("textbox", { name: "Name", exact: true }).fill("Bullzilla");
+await create.getByRole("button", { name: /^Avatar: Bullzilla$/i }).click();
+const colour = create.getByRole("button", { name: /^Colour:/ }).nth(1);
+await colour.click();
+const made = page.waitForResponse(r => new URL(r.url()).pathname === "/api/buzzy/agents" && r.request().method() === "POST" && r.status() === 201);
+const payload = page.waitForRequest(r => new URL(r.url()).pathname === "/api/buzzy/agents" && r.method() === "POST");
+await create.getByRole("button", { name: "Create agent", exact: true }).click();
+const body = (await payload).postDataJSON();
+const addedId = (await (await made).json()).agent.id;
 await page.waitForFunction(() => document.querySelectorAll("#bzAgents .bzag-item").length === 3, null, { timeout: 8000 });
 await page.waitForTimeout(700);
 const added = (await strip()).names;
-check("the plus brings in Bullzilla, waiting for a job", /^Bullzilla, waiting for a job/.test(added[2] || ""), added);
-await page.locator("#bzAgents .bzag-add").click();
-await page.waitForTimeout(500);
-check("pressing the plus again does not pile up grey agents", (await strip()).names.length === 3);
-check("Bullzilla's Talk button is orange-ish and says its name", await page.evaluate(() => document.querySelector("#micBtn .tb-label")?.textContent === "Talk to Bullzilla"));
+check("submitted setup creates one named bot with the selected avatar and colour", createRequests === 1 && body.name === "Bullzilla" && body.creature === "bull" && !!body.look && /^Bullzilla, waiting for a job/.test(added[2] || ""), { added, body });
+await addAgent.click();
+await create.waitFor();
+await page.keyboard.press("Escape");
+await create.waitFor({ state: "hidden" });
+check("the plus opens setup even with a bot waiting for a job; Esc adds none", createRequests === 1 && (await strip()).names.length === 3);
+check("Bullzilla's Talk button says its name", await page.evaluate(() => document.querySelector("#micBtn .tb-label")?.textContent === "Talk to Bullzilla"));
+page.off("request", onAgentRequest);
 
 // 7. Open it, size it.
 await page.locator("#bzAgents .bzag-toggle").click();
@@ -200,6 +247,26 @@ check("its edge pulls it wider", Math.abs((await page.evaluate(() => document.qu
 await page.reload({ waitUntil: "load" });
 await page.waitForSelector("#bzAgents .bzag-item");
 check("opened and its width are remembered", await page.evaluate(() => Math.round(document.querySelector("#bzAgents").getBoundingClientRect().width) === 340));
+await checkFaceColumn("resized desktop");
+
+// Remove only the specific bot this probe just created, never a pre-existing one.
+const addedRow = page.locator('#bzAgents .bzag-item[data-agent="' + addedId + '"]');
+await addedRow.click();
+await page.getByRole("button", { name: "Manage Bullzilla", exact: true }).click();
+const editBull = page.getByRole("dialog", { name: "Edit Bullzilla", exact: true });
+let removeRequests = 0;
+const onRemove = r => {
+  if (r.method() === "DELETE" && new URL(r.url()).pathname === "/api/buzzy/agents/" + addedId) removeRequests++;
+};
+page.on("request", onRemove);
+await editBull.getByRole("button", { name: "Remove this agent", exact: true }).click();
+await editBull.getByRole("button", { name: "Keep agent", exact: true }).click();
+check("opening and cancelling removal sends no DELETE", removeRequests === 0);
+await editBull.getByRole("button", { name: "Remove this agent", exact: true }).click();
+await editBull.getByRole("button", { name: "Yes, remove Bullzilla", exact: true }).click();
+await addedRow.waitFor({ state: "detached" });
+check("explicit confirmation removes only the created agent", removeRequests === 1 && (await strip()).names.length === 2);
+page.off("request", onRemove);
 
 // Many agents: it scrolls and the plus stays reachable.
 for (let i = 0; i < 24; i++) {
@@ -282,6 +349,7 @@ check("on a phone the page is inset past the rail and the rail opens the drawer"
 await page.click("#bzAgentsTab");
 await page.waitForTimeout(400);
 await shot("8-phone-drawer");
+await checkFaceColumn("open phone drawer");
 check("the drawer shows names", await page.evaluate(() => document.querySelector("#bzAgents .bzag-name")?.offsetParent !== null && document.querySelector("#bzAgents").getBoundingClientRect().left >= 0));
 await page.mouse.click(370, 600);
 await page.waitForTimeout(250);
