@@ -12,7 +12,7 @@
  *     `text_model`) and not `user_id` — serve.py ignores unknown keys silently,
  *     so sending them looked like it worked and did nothing;
  *   - the kit's validation run locally first, in the kit's own words, so a
- *     person is never charged a queue slot to learn "8 to 200 characters";
+ *     person is never charged a queue slot for an empty or over-budget brief;
  *   - the status shape: `files` is an OBJECT keyed by role, and the reference
  *     worker writes `attempts` where the contract says `attempt`;
  *   - refusals (401 / 400 / 429 / 503) as sentences a person can act on;
@@ -71,6 +71,7 @@ const server = createServer((req, res) => {
       // Serve.py's own gate: no Content-Length means an empty body.
       if (!req.headers["content-length"]) return send(400, { error: "body must be JSON" });
       const words = `${body?.topic ?? ""} ${body?.question ?? ""} ${body?.source ?? ""}`;
+      if (/legacy renderer fixture/.test(words)) return send(400, { error: "topic_invalid", message: "Please describe the topic in 8 to 200 characters." });
       if (/forbidden/i.test(words)) return send(400, { error: "invalid", message: "That topic is not allowed." });
       if (/limit/i.test(words)) {
         return send(429, { error: "daily_limit", message: "You've made 5 videos today. Come back tomorrow." });
@@ -239,13 +240,18 @@ ok(
   Object.keys(chartBody),
 );
 
-console.log("the kit's own limits are applied BEFORE the network:");
-const before = seen.length;
+console.log("long video briefs are sent whole and only once:");
 const shortTopic = await video.startKitJob({ recipe: "narrated-explainer", topic: "  tides ", userId: "u1" });
-ok("a 5-character topic is refused locally", !shortTopic.ok && shortTopic.code === "topic_invalid", shortTopic);
-ok("in the kit's own words", !shortTopic.ok && shortTopic.error === "Please describe the topic in 8 to 200 characters.", shortTopic);
-const longTopic = await video.startKitJob({ recipe: "narrated-explainer", topic: "x".repeat(201), userId: "u1" });
-ok("a 201-character topic is refused locally", !longTopic.ok && longTopic.code === "topic_invalid", longTopic);
+ok("no artificial eight-character minimum in BeeZilla", shortTopic.ok && seen.at(-1)?.body?.topic === "tides", shortTopic);
+const description = "Explain how fog forms. " + "Use a clear visual analogy, showing water near the ground. ".repeat(16) + "End with dew on grass.";
+const longTopic = await video.startKitJob({ recipe: "narrated-explainer", topic: description, userId: "u1" });
+ok("a long description reaches the explainer exactly", longTopic.ok && seen.at(-1)?.body?.topic === description, longTopic);
+const legacyBefore = seen.length;
+const legacy = await video.startKitJob({ recipe: "narrated-explainer", topic: "legacy renderer fixture " + description, userId: "u1" });
+ok("legacy renderer: name the upgrade, don't make a second truncated attempt", !legacy.ok && legacy.code === "renderer_update_required" && seen.length === legacyBefore + 1, legacy);
+const before = seen.length;
+const tooLong = await video.startKitJob({ recipe: "narrated-explainer", topic: "x".repeat(1501), userId: "u1" });
+ok("over 1500 characters is refused before the network", !tooLong.ok && tooLong.code === "topic_invalid", tooLong);
 const noTable = await video.startKitJob({
   recipe: "chart-race-from-your-numbers",
   userId: "u1",

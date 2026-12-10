@@ -97,7 +97,8 @@ import {
   videoJobOwnedBy,
   videoJobsToday,
 } from "./video";
-import { clipConfigured, isClipJob } from "./clip";
+import { clipConfigured, isClipJob, VIDEO_SETUP_REQUIRED } from "./clip";
+import { normalizeVideoScene, VIDEO_SCENE_MAX } from "./videoBrief";
 import { fetchPageText } from "./webpage";
 import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getSnapshot, saveSnapshot, validateSnapshot, providerOf, type ModelPin } from "./frontier";
 import { startRun, resumeRun, readRun } from "./runner";
@@ -1147,6 +1148,7 @@ export default defineEventHandler(async (event) => {
         configured: videoConfigured(),
         // Real video (clip.ts): footage of what the person describes.
         realVideo: clipConfigured(),
+        realVideoMaxChars: VIDEO_SCENE_MAX,
         // One flat cap for every plan (room 6615). The page shows this number,
         // so it must be the same one the chat turn enforces.
         dailyLimit: videoDailyLimit(),
@@ -1176,14 +1178,14 @@ export default defineEventHandler(async (event) => {
       }
       if (!clipConfigured()) {
         setResponseStatus(event, 503);
-        return { ok: false, error: "Real video isn't switched on here yet.", code: "not_configured" };
+        return { ok: false, error: VIDEO_SETUP_REQUIRED, code: "not_configured" };
       }
       const limit = videoDailyLimit();
       if ((await videoJobsToday(user.id)) >= limit) {
         setResponseStatus(event, 429);
         return { ok: false, error: `Today's ${limit}-video limit is used up — it resets tomorrow.`, code: "daily_limit" };
       }
-      const scene = String(body.prompt ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
+      const scene = normalizeVideoScene(body.prompt);
       const pictureId = Number(body.pictureId);
       let firstFrame: string | null = null;
       if (body.pictureId != null && body.pictureId !== "") {

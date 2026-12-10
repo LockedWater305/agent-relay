@@ -12,6 +12,8 @@
  * save it in the file" is the canonical phrasing and it used to fall through.
  */
 
+import { normalizeVideoScene } from "./videoBrief";
+
 /** Any request that should produce a file in the Library. */
 export function isFileRequest(message: string): boolean {
   const m = String(message || "");
@@ -63,62 +65,26 @@ export function isExecuteCommand(message: string): boolean {
  * asks for a file. The model cannot be trusted to notice the difference often
  * enough: it answered "the player is attached below" twice with nothing generated.
  */
-function musicIntent(message: string): "make" | "declined" | "none" {
-  // Desktop transcription often writes "2.5-minute" rather than "two and a
-  // half minutes". A decimal point does not break the command into two clauses.
-  const m = String(message || "").replace(/(\d)\.(?=\d)/g, "$1·");
+export function isMusicRequest(message: string): boolean {
+  const m = String(message || "");
   // The noun list is deliberately wide: "just make me a lullaby about ducks"
   // matched nothing, so the music pre-pass never ran and the model answered
   // "I can't save audio files directly here" — a denial of a capability we sell.
-  const NOUN = "(song|track|music|jingle|score|beat|soundtrack|instrumental|pad|loop|soundscape|melody|lullaby|tune|ballad|hymn|anthem|serenade|ditty|sting|underscore|theme|ambient|drone|remix|rap|chorus|riff|audio (?:clip|track|file)|sound effects?)";
-  const action = "make|create|generate|produce|compose|write|build|give me|sing|render|record|let'?s (?:start|begin|do it|go)|start now|go ahead|do it now|make it now";
-  // Consider an explicit second command after a text-only one in the same sentence.
-  const create = new RegExp(`(?=(\\b(?:${action})\\b([^.!?\\n]{0,80}?)\\b${NOUN}\\b))`, "gi");
-  const lines = orders(m);
-  let declined = lines.some(line => /\b(?:write|draft|compose|edit|provide|show|format)\b[^.!?\n]{0,30}\b(?:lyrics|(?:song|music) prompts?)\b/i.test(line));
-  for (const line of lines) {
-    for (const match of line.matchAll(create)) {
-      // Writing a prompt or a lyric, or making a video about music, is not a request to spend on a track.
-      const writing = match[2] ?? "";
-      const next = line.slice(match.index! + match[1]!.length);
-      if (refused(line, match.index!) || /\b(?:no|not|without)(?:\s+(?:any|another|more|a|an))?\s*$/i.test(writing) ||
-        /\b(?:how to|whether to)\s*$/i.test(line.slice(0, match.index!)) ||
-        /\b(?:lyrics|prompts?|playlists?|guides?|notes?|documents?|videos?|clips?|reels?|animations?|tutorials?|code|essays?|articles?|recommendations?|suggestions?)\b/i.test(writing) ||
-        /^(?:['’]s)?[-\s]+(?:prompts?|ideas?|recommendations?|suggestions?|descriptions?|lyrics|lessons?|playlists?|videos?|reels?|animations?|documentaries?)\b/i.test(next) ||
-        /^[-\s]+(?:themed|style|lyric|promotion(?:al)?|promo)\b[-\s]+(?:videos?|reels?|animations?)\b/i.test(next)) {
-        declined = true;
-        continue;
-      }
-      return "make";
-    }
-  }
+  const NOUN = "(song|track|music|jingle|score|beat|soundtrack|instrumental|pad|loop|soundscape|melody|lullaby|tune|ballad|hymn|anthem|serenade|ditty|sting|underscore|theme|ambient|drone|remix|rap|chorus|riff)";
+  if (new RegExp(`\\b(make|create|generate|produce|compose|write|build|give me|sing)\\b[^.\\n]{0,60}\\b${NOUN}\\b`, "i").test(m)) return true;
+  // "let's start now the lyrics should be about a sad little duck" — the request was
+  // in the previous turn; this one only says "begin". A start verb plus a music noun
+  // in the same sentence is the same instruction in fewer words.
+  if (new RegExp(`\\b(let'?s (start|begin|do it|go)|start now|go ahead|do it now|make it now)\\b[^.\\n]{0,80}\\b${NOUN}\\b`, "i").test(m)) return true;
   // "I want a song about my dog", "I need some background music for the shop".
   // Talk has no Music button any more, so wanting the thing is asking for it. Only
   // the plainly musical nouns, and only a few plain words between — "I need a theme
   // for my site" is not a song, and "I want to learn music" is not an order.
   const PLAIN = "(song|songs|music|jingle|soundtrack|instrumental|melody|lullaby|tune|ballad|anthem|beat)";
   const FILLER = "((a|an|some|the|me|my|our|new|short|little|quick|original|custom|catchy|happy|sad|fun|calm|upbeat|relaxing|background|theme|birthday|wedding|holiday|christmas)\\s+){0,3}";
-  const WANT = new RegExp(`\\b(want|need|would like|[’']d like|can i (get|have)|could i (get|have)|play me|let me hear)\\s+${FILLER}${PLAIN}\\b`, "gi");
-  for (const line of lines) {
-    for (const match of line.matchAll(WANT)) {
-      const next = line.slice(match.index! + match[0].length);
-      if (refused(line, match.index!) || /^(?:['’]s)?\s+(?:recommendations?|suggestions?|ideas?|names?|titles?|lyrics|list|playlists?|lessons?|teachers?|licen[cs]es?|licensing|rights|videos?)\b/i.test(next)) {
-        declined = true;
-        continue;
-      }
-      return "make";
-    }
-  }
-  return declined ? "declined" : "none";
-}
-
-export function isMusicRequest(message: string): boolean {
-  return musicIntent(message) === "make";
-}
-
-/** An optional tool call may not override a refusal or a text-only request. */
-export function declinesGeneratedMusic(message: string): boolean {
-  return musicIntent(message) === "declined";
+  const NOT_AN_ORDER = "(?!\\s+(recommendations?|suggestions?|ideas?|names?|titles?|lyrics|list|playlists?|lessons?|teachers?|licen[cs]es?|licensing|rights))";
+  const WANT = new RegExp(`\\b(want|need|would like|[’']d like|can i (get|have)|could i (get|have)|play me|let me hear)\\s+${FILLER}${PLAIN}\\b${NOT_AN_ORDER}`, "i");
+  return orders(m).some((s) => WANT.test(s));
 }
 
 /** A question about a thing is not an order for it. "Can you make…" is an order. */
@@ -432,7 +398,8 @@ export function videoAsk(message: string): VideoAskResult | null {
   const m = String(message || "").trim();
   if (!m) return null;
 
-  const hint = VIDEO_RECIPE_HINTS.find((h) => h.re.test(m));
+  const formatWords = m.replace(/\b(?:no|without)\s+(?:an?\s+)?(?:infographic|explainer|narration|narrated video|voice[-\s]?over|slideshow)\b/gi, "");
+  const hint = VIDEO_RECIPE_HINTS.find((h) => h.re.test(formatWords));
   const hasVideoNoun = VIDEO_NOUN.test(m);
   const hasMake = VIDEO_MAKE.test(m);
 
@@ -447,11 +414,6 @@ export function videoAsk(message: string): VideoAskResult | null {
   // of a chalkboard" must not start a video render.
   if (is3dRequest(m)) return null;
 
-  // "Compose a soundtrack for my video" and "make an audio clip" request music.
-  // The mention of a video or a clip is not itself a second deliverable. The music
-  // detector excludes "make a music video" and "make a video with music".
-  if (isMusicRequest(m)) return null;
-
   // Naming a recipe is an order on its own when the message is short: someone
   // typing "chalkboard video: photosynthesis" has already said everything.
   const recipeNamed = Boolean(hint) && (hasMake || m.length <= 120);
@@ -461,7 +423,15 @@ export function videoAsk(message: string): VideoAskResult | null {
   // clip). Only words that ask for an explanation ("explain", "how to", "about
   // how …", "narrated") make it the narrated explainer. The explainer was the
   // default until 2026-12-08, and that was the owner's squirrel infographic.
-  if (!hint && !EXPLAIN_ASK.test(m)) return clipAsk(m);
+  // A format mentioned inside the scene is not a request for that format.
+  // "video of a squirrel … no infographic or voice-over" is still footage.
+  const lead = CLIP_LEAD.exec(m);
+  const format = lead?.[1] ?? "";
+  const depicts = lead && /\b(?:of|showing|that shows|which shows|featuring|in which)\b[\s:,–—-]*$/i.test(lead[0]);
+  const explicitFootage = lead && /\b(?:real|actual|live-action)\b/i.test(format);
+  if ((depicts || explicitFootage) && !EXPLAIN_ASK.test(format) &&
+      !VIDEO_RECIPE_HINTS.some((h) => h.re.test(format))) return clipAsk(m);
+  if (!hint && !EXPLAIN_ASK.test(formatWords)) return clipAsk(m);
   const recipe: VideoAskRecipe = hint ? hint.recipe : "narrated-explainer";
   // The chart race is the one recipe a sentence cannot supply: POST /jobs wants a
   // table and a source alongside the question. The harness must ask for the
@@ -520,8 +490,8 @@ export function clipSceneFrom(message: string): string {
   // What it is FOR is not what it shows ("a video for my mom's birthday"), and words that still
   // hold the request ("I need to film a video for my class") say nothing about a scene: BeeZilla
   // asks what it should show rather than paying for a guess (DeepSeek's review).
-  if (/^(?:for|to|from)\b/i.test(scene) || /\b(?:videos?|clips?|reels?|movies?|films?)\b/i.test(scene)) return "";
-  return scene.slice(0, 600);
+  if (/^(?:for|to|from)\b/i.test(scene) || (/\b(?:videos?|clips?|reels?|movies?|films?)\b/i.test(scene) && !/\b(?:of|showing|that shows|which shows|featuring|in which)\b[\s:,–—-]*$/i.test(lead?.[0] ?? ""))) return "";
+  return normalizeVideoScene(scene);
 }
 
 /** The start of a request for a clip, up to and including the video noun and its joining word. */
@@ -552,7 +522,7 @@ const VIDEO_SCAFFOLD = [
  * cannot be mistaken for the "about/on" separator.
  */
 export function videoTopicFrom(message: string, recipeRe?: RegExp): string {
-  return videoTopicCore(message, recipeRe) || String(message || "").trim().slice(0, 300);
+  return videoTopicCore(message, recipeRe) || String(message || "").trim();
 }
 
 /** The topic with nothing to fall back on: "" when only the request's own words were there. */
@@ -586,7 +556,7 @@ function videoTopicCore(message: string, recipeRe?: RegExp): string {
   const lead = /^(about|on|of|covering|that explains|explaining)\b\s+(.+)$/i.exec(t);
   if (lead && lead[2]) t = lead[2];
   t = t.replace(/^[\s:–—-]+/, "").replace(/[\s.!?]+$/, "").trim();
-  return t.slice(0, 300);
+  return t;
 }
 
 /**
