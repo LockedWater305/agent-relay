@@ -468,10 +468,10 @@ export function videoAsk(message: string): VideoAskResult | null {
   // "video of a squirrel … no infographic or voice-over" is still footage.
   const lead = CLIP_LEAD.exec(m);
   const format = lead?.[1] ?? "";
-  const depicts = lead && /\b(?:of|showing|that shows|which shows|featuring|in which)\b[\s:,–—-]*$/i.test(lead[0]);
+  const depicts = lead && /\b(?:video|clip|film|movie)s?\b/i.test(lead[0]) && /\b(?:of|showing|that shows|which shows|featuring|in which)\b[\s:,–—-]*$/i.test(lead[0]);
   const explicitFootage = lead && /\b(?:real|actual|live-action)\b/i.test(format);
   if ((depicts || explicitFootage) && !EXPLAIN_ASK.test(format) &&
-      !VIDEO_RECIPE_HINTS.some((h) => h.re.test(format))) return clipAsk(m);
+      !VIDEO_RECIPE_HINTS.some((h) => h.re.test(lead[0]))) return clipAsk(m);
   if (!hint && !EXPLAIN_ASK.test(formatWords)) return clipAsk(m);
   const recipe: VideoAskRecipe = hint ? hint.recipe : "narrated-explainer";
   // The chart race is the one recipe a sentence cannot supply: POST /jobs wants a
