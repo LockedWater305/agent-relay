@@ -14,6 +14,7 @@
  *
  * Run: npx tsx scripts/test-turn-stage.ts (wired into test:ci)
  */
+import vm from "node:vm";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -57,15 +58,42 @@ expect("streaming branch found", streamStart > 0 && streamCall > streamStart);
 if (streamStart > 0 && streamCall > streamStart) {
   expect("no stage in the streaming branch", !/onStage/.test(server.slice(streamStart, streamCall)));
 }
-// The buffered branch is the plain `else` that runs chatCompletionFull with the
-// turn's tool list. It must emit the buffered stage before that call.
-const bufferedCall = server.indexOf('reply = await chatCompletionFull(messages, { model: routedModel, tools: loopTools');
-expect("buffered call found", bufferedCall > 0);
-if (bufferedCall > 0) {
-  const before = server.slice(Math.max(0, bufferedCall - 900), bufferedCall);
-  expect("buffered branch emits a stage", /req\.onStage\?\.\(bufferedStage\)/.test(before));
-  expect("buffered stage comes from turnStageFor", /turnStageFor\("buffered"/.test(before));
-  expect("file turns get the document label", /expectsDocument: explicitDocumentRequest \|\| requestedDraft/.test(before));
+// Run the actual buffered stage and first provider dispatch, rather than pinning the
+// name of the message array. No providers, clocks, environment keys, or network.
+const bufferedStart = server.indexOf('const bufferedStage = turnStageFor("buffered"');
+const bufferedDispatch = /reply\s*=\s*await\s+chatCompletionFull\(/.exec(server.slice(Math.max(0, bufferedStart)));
+const bufferedCall = bufferedDispatch && bufferedStart >= 0 ? bufferedStart + bufferedDispatch.index : -1;
+const bufferedEnd = bufferedCall >= 0 ? server.indexOf("\n      } catch", bufferedCall) : -1;
+expect("buffered dispatch and fallback found", bufferedStart > 0 && bufferedCall > bufferedStart && bufferedEnd > bufferedCall);
+if (bufferedStart > 0 && bufferedCall > bufferedStart && bufferedEnd > bufferedCall) {
+  const snippet = server.slice(bufferedStart, bufferedEnd).replace(/^\s*try\s*\{/m, "").replace(/messages\[0\]!/g, "messages[0]");
+  const dispatch = new vm.Script("(async () => { " + snippet + " })()");
+  for (const [label, explicitDocumentRequest, requestedDraft, canAskDuring] of [
+    ["reply", false, false, false],
+    ["explicit document", true, false, false],
+    ["requested draft", false, true, false],
+    ["clarification", false, false, true],
+  ] as const) {
+    const events: string[] = [];
+    const messages = [{ role: "system", content: "System" }, { role: "user", content: "Request" }];
+    const tools = [{ type: "function", function: { name: "fixture" } }];
+    await dispatch.runInNewContext({
+      turnStageFor, explicitDocumentRequest, requestedDraft, canAskDuring, messages,
+      LIVE_CLARIFICATION_NOTE: "Fixture clarification instructions",
+      routedModel: "fixture-model", loopTools: tools, toolChoice: "auto", reply: "",
+      req: { onStage: (stage: {phase: string}) => events.push(stage.phase) },
+      chatCompletionFull: (sent: typeof messages, opts: {tools: unknown; model: string}) => {
+        events.push("provider");
+        expect(label + ": provider gets the original user request", sent[1]?.content === "Request");
+        expect(label + ": provider gets the right tools and model", opts.tools === tools && opts.model === "fixture-model");
+        expect(label + ": clarification is scoped to the allowed branch",
+          sent[0]?.content === (canAskDuring ? "System\n\nFixture clarification instructions" : "System"));
+        return "fixture reply";
+      },
+    });
+    const phase = explicitDocumentRequest || requestedDraft ? "document" : "reply";
+    expect(label + ": one correct stage precedes provider dispatch", events.join(",") === phase + ",provider");
+  }
 }
 
 console.log(failures === 0 ? "turn-stage: all checks passed" : `turn-stage: ${failures} check(s) failed`);
