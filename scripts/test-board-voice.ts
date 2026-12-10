@@ -244,7 +244,14 @@ for (const m of ["I want to make a logo for my bakery", "has anyone done a logo 
 for (const m of ["draw me a cat", "thanks!", "what's the weather?", "add a note saying hi"]) check(!wantsInspiration(m), `just answers: ${JSON.stringify(m)}`);
 check(/WHAT ALREADY EXISTS/.test(inspirationNote(hits)) && /Don't reinvent the wheel/.test(inspirationNote(hits)), "the archive's answer goes into the reply's instructions");
 const server = readFileSync("src/lib/buzzy/server.ts", "utf8");
-check(/!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest/.test(server) && /!lockdown && !appPlan && !renderedImage/.test(server), "a command for the page never also makes music or a picture");
+for (const text of ["make a new song", "draw a picture of a cat"]) {
+  const plan = planAppActions(`Add a note saying ${text}`, null);
+  check(plan?.length === 1 && plan[0]?.do === "board" && plan[0]?.value === "note" && plan[0]?.text === text,
+    `quoted media words remain the content of a board note: ${text}`);
+}
+check(/else if \(!appPlan && nativeMusicAsk\) \{[\s\S]*?await makeTrack\(/.test(server) &&
+  /if \(!lockdown && !appPlan && !renderedImage[^\n]+artConfigured\(\)\)/.test(server),
+  "the actual music and picture pre-passes yield to the page-action plan");
 check(/if \(!appPlan && wantsInspiration\(message\)\)/.test(server), "the server looks in the archive before answering a make-or-solve message");
 
 console.log("Opening the conversation, and what BeeZilla knows about itself");
