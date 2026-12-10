@@ -37,7 +37,7 @@ const json = (response, data, status=200) => {
   response.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
   response.end(JSON.stringify(data));
 };
-const writes = (req, res, list, path, body) => {
+const holdWrite = (res, list, path, body) => {
   list.push({ body, path, reply:(status,data)=>json(res,data,status) });
 };
 const media = {'.html':'text/html','.css':'text/css','.js':'application/javascript','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.gif':'image/gif','.svg':'image/svg+xml','.woff2':'font/woff2'};
@@ -53,8 +53,8 @@ const server = createServer(async (req,res) => {
         const next = {creature:'bull',look:'',color:'#E07B39',name:'Bullzilla',image:'/buzzy/zillas/bull.webp',size:'m'};
         return json(res,{ok:true,bzilla,agents,colors,creatures,next,layout:agents.map(a=>({type:'agent',id:a.id})),colonies:[]});
       }
-      if (path === '/api/buzzy/agents' && req.method === 'POST') return writes(req,res,posts,path,body);
-      if (path.startsWith('/api/buzzy/agents/') && req.method === 'DELETE') return writes(req,res,deletes,path,body);
+      if (path === '/api/buzzy/agents' && req.method === 'POST') return holdWrite(res,posts,path,body);
+      if (path.startsWith('/api/buzzy/agents/') && req.method === 'DELETE') return holdWrite(res,deletes,path,body);
       if (path.startsWith('/api/buzzy/agents/') && req.method !== 'GET') { otherWrites.push([req.method,path,body]); return json(res,{ok:false},404); }
       if (path === '/api/buzzy/sessions' && req.method === 'POST') return json(res,{ok:true,session:{id:'sess_agentfixture'+nextSession++}},201);
       if (path.startsWith('/api/buzzy/sessions')) return json(res,{ok:true,sessions:[],messages:[]});
@@ -230,13 +230,8 @@ async function exerciseDesktop() {
   const yes=page.getByRole('button',{name:'Yes, remove Orchard Scout',exact:true});
   await remove.scrollIntoViewIfNeeded();
   const loc=await remove.boundingBox();
-  if(process.env.BZ_PROBE_DEBUG) {
-    console.log('REMOVE TARGET',loc,await page.evaluate(([x,y])=>document.elementFromPoint(x,y)?.outerHTML?.slice(0,200),[loc.x+loc.width/2,loc.y+loc.height/2]));
-    await page.evaluate(()=>document.addEventListener('click',e=>console.debug('CLICK',e.target?.outerHTML?.slice(0,150),e.detail),true));
-    page.on('console',m=>console.log(m.type(), m.text()));
-  }
   await page.mouse.dblclick(loc.x+loc.width/2,loc.y+loc.height/2,{delay:30});
-  if(process.env.BZ_PROBE_DEBUG)console.log('CONFIRM',await edit.evaluate(d=>[d.querySelector('.bzag-confirm').hidden,d.querySelector('.bzag-confirm').getBoundingClientRect(),document.activeElement.textContent.slice(0,160)]));
+  await frames(page);
   assert.equal(deletes.length,0,'Double-click on Remove was interpreted as explicit confirmation');
   // The edit form can scroll Keep under the pointer; that second click may safely keep it.
   if (!await yes.isVisible()) await remove.click();
@@ -264,24 +259,45 @@ async function exerciseDesktop() {
   say('REMOVAL PASS',{confirmedDeletes:deletes.length,doubleClickAndKeepWereSafe:true,systemAndOtherAgentsStillListed:true});
   await context.close();
 }
-async function exercisePhone() {
-  const {page,context}=await open({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:2});
+async function exercisePhone(width) {
+  const custom=agent('ag_mobilescout1','frog','Touch Scout','#A943E4','orchard planning','purple');
+  agents.push(custom);
+  const {page,context}=await open({viewport:{width,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:2});
   const tab=page.getByRole('button',{name:'Show your Zilla agents',exact:true});
   await tab.tap(); await page.waitForFunction(()=>document.documentElement.classList.contains('bz-agents-drawer'));
-  await alignment(page,'PHONE drawer');
+  await alignment(page,'PHONE '+width+' drawer');
   await add(page).tap(); await setup(page).waitFor();
   await nameBox(page).fill('Touch draft only');
   await setup(page).getByRole('button',{name:'Cancel',exact:true}).tap();
   await setup(page).waitFor({state:'detached'});
   assert.equal(posts.length,2); assert.equal(deletes.length,1); assert.equal(otherWrites.length,0);
-  say('TOUCH PASS',{openAndCancelSavedNothing:true,viewport:'390×844'});
+  const row=seedRow(page,custom.id);
+  await row.tap();
+  await page.getByRole('button',{name:'Manage Touch Scout',exact:true}).tap();
+  const remove=page.getByRole('button',{name:'Remove this agent',exact:true});
+  const yes=page.getByRole('button',{name:'Yes, remove Touch Scout',exact:true});
+  await remove.scrollIntoViewIfNeeded();
+  const b=await remove.boundingBox(), x=b.x+b.width/2, y=b.y+b.height/2;
+  await page.touchscreen.tap(x,y); await page.touchscreen.tap(x,y);
+  await frames(page);  // a click's fetch starts after the input action's own promise
+  assert.equal(deletes.length,1,'Rapid touch on first Remove unexpectedly deleted a bot at '+width+'px');
+  assert.equal(await page.getByRole('dialog',{name:'Edit Touch Scout'}).getAttribute('aria-busy'),null);
+  if (!await yes.isVisible()) await remove.tap();
+  await yes.waitFor();
+  await page.getByRole('button',{name:'Keep agent',exact:true}).tap();
+  await yes.waitFor({state:'hidden'});
+  await page.getByRole('dialog',{name:'Edit Touch Scout'}).getByRole('button',{name:'Close',exact:true}).tap();
+  assert.equal(await row.count(),1);
+  assert.equal(deletes.length,1); assert.equal(otherWrites.length,0);
+  say('TOUCH PASS',{openAndCancelSavedNothing:true,rapidRemoveTapWasSafe:true,viewport:width+'×844'});
   await context.close();
+  agents=agents.filter(a=>a!==custom);
 }
 try {
   browser=await chromium.launch({headless:true,...(process.env.BZ_CHROMIUM_PATH ? {executablePath:process.env.BZ_CHROMIUM_PATH}:{}),args:['--disable-dev-shm-usage']});
   console.log('Chromium',browser.version());
   if (baseline) await proveBaseline();
-  else { await exerciseDesktop(); await exercisePhone(); }
+  else { await exerciseDesktop(); for (const width of [360,390,430]) await exercisePhone(width); }
   assert.deepEqual(pageErrors,[],'Browser page errors');
 } finally {
   if (browser) await browser.close();

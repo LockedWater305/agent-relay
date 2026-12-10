@@ -1754,16 +1754,22 @@
     var confirm = el("button", "bzag-btn danger", { type: "button" }); confirm.textContent = "Yes, remove " + agent.name;
     confirmRow.append(keep, el("span", "bzag-gap"), confirm);
     confirmation.append(explain, confirmRow); box.appendChild(confirmation);
-    del.addEventListener("click", function () {
+    var removalPress = null;
+    del.addEventListener("click", function (e) {
+      removalPress = e.detail > 0 ? { at: performance.now(), x: e.clientX, y: e.clientY } : null;
       confirmation.hidden = false; del.disabled = true; save.disabled = true;
-      keep.focus();
+      keep.focus({ preventScroll: true });
     });
     keep.addEventListener("click", function () {
       confirmation.hidden = true; del.disabled = false; save.disabled = false; msg.textContent = "";
       del.focus({ preventScroll: true });
     });
-    confirm.addEventListener("click", function () {
+    confirm.addEventListener("click", function (e) {
       if (confirmation.hidden || confirm.disabled) return;
+      // A small viewport can reflow as confirmation appears. Don't accept a
+      // second rapid click at the first button's old location as consent.
+      if (e.detail > 0 && removalPress && performance.now() - removalPress.at < 500 &&
+          Math.hypot(e.clientX - removalPress.x, e.clientY - removalPress.y) < 24) return;
       box.setAttribute("aria-busy", "true");
       confirm.disabled = keep.disabled = x.disabled = true;
       msg.textContent = "";
