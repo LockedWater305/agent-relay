@@ -597,7 +597,9 @@
 .wb-card.wb-k-chat {
   box-sizing: border-box;   /* its size is the outside one, the one resize.js and the card remember */
   width: 360px;
-  height: 480px;
+  height: auto;
+  min-height: min(220px, var(--wb-read-room, 70vh));
+  max-height: var(--wb-read-room, 70vh);
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -991,12 +993,49 @@
 @media (max-width: 760px) {
   .wb-attach { width: auto; }
 }
-/* ── The tools in groups, like Photoshop's (whiteboard.js GROUPS; owner, 2026-12-05) ──────
-   One hexagon per group: pressing it takes up the group's tool and opens all its options
-   beside the rail (.wb-fly). On a window too short for one column the buttons go into two
-   (whiteboard.js fitRail sets --wb-rows), so the last of them is never below the edge. */
-@media (min-width: 761px) {
-  .wb-toolbar { display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--wb-rows, 7), 40px); grid-auto-columns: 40px; }
+/* The left and bottom drawers retain a visible, operable lip when folded.
+   display:contents keeps the controls measured against the board, not a new
+   coordinate system. Opening never moves the canvas or waits for an animation. */
+.wb-edge-tray { display: contents; }
+.wb-edge-tray > [hidden], .wb-panel.wb-item-maximized .wb-edge-tray { display: none !important; }
+.wb-edge-tray .wb-edge-tab {
+  position: absolute; z-index: 18; box-sizing: border-box; margin: 0; min-height: 0;
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 3px 8px !important; border: 1px solid #606875; background: #22272e;
+  color: #eee; font: 600 11px/1.15 system-ui, sans-serif; white-space: nowrap;
+  cursor: pointer; touch-action: manipulation; clip-path: none !important;
+}
+.wb-edge-tray .wb-edge-tab::before { content: ""; display: block; background: var(--ob-yellow); border-radius: 4px; }
+.wb-edge-tray .wb-edge-tab:hover, .wb-edge-tray .wb-edge-tab:focus-visible {
+  border-color: var(--ob-yellow); color: white; outline: 2px solid var(--ob-yellow); outline-offset: -2px;
+}
+.wb-edge-tray[data-edge="left"] .wb-edge-tab {
+  left: 0; top: var(--wb-edge-mid, 50%); width: 24px; height: 94px; transform: translateY(-50%);
+  writing-mode: vertical-rl; border-left: 0; border-radius: 0 9px 9px 0 !important;
+}
+.wb-edge-tray[data-edge="left"] .wb-edge-tab::before { width: 3px; height: 12px; }
+.wb-edge-tray[data-edge="bottom"] .wb-edge-tab {
+  left: 50%; bottom: var(--wb-edge-floor, 0px); transform: translateX(-50%);
+  height: 24px; border-bottom: 0; border-radius: 9px 9px 0 0 !important;
+}
+.wb-edge-tray[data-edge="bottom"] .wb-edge-tab::before { width: 12px; height: 3px; }
+.wb-edge-tray .wb-toolbar {
+  z-index: 18; left: 24px; right: auto; top: var(--wb-edge-mid, 50%); transform: translateY(-50%);
+  max-height: var(--wb-edge-height, calc(100% - 32px)); box-sizing: border-box;
+  display: flex; flex-flow: column nowrap; align-items: center; justify-content: flex-start;
+  overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  scrollbar-width: thin; padding: 4px; gap: 2px;
+}
+.wb-edge-tray .wb-toolbar > button { flex: none; white-space: nowrap; }
+.wb-edge-tray .wb-zoom {
+  z-index: 18; margin: 0; left: 50%; right: auto; bottom: calc(var(--wb-edge-floor, 0px) + 24px);
+  transform: translateX(-50%); max-width: calc(100% - 16px); overflow-x: auto;
+}
+@media (pointer: coarse) {
+  .wb-edge-tray[data-edge="left"] .wb-edge-tab { width: 32px; }
+  .wb-edge-tray .wb-toolbar { left: 32px; }
+  .wb-edge-tray[data-edge="bottom"] .wb-edge-tab { height: 32px; }
+  .wb-edge-tray .wb-zoom { bottom: calc(var(--wb-edge-floor, 0px) + 32px); }
 }
 /* A group with more tools in it wears a small corner mark, as in Photoshop. */
 .wb-tool[aria-haspopup="menu"]::after {
@@ -1183,12 +1222,11 @@
 
 /* ── A chat on the board (kind "ask"; owner, 2026-12-07: "chat as the default") ──────────
    A question about whatever is joined to it with a line, answered in the card. */
-.wb-card.wb-k-ask { width: 300px; display: flex; flex-direction: column; gap: 6px; border-left: 4px solid var(--ob-yellow); }
+.wb-card.wb-k-ask { box-sizing: border-box; max-height: var(--wb-read-room, 70vh); width: 300px; display: flex; flex-direction: column; gap: 6px; border-left: 4px solid var(--ob-yellow); }
 .wb-card.wb-k-ask .wb-ctop { margin-bottom: 0; }
 .wb-ask-about { margin: 0; font-size: 0.8rem; line-height: 1.35; color: var(--ob-muted); word-break: break-word; }
-.wb-ask-log { display: flex; flex-direction: column; gap: 10px; max-height: 240px; overflow-y: auto; padding-right: 2px; user-select: text; cursor: text; }
+.wb-ask-log { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; padding-right: 2px; user-select: text; cursor: text; }
 .wb-ask-log[hidden] { display: none; }
-.wb-card.wb-k-ask[data-bz-resize][style*="height"] .wb-ask-log { max-height: none; flex: 1 1 auto; min-height: 0; }
 .wb-ask-turn { display: flex; flex-direction: column; }
 .wb-ask-q { align-self: flex-end; max-width: 92%; margin: 0; padding: 6px 10px; border-radius: 12px 12px 4px 12px; background: #2a2f37; color: #f2f2f2; font-size: 0.86rem; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
 .wb-ask-a { margin: 6px 0 0; font-size: 0.86rem; line-height: 1.5; color: #d9dde3; white-space: pre-wrap; word-break: break-word; }
@@ -1297,3 +1335,61 @@
   .wb-zoom .wb-zbtn[aria-label^="Undo"], .wb-zoom .wb-zbtn[aria-label^="Redo"] { display: none; }
   .wb-railundo { display: inline-flex; }
 }
+
+/* Work on one live card at reading size. The stripe on the right is still canvas,
+   not a painted affordance; wheeling or dragging there goes back to the board. */
+.wb-panel { --wb-item-peek: clamp(24px, 4vw, 52px); }
+.wb-item-stage {
+  position: absolute; inset: 0 var(--wb-item-peek) 0 0; z-index: 8;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--ob-card); color: var(--ob-text); overflow: hidden;
+  border-right: 1px solid var(--ob-card-edge); box-shadow: 8px 0 20px #0003;
+}
+.wb-item-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 8px; }
+.wb-item-max, .wb-item-back {
+  min-width: 30px; min-height: 30px; padding: 2px 7px; border-radius: 6px;
+  border: 1px solid var(--ob-card-edge); color: var(--ob-text); background: var(--ob-card);
+  cursor: pointer; pointer-events: auto; font: 600 0.82rem/1.2 system-ui,sans-serif;
+}
+.wb-item-max { font-size: 1.15rem; }
+.wb-item-max:focus-visible, .wb-item-back:focus-visible { outline: 2px solid var(--ob-yellow); outline-offset: 2px; }
+.wb-card > .wb-item-max { position: absolute; left: 4px; top: 4px; z-index: 2; min-width: 25px; min-height: 25px; }
+.wb-world .wb-card > :is(.wb-ctop,.wb-area-bar,.wb-sk-head,.wb-words-t) { padding-left: 25px; }
+.wb-item-stage > .wb-card {
+  /* World card size is often an inline user preference. Never overwrite or save it. */
+  position: relative; inset: auto !important; width: 100% !important; height: auto !important;
+  max-width: none !important; max-height: none !important; min-width: 0; min-height: 0;
+  box-sizing: border-box; flex: 1 1 0; overflow: auto; overscroll-behavior: contain;
+  border-radius: 0; margin: 0; box-shadow: none; user-select: text; pointer-events: auto;
+  animation: none; transition: none;
+}
+.wb-item-stage .wb-card > :is(.wb-item-max,.wb-rm,.wb-grip,.wb-handle,.bz-rs),
+.wb-item-stage .wb-chat-grip, .wb-item-active .wb-selbar, .wb-item-active .wb-lost { display: none !important; }
+.wb-item-stage .wb-card .wb-body-text { max-height: none; overflow: visible; }
+.wb-item-stage .wb-card :is(.wb-img,video) { max-width: 100%; max-height: 100%; object-fit: contain; }
+.wb-item-stage .wb-card.wb-k-chat .wb-side-slot { min-height: 0; }
+.wb-item-stage .wb-card.wb-k-ask .wb-ask-log { flex: 1 1 auto; min-height: 0; max-height: none; }
+.wb-item-maximized { --wb-item-peek: 0px; }
+.wb-item-maximized .wb-head :is(.wb-title,.wb-tools),
+.wb-item-maximized .wb-side-none { display: none; }
+.wb-item-active .wb-body > :is(.wb-editor,.wb-nwin) {
+  inset: var(--wb-item-top, 0px) var(--wb-item-peek) var(--wb-item-bottom, 0px) 0 !important;
+  width: auto !important; height: auto !important; max-width: none; max-height: none;
+}
+
+.wb-item-active :is(.wb-editor,.wb-nwin) > :is(.bz-rs,.wb-rs),
+.wb-item-maximized .wb-item-stage .wb-chat-bar { display: none; }
+.wb-item-members { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; }
+
+/* Explicitly expand across the Talk viewport; normal active items leave the
+   original board, page position and right-hand pan strip exactly as before. */
+#obBoard > .wb-panel.wb-item-screen {
+  position: fixed; z-index: 950; inset: var(--wb-screen-y, 0px) 0 auto;
+  box-sizing: border-box; width: 100%; height: 100dvh; height: var(--wb-screen-h, 100dvh);
+  min-height: 0; max-height: none; margin: 0; border: 0; border-radius: 0;
+}
+#obBoard > .wb-item-screen .wb-body { min-height: 0; }
+html:has(#obBoard > .wb-item-screen) { overflow: hidden; }
+#bzHead:has(#obBoard > .wb-item-screen) { z-index: 950; }
+html:has(#obBoard > .wb-item-screen) :is(.bz-dropstrip,.bz-totop) { visibility: hidden; }
+.wb-item-max .wb-ico { display: block; width: 18px; height: 18px; margin: auto; }

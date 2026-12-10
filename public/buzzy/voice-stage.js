@@ -246,6 +246,79 @@
   function refreshFolded(id) {
     if (!board && window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.sync) window.BeeZillaWhiteboard.sync(id);
   }
+  // The people strip is shared by every page; search and places live BELOW the
+  // board in #bzHead. Fold those too, but only for an active item. Leave their
+  // actual nodes, handlers, stored sidebar preference and draft queries alone.
+  var stopPageEdges = null;
+  function watchPageEdges(owner) {
+    var html = document.documentElement, edges = {};
+    function bind(id, label) {
+      var panel = $(id);
+      if (!panel) return null;  // e.g. the agents strip is absent when signed out
+      var tab = document.createElement("button");
+      tab.type = "button"; tab.className = "wb-site-edge"; tab.dataset.for = id;
+      tab.textContent = id === "bzBrowse" ? "Browse" : label;
+      tab.setAttribute("aria-label", label); tab.setAttribute("aria-controls", id);
+      panel.before(tab); panel.classList.add("wb-site-panel");
+      var pinned = false, over = false, dismissed = false, disposed = false, events = [];
+      function on(n, kind, cb) {
+        n.addEventListener(kind, cb); events.push(function () { n.removeEventListener(kind, cb); });
+      }
+      function inside(n) { return n === tab || !!(n && n.nodeType && panel.contains(n)); }
+      function paint() {
+        if (disposed) return;
+        var shown = !dismissed && (pinned || over || tab.matches(":focus-visible") || panel.contains(document.activeElement));
+        panel.classList.toggle("wb-site-revealed", shown);
+        tab.setAttribute("aria-expanded", String(shown));
+      }
+      function close(returnFocus) {
+        pinned = over = false;
+        if (returnFocus && panel.contains(document.activeElement)) tab.focus({ preventScroll: true });
+        dismissed = true; paint();
+      }
+      [tab, panel].forEach(function (n) {
+        on(n, "pointerenter", function (e) { if (e.pointerType !== "touch") { over = true; dismissed = false; paint(); } });
+        on(n, "pointerleave", function (e) { if (!inside(e.relatedTarget)) { over = false; paint(); } });
+        on(n, "focusin", function () { dismissed = false; paint(); });
+        on(n, "focusout", function (e) { if (!inside(e.relatedTarget)) queueMicrotask(paint); });
+        on(n, "keydown", function (e) {
+          if (e.key === "Escape" && !e.defaultPrevented && tab.getAttribute("aria-expanded") === "true") {
+            e.preventDefault(); e.stopPropagation(); close(true);
+          }
+        });
+      });
+      on(tab, "click", function () {
+        if (pinned) close(true); else { pinned = true; dismissed = false; paint(); }
+      });
+      on(document, "pointerdown", function (e) { if (!inside(e.target) && pinned) close(false); });
+      paint();
+      return { panel: panel, close: close, dispose: function () {
+        disposed = true;
+        events.forEach(function (off) { off(); });
+        panel.classList.remove("wb-site-revealed", "wb-site-panel"); tab.remove();
+      } };
+    }
+    function syncEdges() {
+      var active = owner.classList.contains("wb-item-active"), full = owner.classList.contains("wb-item-maximized");
+      html.classList.toggle("wb-site-peeking", active); html.classList.toggle("wb-site-full", full);
+      [["bzAgents", "Agents"], ["bzBrowse", "Search & places"]].forEach(function (spec) {
+        var id = spec[0], e = edges[id];
+        if (e && (!active || e.panel !== $(id))) { e.dispose(); delete edges[id]; }
+        if (active && !edges[id]) edges[id] = bind(id, spec[1]);
+        if (full && edges[id]) edges[id].close(false);
+      });
+    }
+    var obs = new MutationObserver(syncEdges);
+    obs.observe(owner, { attributes: true, attributeFilter: ["class"] });
+    // The signed-in agents shelf can arrive after the first conversation.
+    obs.observe(document.body, { childList: true });
+    syncEdges();
+    return function () {
+      obs.disconnect();
+      Object.keys(edges).forEach(function (id) { if (edges[id]) edges[id].dispose(); });
+      html.classList.remove("wb-site-peeking", "wb-site-full");
+    };
+  }
   function mountBoard() {
     if (board && boardKey !== boardId()) { var was = boardKey; unmountBoard(); carryOver(was, boardId()); }
     if (board || !window.BeeZillaWhiteboard) return;
@@ -255,6 +328,7 @@
       onFold: function () { folded = true; wanted = false; sync(); },
       onRecipe: function () { window.dispatchEvent(new CustomEvent("bz:recipes")); },
     });
+    stopPageEdges = watchPageEdges(board.root);
     board.dock.appendChild(composer);
     if (threadCol) board.side.appendChild(threadCol);
     // New conversation, where the conversation is (it used to wait in a More menu).
@@ -272,6 +346,7 @@
   }
   function unmountBoard() {
     if (!board) return;
+    if (stopPageEdges) { stopPageEdges(); stopPageEdges = null; }
     if (start) start.appendChild(composer);
     if (threadCol && parking) parking.appendChild(threadCol);
     try { board.destroy(); } catch (_) { /* best effort */ }

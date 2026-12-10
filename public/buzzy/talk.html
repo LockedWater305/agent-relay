@@ -1644,6 +1644,7 @@
   <link rel="stylesheet" href="/buzzy/inspiration.css" />
   <link rel="stylesheet" href="/buzzy/voice-stage.css" />
   <link rel="stylesheet" href="/buzzy/whiteboard.css" />
+  <link rel="stylesheet" href="/buzzy/board-markdown.css" />
   <link rel="stylesheet" href="/buzzy/board-nodes.css" />
   <link rel="stylesheet" href="/buzzy/calm.css" />
   <link rel="stylesheet" href="/buzzy/oneboard.css" />
@@ -2036,6 +2037,8 @@
     <button id="sessionsPill" class="sessions-pill hidden" type="button" aria-label="Open conversations again">Conversations</button>
   </main>
 
+  <script src="/buzzy/marked-17.0.5.js"></script>
+  <script src="/buzzy/board-markdown.js"></script>
   <script src="/buzzy/companies.js"></script>
   <script src="/buzzy/money-check.js"></script>
   <script src="/buzzy/promise-check.js"></script>
@@ -3537,12 +3540,26 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       });
     }
 
+    function paintBoardReply(node, text, live) {
+      const md = window.BeeZillaBoardMarkdown;
+      if (!md) { node.textContent = text; return; }
+      if (live) md.queue(node, text, window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.paintReply);
+      else md.render(node, text);
+    }
+
     function announceChatReply(reply) {
       document.getElementById("chatAnnouncement").textContent = reply || "";
     }
 
     function renderChatMessages() {
       const container = document.getElementById("chatMessages");
+      const live = container.bzLiveScroll;
+      const sameThread = container.bzReadEpoch === chatEpoch;
+      const md = window.BeeZillaBoardMarkdown;
+      const restoreLink = sameThread && md && md.keepLinkFocus(container);
+      const readTop = live && live.epoch === chatEpoch ? live.top : sameThread ? container.scrollTop : 0;
+      container.bzLiveScroll = null;
+      container.bzReadEpoch = chatEpoch;
       // Newest first, but each exchange still reads question-then-answer:
       // [u2, a2, u1, a1]. Your words and the reply stay at the top; older
       // turns and the work history drop below. No scroll games.
@@ -3565,13 +3582,17 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         for (var t = turns.length - 1; t >= 0; t--) out.push.apply(out, turns[t]);
         return out;
       })(chatState.messages);
+      const replyBodies = [];
       const html = ordered.map((m) => {
         const cls = m.role === "user" ? "bubble me" : "bubble";
         // A question's suggested answer is its button (renderChoice); the "Suggested:"
         // line stays in the stored text for voice and the other chat surfaces.
         const shown = m.choice && m.choice.kind === "question" ? String(m.content).replace(/\nSuggested: [\s\S]*$/, "") : String(m.content);
-        const escaped = shown.replace(/</g, "&lt;").replace(/\n/g, "<br>");
-        var bubble = '<div class="' + cls + '">' + escaped + "</div>";
+        // Leave agent prose out of the HTML template entirely; only its numeric
+        // slot enters markup. Render it as safe DOM after mounting the cards.
+        var bubble = m.role === "assistant"
+          ? '<div class="bubble" data-bz-reply="' + (replyBodies.push(shown) - 1) + '"></div>'
+          : '<div class="' + cls + '">' + esc(shown).replace(/\n/g, "<br>") + "</div>";
         if (m.document && m.document.downloadUrl) {
           bubble += renderFileCard(m.document);
         }
@@ -3625,6 +3646,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         return bubble;
       }).join("");
       container.innerHTML = html;
+      container.querySelectorAll("[data-bz-reply]").forEach(function (node) {
+        paintBoardReply(node, replyBodies[Number(node.dataset.bzReply)], false);
+      });
       fillTalkFaces(container);
       container.querySelectorAll(".bz-choice button").forEach(function (b) {
         b.addEventListener("click", function () { pressChoice(b); });
@@ -3669,7 +3693,12 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         card.appendChild(dismiss);
         container.appendChild(card);
       }
-      container.scrollTop = 0;
+      container.scrollTop = readTop;
+      if (restoreLink) restoreLink();
+      else if (live && live.epoch === chatEpoch && live.restoreLink) {
+        const reply = container.querySelector('[data-bz-reply="0"]');
+        if (reply) live.restoreLink(reply);
+      }
       if (typeof updateChrome === "function") updateChrome();
     }
 
@@ -6662,12 +6691,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // The bots' exchanges this turn came first (showLiveTalk): the reply goes after them.
       var talking = c.querySelector(".bz-talk-live");
       if (talking && talking !== node && talking.parentNode === c) { c.insertBefore(node, talking.nextSibling); return; }
-      var prompts = c.querySelectorAll(".bubble.me");
-      var last = prompts.length ? prompts[prompts.length - 1] : null;
+      var newest = c.querySelector(".bubble.me");
       var think = document.getElementById("thinkingIndicator");
-      if (last && last.parentNode === c) c.insertBefore(node, last.nextSibling);
+      if (newest && newest.parentNode === c) c.insertBefore(node, newest.nextSibling);
       else if (think && think.parentNode === c) c.insertBefore(node, think);
       else c.appendChild(node);
+    }
+
+    function finishLiveBubble(node) {
+      if (!node || !node.parentNode) return;
+      var log = node.parentNode;
+      // Removing a long streamed bubble can clamp scrollTop to 0 before the final
+      // render can read it. Save the reading position only on this transcript/epoch.
+      var md = window.BeeZillaBoardMarkdown;
+      log.bzLiveScroll = { epoch: chatEpoch, top: log.scrollTop, restoreLink: md && md.keepLinkFocus(node) };
+      node.remove();
     }
 
     /**
@@ -6743,7 +6781,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               liveBubble.className = "bubble streaming";
               mountLiveBubble(liveBubble);
             }
-            liveBubble.textContent = liveText;
+            paintBoardReply(liveBubble, liveText, true);
           } else if (ev === "stage") {
             if (current() && window.__bzStage) window.__bzStage(payload);
           } else if (ev === "tool") {
@@ -6790,7 +6828,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return reader.read().then(function (r) {
             if (r.done) {
               turnClock.done();
-              if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
+              if (current()) finishLiveBubble(liveBubble);
               if (!finalData) { settleLiveTalk(); throw new Error("The voice turn ended without a reply."); }
               return finalData;
             }
@@ -6888,7 +6926,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
               liveBubble.className = "bubble streaming";
               mountLiveBubble(liveBubble);
             }
-            liveBubble.textContent = liveText;
+            paintBoardReply(liveBubble, liveText, true);
           } else if (ev === "flow") {
             if (!current()) { if (late) late.push(payload); }
             else if (window.__bzFlow) window.__bzFlow(payload);
@@ -6906,7 +6944,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return reader.read().then(function (r) {
             if (r.done) {
               turnClock.done();
-              if (liveBubble && liveBubble.parentNode) liveBubble.parentNode.removeChild(liveBubble);
+              if (current()) finishLiveBubble(liveBubble);
               if (!finalData) { settleLiveTalk(); throw new Error("The turn ended without a reply."); }
               return finalData;
             }
@@ -8179,7 +8217,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       // The indicator is at the top of a newest-first thread, so jumping the
       // container to the bottom would scroll the very thing we just showed out of
       // view. Bring it into view instead.
-      if (thinkingEl.scrollIntoView) thinkingEl.scrollIntoView({ block: "nearest" });
+      messagesContainer.bzLiveScroll = null;
+      messagesContainer.scrollTop = 0;  // a new send selects the newest exchange, not the page
       var elapsedTimer = setInterval(function () {
         var el = document.getElementById("thinkingElapsed");
         if (!el) return;
@@ -8507,7 +8546,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           } else {
             input.disabled = false;
             document.getElementById("chatSend").disabled = false;
-            input.focus();
+            // If the reader has moved on, don't take the keys or scroll back to the composer.
+            if (turnIsCurrent() && (document.activeElement === document.body || document.activeElement === input)) {
+              input.focus({ preventScroll: true });
+            }
           }
         }
       }
