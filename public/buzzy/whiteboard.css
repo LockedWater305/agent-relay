@@ -1003,7 +1003,7 @@
   display: flex; align-items: center; justify-content: center; gap: 5px;
   padding: 3px 8px !important; border: 1px solid #606875; background: #22272e;
   color: #eee; font: 600 11px/1.15 system-ui, sans-serif; white-space: nowrap;
-  cursor: pointer; touch-action: manipulation; clip-path: none !important;
+  cursor: pointer; touch-action: manipulation; clip-path: none;
 }
 .wb-edge-tray .wb-edge-tab::before { content: ""; display: block; background: var(--ob-yellow); border-radius: 4px; }
 .wb-edge-tray .wb-edge-tab:hover, .wb-edge-tray .wb-edge-tab:focus-visible {
@@ -1011,12 +1011,12 @@
 }
 .wb-edge-tray[data-edge="left"] .wb-edge-tab {
   left: 0; top: var(--wb-edge-mid, 50%); width: 24px; height: 94px; transform: translateY(-50%);
-  writing-mode: vertical-rl; border-left: 0; border-radius: 0 9px 9px 0 !important;
+  writing-mode: vertical-rl; border-left: 0; border-radius: 0 9px 9px 0;
 }
 .wb-edge-tray[data-edge="left"] .wb-edge-tab::before { width: 3px; height: 12px; }
 .wb-edge-tray[data-edge="bottom"] .wb-edge-tab {
   left: 50%; bottom: var(--wb-edge-floor, 0px); transform: translateX(-50%);
-  height: 24px; border-bottom: 0; border-radius: 9px 9px 0 0 !important;
+  height: 24px; border-bottom: 0; border-radius: 9px 9px 0 0;
 }
 .wb-edge-tray[data-edge="bottom"] .wb-edge-tab::before { width: 12px; height: 3px; }
 .wb-edge-tray .wb-toolbar {

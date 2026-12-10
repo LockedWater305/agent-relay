@@ -50,7 +50,7 @@ html, body, body * { scrollbar-color: #6e6e76 transparent; scrollbar-width: auto
   :has(> svg:only-child), :has(> img:only-child), [aria-label*="Close"], [aria-label*="close"],
   [aria-label*="Zoom"], [aria-label*="zoom"], .talk-icon, .bzcm-x, .bzap-x, .bzh-x, #bzGear,
   .wb-tool, .wb-zoom button, #toolbar .tool, .bzb-row, .bzag-add, .bzb-ex-name, .bzb-ex-chev,
-  [role="tab"], .bz-tabs > button, .bz-places > button) {
+  [role="tab"], .bz-tabs > button, .bz-places > button, .wb-edge-tab, .wb-site-edge) {
   padding-inline: calc(var(--bz-tip) + var(--bz-control-padding)) !important;
 }
 
@@ -61,7 +61,7 @@ html, body, body * { scrollbar-color: #6e6e76 transparent; scrollbar-width: auto
 
 /* Text-only navigation stays a tab, with its existing underline and hit area; so do the rows of
    Memory's folder window, like a computer's folder tree (a name with an icon, not a button box). */
-:where([role="tab"], .bz-tabs > button, .bz-places > button, .bzb-ex-name, .bzb-ex-chev) {
+:where([role="tab"], .bz-tabs > button, .bz-places > button, .bzb-ex-name, .bzb-ex-chev, .wb-edge-tab, .wb-site-edge) {
   clip-path: none !important;
 }
 
