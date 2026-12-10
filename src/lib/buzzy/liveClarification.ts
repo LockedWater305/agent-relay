@@ -56,7 +56,8 @@ export function splitLiveClarification(text: string): { prose: string; question:
     if (!line.trimStart().startsWith(MARKER + ":")) return true;
     markers++;
     const q = line.trimStart().slice(MARKER.length + 1).trim();
-    if (q.length < 8 || q.length > 220 || !/^[^?]+\?$/.test(q) || /[<>\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]|https?:\/\/|[\w.%-]+@[\w.-]+\.[a-z]{2,}/i.test(q)) return false;
+    const hasAsciiControl = Array.from(q).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+    if (hasAsciiControl || q.length < 8 || q.length > 220 || !/^[^?]+\?$/.test(q) || /[<>\u202a-\u202e\u2066-\u2069]|https?:\/\/|[\w.%-]+@[\w.-]+\.[a-z]{2,}/i.test(q)) return false;
     // Consent, protected decisions and credentials never belong in this box.
     if (/\b(approve|approval|authorize|authorization|consent|permission|confirm|password|passcode|secret|credentials?|api key|access token|payment|credit card|card number|billing|publish|send to|recipient|legal)\b/i.test(q)) return false;
     question = q;
