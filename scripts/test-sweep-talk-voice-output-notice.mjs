@@ -151,7 +151,7 @@ function setup() {
   const status = () => state.textContent;
   ctx.paintVoice();
   return {
-    ctx, voice, turns, status, state, inputStatus: nodes.get("voiceStatus"),
+    ctx, voice, turns, status, state, input, inputStatus: nodes.get("voiceStatus"),
     get notices() { return notices; }, get played() { return played; }, get listens() { return listens; }, get micReleased() { return micReleased; },
     async begin(text = "Deliberate user message.") {
       const expected = turns.length + 1;
@@ -220,19 +220,42 @@ const cases = [
       if (action === "end") { assert.equal(f.voice.mic, false); assert.equal(f.voice.replies, false); }
     }
   }],
-  ["Pause cuts the current turn; zero PCM is not mistaken for failure and mic stays off", async () => {
+  ["Pause cuts the current turn: skip late PCM, keep the written reply, and stay off mic", async () => {
     const f = setup();
     f.ctx.toggleMic();
     const req = await f.begin();
     f.ctx.toggleMic();
     const listens = f.listens;
-    await f.settle(req);
+    await f.settle(req, { ok: true, reply: "Written reply." }, { pcm: true });
+    assert.equal(f.played, 0, "valid late PCM on the cut turn is not scheduled");
+    assert.equal(f.notices, 1, "the written assistant reply still settles");
+    assert.equal(f.ctx.chatState.messages.at(-1).content, "Written reply.");
     assert.notEqual(f.status(), replyWarning);
     assert.equal(f.voice.mic, false);
     assert.equal(f.micReleased, 1);
     f.tick(600);
     f.tick(1200);
     assert.equal(f.listens, listens);
+  }],
+  ["Pause settles the words already in the draft without sending or reopening the mic", async () => {
+    const f = setup();
+    f.ctx.toggleMic();
+    f.voice.uttId = 7;
+    let micAtStop;
+    const recorder = { stop() { micAtStop = f.voice.mic; } };
+    f.voice.rec = recorder;
+    f.input.value = "Typed first.";
+    f.ctx.dictLive(7, "Then these dictated words.");
+    assert.equal(f.input.value, "Typed first. Then these dictated words.");
+    f.ctx.toggleMic();
+    assert.equal(micAtStop, true, "finish the current window before disabling capture");
+    assert.equal(recorder._bzStale, true, "the ended recognizer cannot discard its old results");
+    assert.equal(f.ctx.dict.closed[7], true, "the real dictation window committed the words");
+    assert.equal(f.ctx.dictBusy(), false);
+    f.ctx.dictFinal(7, "A stale recognizer callback must not change it.");
+    assert.equal(f.input.value, "Typed first. Then these dictated words.");
+    assert.equal(f.turns.length, 0, "only an explicit Send submits the draft");
+    assert.equal(f.voice.mic, false);
   }],
   ["a reply in a conversation already left shows no warning in its replacement", async () => {
     const f = setup();

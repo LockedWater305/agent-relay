@@ -142,6 +142,11 @@ jobs:
       - name: Install Chromium for the built-server probes
         run: npx playwright install --with-deps chromium
 
+      - name: Probe — narrow fine-mouse Board drawer lip
+        env:
+          BZ_PROBE_SECTION: narrow-pointer
+        run: node scripts/probe-board-immersive.mjs
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA

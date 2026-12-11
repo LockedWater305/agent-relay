@@ -133,7 +133,12 @@ check(talk.includes('var word = voice.mic ? "Pause" : voice.paused ? "Continue" 
   talk.includes('return current && current.name ? current.name : "BeeZilla";'), "the button reads Talk to BeeZilla (or the agent), then Pause, then Continue");
 check((talk.match(/(?<!function )sendChatMessage\(\)/g) || []).length === 1 && talk.includes("Promise.resolve(sendChatMessage()).then(after, after);"), "only the person's own send reaches BeeZilla (no voice path sends by itself)");
 check(talk.includes('document.getElementById("chatSend").onclick = sendFromBox;'), "the Send arrow finishes the words still coming, then sends");
-check(talk.includes("function pauseVoice()") && /function pauseVoice\(\) \{\s*dictFinishWindow\(\);/.test(talk), "Pause keeps the words already said");
+// Pause must commit the current words before it stops capture. Care about
+// that ordering, not whether unrelated UI state is cleared first.
+const pauseLines = (/function pauseVoice\(\) \{([\s\S]*?)\n {4}\}/.exec(talk)?.[1] ?? "").split("\n").map((line) => line.trim());
+const finishDictation = pauseLines.indexOf("dictFinishWindow();");
+check(finishDictation >= 0 && ["voice.mic = false;", "stopListening();", "releaseMic();"]
+  .every((line) => pauseLines.indexOf(line) > finishDictation), "Pause finishes the words already said before stopping capture");
 check(voiceStage.includes("!!state().paused"), "a paused session keeps its Idea Board open");
 // History is a place in the row under the search bar now (owner, 2026-11-18), not a
 // button up top: "show my history" presses that tab.

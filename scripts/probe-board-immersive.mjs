@@ -416,12 +416,58 @@ async function exerciseTouch(width, height) {
   assert.equal(await page.locator('.wb-card[data-id="'+id+'"]').count(),1);
   record('TOUCH',{width,height,device:'emulated Chromium',tabsMaxRestore:true}); await ctx.close();
 }
+async function exerciseNarrowPointer() {
+  const {ctx,page}=await openBrowser({viewport:{width:390,height:844},hasTouch:false,isMobile:false,deviceScaleFactor:1});
+  try {
+    const input=await page.evaluate(()=>({width:innerWidth,fine:matchMedia('(pointer: fine)').matches,hover:matchMedia('(hover: hover)').matches,touches:navigator.maxTouchPoints}));
+    assert.deepEqual(input,{width:390,fine:true,hover:true,touches:0});
+    await page.locator('#chatInput').click();
+    const lip=getEdge(page,'left');
+    await lip.waitFor();
+    await page.mouse.move(380,14);
+    await edgeState(lip,false);
+    const center=await lip.evaluate(n=>{
+      const b=n.getBoundingClientRect();
+      return {x:b.x+b.width/2,y:b.y+b.height/2,width:b.width,height:b.height,scroll:[scrollX,scrollY]};
+    });
+    assert(center.width>=24&&center.height>=24,'Narrow fine-mouse drawer lip is smaller than 24 CSS pixels');
+    const hit=()=>lip.evaluate((n,p)=>n.contains(document.elementFromPoint(p.x,p.y)),center);
+    assert(await hit(),'Narrow fine-mouse drawer lip center was already covered when folded');
+    await page.evaluate(()=>{
+      window.narrowPointerReceipt=[];
+      for (const type of ['pointerdown','pointerup','click']) document.addEventListener(type,e=>{
+        window.narrowPointerReceipt.push({
+          type,trusted:e.isTrusted,pointer:e.pointerType,detail:e.detail,
+          lip:!!e.target.closest('.wb-edge-tray[data-edge="left"] .wb-edge-tab'),
+          toolbar:!!e.target.closest('.wb-edge-tray[data-edge="left"] .wb-toolbar'),
+        });
+      },{capture:true,once:true});
+    });
+    await page.mouse.move(center.x,center.y);
+    await edgeState(lip,true);
+    const reachable=await hit();
+    // Real coordinates are deliberate: locator.click can scroll/retry and hide an interception.
+    await page.mouse.click(center.x,center.y,{button:'left',clickCount:1});
+    const events=await page.evaluate(()=>window.narrowPointerReceipt);
+    await page.mouse.move(380,14);
+    await sleepFrames(page);
+    const expanded=await lip.getAttribute('aria-expanded');
+    assert.deepEqual(await page.evaluate(()=>[scrollX,scrollY]),center.scroll,'Mouse hover and click scrolled the page');
+    assert.deepEqual(events.map(e=>e.type),['pointerdown','pointerup','click']);
+    assert(events.every(e=>e.trusted&&e.pointer==='mouse')&&events[2].detail===1,'Expected a single trusted mouse click');
+    assert(reachable && events.every(e=>e.lip),'Narrow fine-mouse drawer lip lost its center after hover: '+JSON.stringify({center,events}));
+    assert.equal(expanded,'true','One center click must pin the drawer after the pointer leaves');
+    record('NARROW FINE POINTER',{width:390,centerPinsAfterHover:true,clicks:1});
+  } finally { await ctx.close(); }
+}
+
 const baseline=process.env.BZ_PROBE_BASELINE==='1';
 const suite=process.env.BZ_PROBE_SECTION || 'all';
 try {
   browser=await chromium.launch({headless:true, ...(process.env.BZ_CHROMIUM_PATH ? {executablePath:process.env.BZ_CHROMIUM_PATH}:{}),args:['--disable-dev-shm-usage']});
   console.log('Chromium',browser.version());
-  assert(['all','main','connected','second','overview','touch'].includes(suite),'unknown test section '+suite);
+  assert(['all','main','connected','second','overview','touch','narrow-pointer'].includes(suite),'unknown test section '+suite);
+  if (suite==='narrow-pointer'||(!baseline&&suite==='all')) await exerciseNarrowPointer();
   if (suite==='all'||suite==='main') await exerciseMain(baseline);
   if (suite==='all'||suite==='connected') await exerciseConnected(baseline);
   if (!baseline && (suite==='all'||suite==='second')) await exerciseSecondTurn();
