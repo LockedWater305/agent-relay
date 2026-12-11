@@ -29,12 +29,13 @@ import { elementLine, parseDecision, viewText } from "../src/lib/buzzy/browserAg
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { BrowserError, cleanFill, fillFor, openBrowserSession, personOnly, serviceRefusal, siteAllowed, siteOf, sitesIn, type PageView } from "../src/lib/buzzy/remoteBrowser";
-import { browserCommand, cleanToolNodes, firstAddressIn, namedIn, runForCard, wantsBrowser } from "../src/lib/buzzy/browserRun";
+import { browserCommand, cleanToolNodes, explicitMusicBrowserJob, firstAddressIn, namedIn, runForCard, wantsBrowser } from "../src/lib/buzzy/browserRun";
 import { hideKeys } from "../src/lib/buzzy/boardNodes";
 import { offeredToolNames, policyFor, refusalFor } from "../src/lib/buzzy/toolRegistry";
 import { planAppActions, setsUpBrowserJob } from "../src/lib/buzzy/pilot";
 import { askOrGo, assessRequest } from "../src/lib/buzzy/askOrGo";
 import { nextStep } from "../src/lib/buzzy/oneMode";
+import { isMusicRequest } from "../src/lib/buzzy/intent";
 
 let pass = 0;
 let fail = 0;
@@ -372,9 +373,38 @@ section("One mode lets a browser job go");
   ok("…and a step with nothing to do on a website does not", !setsUpBrowserJob("when you get to the song step, write a happy song") && !setsUpBrowserJob("for this step we need a website mockup"));
   const src = readFileSync("src/lib/buzzy/server.ts", "utf8");
   const at = (t: string) => src.indexOf(t);
+  const beforeDecision = src.slice(0, at("const decided = nextStep(savedStep"));
+  // Evaluate the real server initializer with the same intent detectors and fixture
+  // flags. Spelling it out again in a regex would reject equivalent guarded routing.
+  const browserGo = /^\s*const browserGo\s*=\s*([^;]+);/m.exec(beforeDecision)?.[1];
   ok("the server works it out before one mode decides, and tells one mode",
-    at("const browserGo = !lockdown && !orchestrating &&") > 0 && at("const browserGo =") < at("const decided = nextStep(savedStep") &&
-      /\n\s+buildsOnBoard: orchestrating \|\| browserGo,\n/.test(src) && /browserCommand\(message, \[\]\)\) \|\| setsUpBrowserJob\(message\)\)/.test(src));
+    at("const decided = nextStep(savedStep") >= 0 && Boolean(browserGo) &&
+      /\n\s+buildsOnBoard: orchestrating \|\| browserGo,\n\s+browserGo,\n/.test(src));
+  if (browserGo) {
+    const route = new vm.Script(browserGo, { filename: "server.ts browserGo" });
+    const goes = (message: string, { configured = true, lockdown = false, orchestrating = false } = {}) => {
+      const musicAsked = isMusicRequest(message);
+      return route.runInNewContext({
+        message, lockdown, orchestrating, browserCommand, setsUpBrowserJob, musicAsked,
+        musicBrowserJob: musicAsked ? explicitMusicBrowserJob(message) : null,
+        browserConfigured: () => configured,
+      }, { timeout: 250 }) === true;
+    };
+    const read = "Open https://example.org/guide and read the introduction";
+    const setUp = "When you get to the reference step, go to example.org/guide and read the introduction";
+    const native = "Make me a song like the example at https://music.example.org/Create";
+    const optedIn = "Can you please make me a song on Suno?";
+    ok("a browser read goes only when its service is configured", goes(read) && !goes(read, { configured: false }));
+    ok("an explicit board browser step can be laid out without opening a session", goes(setUp, { configured: false }));
+    ok("a reference in a native music request does not make it a browser job",
+      isMusicRequest(native) && browserCommand(native, []) && !goes(native));
+    ok("explicit music website opt-in routes to the browser even when phrased as a question",
+      isMusicRequest(optedIn) && !browserCommand(optedIn, []) && goes(optedIn) && !goes(optedIn, { configured: false }));
+    ok("Lockdown and orchestration still stop the standalone browser job",
+      !goes(read, { lockdown: true }) && !goes(setUp, { lockdown: true }) && !goes(read, { orchestrating: true }));
+    ok("a bare follow-up and ordinary conversation do not start browsing",
+      !goes("Do it") && !goes("I read the guide at https://example.org yesterday"));
+  }
   ok("…and tells one mode which kind of build it is, so a door still asks",
     /const browserDoor = browserGo && \(assessment\.performsDoor === true/.test(src) &&
       at("const browserDoor =") > at("const verdict = askOrGo(assessment)") && at("const browserDoor =") < at("const decided = nextStep(savedStep") &&
