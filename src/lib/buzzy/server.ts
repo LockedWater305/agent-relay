@@ -151,7 +151,7 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, declinesGeneratedMusic, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable } from "./intent";
+import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, declinesGeneratedMusic, declinesGeneratedVideo, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, producesDeliverable } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, boardReferencePrompt, type MadeThing } from "./pictureChange";
@@ -3838,6 +3838,10 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
               };
             }
             if (tc.name === "generate_video") {
+              if (declinesGeneratedVideo(message)) return {
+                message: "The owner did not ask to render a video on this turn. No video was started. Continue with any requested written work.",
+                errorCode: "video_not_requested",
+              };
               // The harness usually starts a video before the model is asked (see the
               // video pre-pass). This branch exists for the case the model is the one
               // deciding: a follow-up in an open brief ("now one about volcanoes,

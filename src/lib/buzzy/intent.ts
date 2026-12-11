@@ -430,8 +430,87 @@ export interface VideoAskResult {
   fromPicture?: boolean;
 }
 
+// A written deliverable about a video is not permission to spend on a render.
+const VIDEO_TEXT_OBJECT =
+  /^(?:(?:a|an|the|some|my|your|just|only|written|text[- ]only|short|quick|rough|simple)\s+)*(?:(?:video|film|clip|reel|explainer|production)\s+)?(?:storyboards?|shot[- ]lists?|plans?|scripts?|briefs?|prompts?|ideas?|concepts?|outlines?|treatments?)\b/i;
+const VIDEO_TEXT_IMPERATIVE = /^(?:plan|storyboard|outline|brainstorm)\b/i;
+const VIDEO_TEXT_VERB =
+  /^(?:write|draft|describe|sketch|prepare|design|outline|plan|storyboard|brainstorm|make|build|create|produce|generate|provide|show|give|suggest|put together)\s+(?:(?:me|us)\s+)?/i;
+const VIDEO_JOB_NOUN = String.raw`(?:videos?|clips?|reels?|movies?|films?|animations?|infographics?|explainers?|slideshows?|(?:bar\s+)?chart[-\s]races?)\b(?!\s+(?:games?|storyboards?|plans?|scripts?|briefs?|prompts?|ideas?|outlines?|treatments?)\b)`;
+const VIDEO_JOB_MENTION = new RegExp(VIDEO_JOB_NOUN, "i");
+const VIDEO_JOB_ORDER = new RegExp(
+  String.raw`^(?:make|create|generate|produce|render|film|shoot|start|queue)\s+(?:(?:me|us)\s+)?(?:(?:a|an|the|this|that|another)\s+)?(?:[\w'-]+\s+){0,4}` + VIDEO_JOB_NOUN,
+  "i",
+);
+const VIDEO_NAMED_HOLD = new RegExp(
+  String.raw`^no\s+(?:(?:actual|real|final)\s+)?` + VIDEO_JOB_NOUN +
+    String.raw`(?:$|[,.;!?]|\s+(?:yet|now|please|for now|just|only|until|before)\b)`,
+  "i",
+);
+const VIDEO_STOP_ACTION =
+  /^(?:do not|don't|not|never|no need to|wait to|hold off on|(?:i\s+)?(?:don't|do not)\s+want\s+(?:you\s+)?to)\s+(?:actually\s+)?(?:start\s+(?:to\s+)?(?:render(?:ing)?|generat(?:e|ing)|mak(?:e|ing)|creat(?:e|ing))|make|create|generate|produce|render(?:ing)?|film|shoot|start|queue)\b\s*/i;
+const VIDEO_STOP_TARGET = new RegExp(
+  String.raw`^(?:(?:me|us)\s+)?(?:(?:a|an|the|this|that|any|another)\s+)?(?:(?:actual|real|final|new|short|test|full|second|additional|narrated|chalkboard|vertical|\d{1,3}[-\s]?(?:s|secs?|seconds?|mins?|minutes?))\s+){0,3}` + VIDEO_JOB_NOUN,
+  "i",
+);
+const VIDEO_WAIT_FOR_APPROVAL =
+  /\b(?:before|until|unless|if|only\s+after|once|after)\s+(?:(?:my|our)\s+(?:approval|confirmation|permission|go-ahead)|(?:i|we)\s+(?:approve|confirm|like\s+(?:it|the plan)|say\s+go|give\s+(?:you\s+)?(?:the\s+)?go-ahead))\b/i;
+const VIDEO_CLAUSE_BREAK =
+  /[.!?;](?=\s|$)|\n+|(?:,\s*|\s+)(?:and\s+then|and|then|but|also)\s+|,\s*(?=(?:please\s+)?(?:do not|don't|never|no\s+(?:actual|real|video|render))\b)/i;
+
+function videoClauseLead(clause: string): string {
+  return clause.trim()
+    .replace(/^(?:(?:hey|okay|ok|please|first|next|now|also|for now)[,:\s]+)*/i, "")
+    .replace(/^(?:(?:can|could|would|will)\s+you(?:\s+please)?|i\s+(?:want|need|would like)(?:\s+you)?(?:\s+to)?|i'd like(?:\s+you)?(?:\s+to)?|let's)\s+/i, "")
+    .replace(/^(?:(?:just|only)\s+)*/i, "")
+    .replace(/^help(?:\s+(?:me|us))?\s+(?:with\s+)?/i, "");
+}
+
+function holdsVideo(clause: string): boolean {
+  if (VIDEO_NAMED_HOLD.test(clause) || /^(?:no|stop(?: the)?)\s+render(?:ing)?\b/i.test(clause)) return true;
+  const stop = VIDEO_STOP_ACTION.exec(clause);
+  if (!stop) return false;
+  const target = clause.slice(stop[0].length);
+  return VIDEO_STOP_TARGET.test(target) ||
+    /^(?:(?:it|anything|(?:another\s+)?one|that|yet|now|(?:the\s+)?(?:render|rendering|generation))\b\s*)?(?:$|[,.;!?]|(?:yet|now|please|for now|until|before|at all)\b)/i.test(target);
+}
+
+function videoRenderOrder(message: string): string | null {
+  const clauses = message.replace(/[’‘]/g, "'").split(VIDEO_CLAUSE_BREAK);
+  const leads = clauses.map(videoClauseLead);
+  if (leads.some(holdsVideo)) return null;
+  const waiting = VIDEO_WAIT_FOR_APPROVAL.test(message);
+  if (waiting && leads.some((clause) => VIDEO_JOB_ORDER.test(clause))) return null;
+  const plans = leads.map((clause) => {
+    const ownWords = clause.replace(/^(?:do not|don't|not|never)\s+/i, "");
+    return VIDEO_TEXT_IMPERATIVE.test(ownWords) || VIDEO_TEXT_OBJECT.test(ownWords.replace(VIDEO_TEXT_VERB, "")) ||
+      /^(?:how|what|why|where|when|which|should)\b[^.!?]{0,100}\b(?:storyboard|shot list|video (?:plan|script|prompt))\b/i.test(clause);
+  });
+  if (!plans.some(Boolean)) return message;
+
+  // Planning plus an independent, affirmative order still authorizes that video.
+  // Give the existing router that order, not the storyboard heading or its draft.
+  if (waiting) return null;
+  const renderAt = leads.findIndex((clause, i) => !plans[i] && VIDEO_JOB_ORDER.test(clause));
+  if (renderAt < 0) {
+    const referAt = leads.findIndex((clause, i) => !plans[i] && /^(?:render|generate|film|shoot)\s+it(?:\s+(?:now|please))?[,\s]*$/i.test(clause));
+    if (referAt < 0) return null;
+    const context = leads.slice(0, referAt).reverse().find((clause) => VIDEO_TEXT_OBJECT.test(clause.replace(VIDEO_TEXT_VERB, "")) && VIDEO_JOB_MENTION.test(clause));
+    const video = context && VIDEO_JOB_MENTION.exec(context);
+    return video && context ? "Make a " + context.slice(video.index).trim() : null;
+  }
+  const nextPlan = plans.indexOf(true, renderAt + 1);
+  return [leads[renderAt], ...clauses.slice(renderAt + 1, nextPlan < 0 ? undefined : nextPlan)]
+    .map((clause) => clause.trim()).filter(Boolean).join(". ");
+}
+
+/** Use the owner's actual words again before the optional model tool can spend. */
+export function declinesGeneratedVideo(message: string): boolean {
+  return videoRenderOrder(String(message || "").trim()) === null;
+}
+
 export function videoAsk(message: string): VideoAskResult | null {
-  const m = String(message || "").trim();
+  const m = videoRenderOrder(String(message || "").trim());
   if (!m) return null;
 
   const formatWords = m.replace(/\b(?:no|without)\s+(?:an?\s+)?(?:infographic|explainer|narration|narrated video|voice[-\s]?over|slideshow)\b/gi, "");

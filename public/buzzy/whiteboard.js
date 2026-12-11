@@ -4228,6 +4228,7 @@
       checkLost();
     }
     function rebuild() {
+      closeSketchText(false);
       var resume = itemView && { id: itemView.id, full: itemView.full, fromNear: itemView.fromNear };
       leaveItem(false);
       closeInlineNode(body);
@@ -4555,6 +4556,7 @@
       ids = ids.filter(function (id) { return id !== CHAT_ID; });
       if (itemView && ids.indexOf(itemView.id) >= 0) leaveItem(false);
       ids.forEach(function (id) { gone[id] = true; });
+      if (sketchTextEditor && gone[sketchTextEditor.card.id]) closeSketchText(false);
       if (drawing && gone[drawing.card.id]) { drawing = null; sketchStrip.hidden = true; }
       state.cards = state.cards.filter(function (c) { return !gone[c.id]; });
       state.links = state.links.filter(function (l) { return !gone[l.from] && !gone[l.to]; });
@@ -4580,6 +4582,7 @@
 
     // ── Selection ────────────────────────────────────────────────────────
     function paintSelection() {
+      if (sketchTextEditor && !selected[sketchTextEditor.card.id]) closeSketchText(false);
       Object.keys(nodes).forEach(function (id) { nodes[id].classList.toggle("wb-on", !!selected[id]); });
       var n = Object.keys(selected).length;
       // An expanded node, chat or animation alone has its own controls;
@@ -8049,7 +8052,7 @@
       if (!a || !body.contains(a) || sideWrap.contains(a) || side.contains(a) || hist.contains(a)) return;
       // The keys inside an editor or a node's window are its own (Backspace on a button
       // there must never remove the selected card).
-      if (a.closest && a.closest(".wb-editor, .wb-node-pop, .wb-fpad, .wb-menu")) return;
+      if (a.closest && a.closest(".wb-editor, .wb-node-pop, .wb-fpad, .wb-menu, .wb-sk-text-edit")) return;
       // Reading a chat's answers: the arrows and Page Up / Down scroll them (Esc still lets go).
       if (a.closest && a.closest(".wb-ask-log") && /^(?:Arrow\w+|PageUp|PageDown|Home|End| )$/.test(e.key)) return;
       var mod = e.ctrlKey || e.metaKey;
@@ -8572,9 +8575,14 @@
     // the picture maker (the Sketch page's own route) and puts the result beside it,
     // joined by a line. The full Sketch page keeps every other tool.
     var SKETCH_W = 440, SKETCH_H = 300, SKETCH_HEAD = 38;
+    // Long labels should not meet the old 200-character title-like cap. The
+    // drawing JSON still has the same per-card limit in whiteboards.ts.
+    var SKETCH_TEXT_MAX = 1500, SKETCH_SAVED_DRAWING_MAX = 150000;
     var INK = ["#111111", "#ffffff", "#ffc107", "#e5484d", "#2f80ed", "#27ae60", "#9b51e0", "#f2994a"];
     var PEN_SIZES = { s: 3, m: 7, l: 16 };
     var drawing = null;        // { card, tool, color, size } while a drawing is open
+    var sketchTextEditor = null;
+    canvas.addEventListener("wb:item-view", sketchTextView);
     var sketchStrip = el("div", "wb-sketchbar");
     sketchStrip.hidden = true;
     sketchStrip.setAttribute("role", "toolbar");
@@ -8664,9 +8672,155 @@
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, sz.w, sz.h);
       if (opaque) { g.fillStyle = "#ffffff"; g.fillRect(0, 0, sz.w, sz.h); }
-      marksOf(c).forEach(function (m) { drawMark(g, m, opaque); });
+      marksOf(c).forEach(function (m) { drawMark(g, m, opaque, sz); });
     }
-    function drawMark(g, m, opaque) {
+    // A canvas label is user content, not a short card title. Keep the whole mark,
+    // and fit it to the drawing rather than slicing what the person wrote.
+    function wrapSketchText(g, text, width) {
+      var lines = [];
+      String(text).split(/\r\n?|\n/).forEach(function (paragraph) {
+        var line = "";
+        (paragraph.match(/\S+/g) || []).forEach(function (word) {
+          if (line && g.measureText(line + " " + word).width > width) { lines.push(line); line = ""; }
+          if (g.measureText(word).width <= width) { line += (line ? " " : "") + word; return; }
+          // Long words, URLs and unspaced scripts still stay within the canvas.
+          Array.from(word).forEach(function (ch) {
+            if (line && g.measureText(line + ch).width > width) { lines.push(line); line = ""; }
+            line += ch;
+          });
+        });
+        lines.push(line);
+      });
+      return lines;
+    }
+    function sketchTextLayout(g, m, sz) {
+      var text = String(m.text || ""), p = m.p || [], margin = 6;
+      if (!text.trim() || text.length > SKETCH_TEXT_MAX) return null;
+      var x = clamp(Number(p[0]) || 0, margin, sz.w - margin);
+      var y = clamp(Number(p[1]) || 0, margin, sz.h - margin);
+      var maxWidth = sz.w - margin * 2, maxHeight = sz.h - margin * 2;
+      var nearWidth = Math.min(maxWidth, Math.max(160, sz.w - margin - x));
+      var size = clamp((Number(m.s) || 3) * 3 + 10, 14, 60);
+      g.save();
+      while (true) {
+        var font = "600 " + size + "px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+        var lineHeight = Math.ceil(size * 1.28);
+        g.font = font;
+        var lines = wrapSketchText(g, text, nearWidth);
+        if (lines.length * lineHeight > Math.min(maxHeight, sz.h - margin - y) && nearWidth < maxWidth) {
+          lines = wrapSketchText(g, text, maxWidth);
+        }
+        var h = lines.length * lineHeight;
+        if (h <= maxHeight) {
+          var w = Math.max(8, Math.max.apply(null, lines.map(function (line) { return g.measureText(line).width; })));
+          if (w <= maxWidth) {
+            g.restore();
+            return { x: Math.min(x, sz.w - margin - w), y: Math.min(y, sz.h - margin - h), w: w, h: h, font: font, lineHeight: lineHeight, lines: lines };
+          }
+        }
+        if (size === 14) break;
+        size = Math.max(14, size - 3);
+      }
+      g.restore();
+      return null;
+    }
+    function stopSketchTextCapture() {
+      var dict = window.BeeZillaFieldDictation;
+      if (sketchTextEditor && dict && dict.cancelWithin) dict.cancelWithin(sketchTextEditor.form);
+    }
+    function closeSketchText(returnFocus) {
+      var old = sketchTextEditor;
+      if (!old) return;
+      stopSketchTextCapture();
+      sketchTextEditor = null;
+      old.form.remove();
+      drawLinks();
+      if (returnFocus && stripBtns.text && stripBtns.text.isConnected) stripBtns.text.focus({ preventScroll: true });
+    }
+    function sketchTextView(e) {
+      if (!sketchTextEditor) return;
+      // Keep a draft when the same drawing moves into or out of focus; never
+      // carry its microphone into the new layout, or the draft to another card.
+      if (e.detail && e.detail.id === sketchTextEditor.card.id) stopSketchTextCapture();
+      else closeSketchText(false);
+    }
+    // Clicking visible text edits that same mark. Clicking a blank spot adds one.
+    // This editor lives inside the drawing and only writes after Save text.
+    function editSketchText(cv, c, at) {
+      if (sketchTextEditor && sketchTextEditor.card === c) { sketchTextEditor.input.focus(); return; }
+      closeSketchText(false);
+      var card = cv.parentNode;
+      var g = cv.getContext("2d"), sz = sketchSize(c);
+      if (!g) return;
+      var marks = marksOf(c), index = -1;
+      for (var i = marks.length - 1; i >= 0; i--) {
+        if (marks[i].t !== "text") continue;
+        var box = sketchTextLayout(g, marks[i], sz);
+        if (box && at[0] >= box.x && at[0] <= box.x + box.w && at[1] >= box.y && at[1] <= box.y + box.h) { index = i; break; }
+      }
+      var mark = index >= 0 ? marks[index] : { t: "text", c: drawing.color, s: PEN_SIZES[drawing.size], p: at, text: "" };
+      var original = c.drawing || "[]";
+      var form = el("form", "wb-sk-text-edit");
+      form.setAttribute("aria-label", index >= 0 ? "Edit drawing text" : "Add drawing text");
+      var label = el("label", "wb-sk-text-label", "Words on the drawing");
+      var input = el("textarea", "wb-sk-text-input");
+      input.rows = 3;
+      input.value = mark.text || "";
+      input.setAttribute("data-bz-dictate", "Words on the drawing");
+      label.appendChild(input); form.appendChild(label);
+      var actions = el("div", "wb-sk-text-actions");
+      var count = el("span", "wb-sk-text-count");
+      var cancel = el("button", "wb-sk-btn", "Cancel"); cancel.type = "button";
+      var saveText = el("button", "wb-sk-btn wb-sk-real", "Save text"); saveText.type = "submit";
+      actions.appendChild(count); actions.appendChild(cancel); actions.appendChild(saveText);
+      form.appendChild(actions);
+      var problem = el("p", "wb-sk-text-problem"); problem.setAttribute("role", "status");
+      form.appendChild(problem);
+      function checkText() {
+        var text = input.value, updated = Object.assign({}, mark, { text: text });
+        count.textContent = text.length.toLocaleString() + " / " + SKETCH_TEXT_MAX.toLocaleString();
+        var why = text.length > SKETCH_TEXT_MAX ? "Use up to " + SKETCH_TEXT_MAX.toLocaleString() + " characters." : "";
+        if (!why && text.trim() && !sketchTextLayout(g, updated, sketchSize(c))) {
+          why = "These words won't fit at a readable size. Split them or use a larger drawing.";
+        }
+        problem.textContent = why;
+        saveText.disabled = !text.trim() || !!why;
+        return !saveText.disabled ? updated : null;
+      }
+      input.addEventListener("input", checkText);
+      cancel.addEventListener("click", function () { closeSketchText(true); });
+      form.addEventListener("focusout", function (e) {
+        if (!e.relatedTarget || !form.contains(e.relatedTarget)) stopSketchTextCapture();
+      });
+      form.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      form.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      form.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeSketchText(true); }
+      });
+      form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        var updated = checkText();
+        if (!updated) return;
+        if (!drawing || drawing.card !== c || (c.drawing || "[]") !== original) {
+          problem.textContent = "The drawing changed while you were typing. Copy your words, then reopen Text.";
+          return;
+        }
+        var next = marks.slice();
+        if (index >= 0) next[index] = updated; else next.push(updated);
+        if (JSON.stringify(next).length > SKETCH_SAVED_DRAWING_MAX) {
+          problem.textContent = "This drawing is full. Keep these words on another drawing.";
+          return;
+        }
+        snapshot(); setMarks(c, next); closeSketchText(true);
+      });
+      sketchTextEditor = { card: c, form: form, input: input };
+      card.insertBefore(form, cv.nextSibling);
+      if (window.BeeZillaFieldDictation) window.BeeZillaFieldDictation.scan(form);
+      checkText();
+      positionStrip(); drawLinks();
+      input.focus();
+    }
+    function drawMark(g, m, opaque, sz) {
       var p = m.p || [];
       g.save();
       g.lineCap = "round"; g.lineJoin = "round";
@@ -8677,9 +8831,12 @@
       }
       if (m.t === "marker") g.globalAlpha = 0.5;
       if (m.t === "text") {
-        g.font = "600 " + Math.max(14, (m.s || 3) * 3 + 10) + "px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
-        g.textBaseline = "top";
-        g.fillText(String(m.text || "").slice(0, 200), p[0] || 0, p[1] || 0);
+        var text = sketchTextLayout(g, m, sz);
+        if (text) {
+          g.font = text.font;
+          g.textBaseline = "top";
+          text.lines.forEach(function (line, i) { g.fillText(line, text.x, text.y + text.lineHeight * i); });
+        }
       } else if (m.t === "rect" && p.length >= 4) {
         g.strokeRect(Math.min(p[0], p[2]), Math.min(p[1], p[3]), Math.abs(p[2] - p[0]), Math.abs(p[3] - p[1]));
       } else if (m.t === "ellipse" && p.length >= 4) {
@@ -8707,6 +8864,7 @@
       g.restore();
     }
     function fillSketch(n, c) {
+      if (sketchTextEditor && sketchTextEditor.card === c) closeSketchText(false);
       n.textContent = "";
       var sz = sketchSize(c);
       n.className = "wb-card wb-k-sketch wb-r-output" + (c.state ? " wb-s-" + c.state : "") + (selected[c.id] ? " wb-on" : "") + (drawing && drawing.card === c ? " wb-drawing" : "");
@@ -8760,12 +8918,7 @@
         var at = function (ev) { return [Math.round((ev.clientX - r.left) * sx), Math.round((ev.clientY - r.top) * sy)]; };
         var t = drawing.tool, a = at(e);
         if (t === "text") {
-          var words = window.prompt("Text to put on the drawing:", "");
-          if (!words) return;
-          snapshot();
-          var marks0 = marksOf(c);
-          marks0.push({ t: "text", c: drawing.color, s: PEN_SIZES[drawing.size], p: a, text: String(words).slice(0, 200) });
-          setMarks(c, marks0);
+          editSketchText(cv, c, a);
           return;
         }
         cv.setPointerCapture(e.pointerId);
@@ -8834,6 +8987,7 @@
     }
     function stopDrawing() {
       if (!drawing) return;
+      closeSketchText(false);
       var c = drawing.card;
       drawing = null;
       sketchStrip.hidden = true;
@@ -10214,7 +10368,7 @@
         var source = cardById(sourceId);
         if (source) flow(step, source, null);
       },
-      busy: function () { var N = window.BeeZillaBoardNodes; return pointerBusy || !!editor || !!(N && N.isOpen()); },
+      busy: function () { var N = window.BeeZillaBoardNodes; return pointerBusy || !!editor || !!sketchTextEditor || !!(N && N.isOpen()); },
       status: paintSync,
     };
     function leaving() {
@@ -10298,6 +10452,7 @@
       isOpen: function () { return !!root.isConnected; },
       count: function () { return state.cards.length; },
       destroy: function () {
+        closeSketchText(false);
         leaveItem(false);
         if (outputFrame) cancelAnimationFrame(outputFrame);
         clearTimeout(outputTimer);
