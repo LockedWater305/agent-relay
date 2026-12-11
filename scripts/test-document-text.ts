@@ -14,6 +14,7 @@
 import JSZip from "jszip";
 import { documentToMarkdown, renderDocument, renderVersionDocx } from "../src/lib/buzzy/artifact";
 import { renderTextPdf } from "../src/lib/buzzy/pdf";
+import { stripInlineMarkup } from "../src/lib/buzzy/inlineMarkup";
 
 let pass = 0;
 let fail = 0;
@@ -93,12 +94,18 @@ async function main(): Promise<void> {
   // bound alone does not save it, because the "." after the closing pair is
   // punctuation. A single-token underscore span is indistinguishable from a
   // name, so emphasis is required to be a prose span.
+  const glob = "src/**/test/**/fixture.ts";
+  const power = "2 ** 3 ** 2";
+  const codeLiteral = "left + __literal words__ + *literal stars* + right";
   const idBody = [
     "# Code notes",
     "",
     "Run __init__.py first, then src/__main__.py.",
     "The _config_ file is read before `npm run build`.",
     "**Open questions:** none.",
+    `Find \`${glob}\` in the repository.`,
+    `Compute **\`${power}\`** exactly.`,
+    `Compare \`${codeLiteral}\` to the literal output.`,
   ].join("\n");
   const idDocx = await renderVersionDocx("Code notes", idBody);
   const idZip = await JSZip.loadAsync(idDocx.ok ? idDocx.bytes! : new Uint8Array());
@@ -136,6 +143,20 @@ async function main(): Promise<void> {
     !idXml.includes("`") && !buildRun.includes("**"),
     buildRun.slice(0, 120),
   );
+
+  // The Word version download strips prose while shaping, before making its mono
+  // runs. That earlier step and the PDF must preserve everything inside ticks.
+  const codeRuns = [...idXml.matchAll(/<w:r>(?:(?!<\/w:r>).)*<\/w:r>/g)].map((m) => m[0]);
+  for (const literal of [glob, power, codeLiteral]) {
+    check(`the Word export keeps ${literal} verbatim in code`,
+      codeRuns.some((run) => run.includes(`>${literal}</w:t>`) && run.includes('w:ascii="Consolas"')));
+  }
+  check("Word removes emphasis outside the code span but keeps its contents",
+    !idXml.includes("Compute **") && !idXml.includes("** exactly."));
+  check("the strip-mode helper leaves ordinary text and literal code intact",
+    stripInlineMarkup(`Compare **\`${glob}\`** and \`${power}\` with **prose**.`) === `Compare ${glob} and ${power} with prose.`);
+  check("literal marker-like input cannot replace a code span",
+    stripInlineMarkup("\u00000\u0000 `code`", { code: "keep" }) === "\u00000\u0000 `code`");
 
   // A heading goes through the same function; a code span in a heading must keep
   // its mono run and its heading style, not lose either.
@@ -198,6 +219,12 @@ async function main(): Promise<void> {
     "real bold is still stripped in the PDF (room 13909)",
     !idPdf.includes("**Open questions:**") && idPdf.includes("Open questions:"),
   );
+
+  for (const literal of [glob, power, codeLiteral]) {
+    check(`PDF keeps ${literal} verbatim inside backticks`, idPdf.includes("`" + literal + "`"));
+  }
+  check("PDF removes emphasis outside the code span but keeps the ticks and contents",
+    idPdf.includes("Compute `" + power + "` exactly."));
 
   // The typed render path (render_document) prints a section heading that is
   // the title — again with a separator apart — as the title twice (room 13859

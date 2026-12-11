@@ -49,7 +49,7 @@
     };
   }
 
-  function renderBody(target, source) {
+  function renderBody(target, source, allowLinks) {
     var doc = target.ownerDocument, text = String(source == null ? "" : source);
     // Do not spend a frame reparsing an exceptionally large/pasted answer.
     // Plain text preserves the *whole* answer if parsing isn't available.
@@ -88,7 +88,7 @@
             var body = element(node, "tbody");
             t.rows.forEach(function (cells) { row(body, cells, "td"); }); return;
           case "link":
-            href = hrefFor(t.href);
+            href = allowLinks === false ? null : hrefFor(t.href);
             if (!href) { contents(to, t); return; }
             node = element(to, "a"); node.href = href.href;
             if (href.origin !== win.location.origin) { node.target = "_blank"; node.rel = "noopener noreferrer"; }
@@ -112,11 +112,11 @@
     if (restoreFocus) restoreFocus();
   }
 
-  function render(target, text) {
+  function render(target, text, allowLinks) {
     var old = pending.get(target);
     if (old && old.timer) win.clearTimeout(old.timer);
     pending.delete(target);
-    renderBody(target, text);
+    renderBody(target, text, allowLinks);
   }
 
   // Normal replies can grow each frame. Reparse/lay out a long prefix less

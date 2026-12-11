@@ -9,7 +9,7 @@
  * Run: npx tsx scripts/test-reply-guards.ts
  */
 import { readFileSync } from "node:fs";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE } from "../src/lib/buzzy/replyGuards";
+import { stripCitationMarkers, stripSlotMarkers, nameTheSource, stripUnreadCitations, urlsIn, rewriteUnverifiedLiveFigures, UNVERIFIED_LIVE_FIGURE, UNVERIFIED_LIVE_FIGURE_NO_SOURCE } from "../src/lib/buzzy/replyGuards";
 
 /**
  * Real page bodies, captured with `readWebPage()` (CR-41 pass 9, room 14310). A
@@ -53,6 +53,21 @@ expect("the word in lower case goes too", stripCitationMarkers(`cite: ${HELP}`),
 expect("a reply with no marker is untouched", stripCitationMarkers("Plus gets banked resets."), "Plus gets banked resets.");
 expect("a URL alone is not a marker", stripCitationMarkers(HELP), HELP);
 expect("whitespace left behind is tidied", stripCitationMarkers("Answer.\n\nCITE: \n\nSource line."), "Answer.\n\nSource line.");
+
+console.log("decision markers leave the surrounding Markdown in place:");
+const marker = "[challenge: plan for spring]";
+const backtick = String.fromCharCode(96);
+const fence = backtick.repeat(3);
+const formatted = ["## Field notes", "", "3. Test the soil", "   - Water slowly", "", fence + "txt",
+  "\tcrop = 2 ** 3 ** 2", "    keep  these   spaces", fence].join("\n");
+expect("no slot markers: nested list, tab, spaces and code are unchanged", stripSlotMarkers(formatted), formatted);
+expect("inline slot marker and hanging space are removed without changing the Markdown",
+  stripSlotMarkers("Keep " + marker + " going.\n\n" + formatted), "Keep going.\n\n" + formatted);
+expect("two adjacent markers collapse only their own gap, not intentional spacing outside it",
+  stripSlotMarkers("Keep  " + marker + "\t[who_involved: us]   going.\nA  separate   line."), "Keep  going.\nA  separate   line.");
+expect("a marker at either end of a line leaves neither a stray space nor lost indentation",
+  stripSlotMarkers(marker + " Heading\n    " + marker + " indented\nA trailing slot " + marker + "\nEnd."), "Heading\n    indented\nA trailing slot\nEnd.");
+expect("multiline machine markers are still stripped", stripSlotMarkers("Keep [challenge:\nworking on it] going."), "Keep going.");
 
 console.log("the page that was read is the page that gets named:");
 expect("named when the reply names no URL", nameTheSource(`Plus gets banked resets.`, HELP), `Plus gets banked resets.\n\nSource: ${HELP}`);

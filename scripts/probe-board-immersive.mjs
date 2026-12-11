@@ -225,6 +225,24 @@ async function exerciseConnected(baseline) {
       try {const c=JSON.parse(localStorage[k]).cards?.find(c=>c.id===id); return JSON.parse(c?.chat||'{}')?.m?.at(-1)?.a===expected;} catch {return false;}
     }),{id:askId,expected:(first+more).slice(0,4000)}),{message:'Bounded stored board preview changed'});
     assert.equal(await page.locator('.wb-k-ask').count(),1,'duplicated an in-flight ask card');
+    // The second turn paints its final Markdown while a follow-up is being selected.
+    // Keep the selection as well as the words and focus when the input is remounted.
+    await page.getByRole('button',{name:'Back to board',exact:true}).click();
+    const input = ask.locator('.wb-ask-in'), next = turns.length;
+    await input.fill('What comes next?'); await input.press('Enter');
+    await until(()=>turns.length===next+1,{message:'connected follow-up never sent'});
+    const pending = turns[next], draft = 'Keep my unsent follow-up.';
+    pending.event('text',{t:'**Water'}); await answer.filter({hasText:'Water'}).waitFor();
+    await input.fill(draft);
+    await input.evaluate(n=>n.setSelectionRange(2,12,'backward'));
+    const selection = () => input.evaluate(n=>[n.value,n===document.activeElement,n.selectionStart,n.selectionEnd,n.selectionDirection]);
+    const expected = [draft,true,2,12,'backward'];
+    assert.deepEqual(await selection(),expected);
+    pending.event('text',{t:' gently**.'}); await answer.locator('strong').filter({hasText:'Water gently'}).waitFor();
+    assert.deepEqual(await selection(),expected,'a streamed chunk moved the follow-up selection');
+    pending.event('done',{ok:true,reply:'**Water gently**.',artifacts:[]}); pending.end();
+    await ask.getByTitle('Ask (Enter). Shift+Enter starts a new line').waitFor({state:'attached'});
+    assert.deepEqual(await selection(),expected,'settling a connected chat changed the follow-up selection');
   }
   await ctx.close();
 }

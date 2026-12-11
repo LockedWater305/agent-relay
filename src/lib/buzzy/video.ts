@@ -32,6 +32,7 @@ import { getSql } from "@/lib/db";
 import { fetchClip, isClipJob, providerIdOf, readClip, startClip } from "./clip";
 import type { ClipAsk, ClipFailure, ClipStarted } from "./clip";
 import { pictureDataUrl } from "./pictureChange";
+import { VIDEO_SCENE_MAX } from "./videoBrief";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
 
@@ -169,9 +170,9 @@ const TOPIC_FIELD: VideoAskField = {
   id: "topic",
   type: "text",
   required: true,
-  label: "What should the video be about?",
-  minChars: 8,
-  maxChars: 200,
+  label: "Describe the video",
+  minChars: 1,
+  maxChars: VIDEO_SCENE_MAX,
 };
 
 /**
@@ -408,7 +409,7 @@ const collapse = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
  * learn something BeeZilla could have said instantly.
  *
  * Field names, exactly as serve.py reads them:
- *   tips      kind, topic (8–200), look (chalk|paper), board (7 colours)
+ *   tips      kind, topic (video brief), look (chalk|paper), board (7 colours)
  *   chart     kind, question (8–80), data_csv (non-empty, <200 KB),
  *             source (3–120), chart (bar|line), unit (≤20), format
  *             (portrait|square|vertical), ai_text (bool)
@@ -472,10 +473,12 @@ export function kitJobBody(
     };
   }
 
-  // tips, reel and explainer all take a topic with the same 8–200 window.
+  // Use the same product limit as footage. Keep the entire description in
+  // the renderer's topic field instead of sending it a truncated title.
   const topic = collapse((input as { topic?: string }).topic);
-  if (topic.length < 8 || topic.length > 200) {
-    return { ok: false, code: "topic_invalid", error: "Please describe the topic in 8 to 200 characters." };
+  if (!topic) return { ok: false, code: "topic_invalid", error: "Say what the video should be about." };
+  if (topic.length > VIDEO_SCENE_MAX) {
+    return { ok: false, code: "topic_invalid", error: `Use up to ${VIDEO_SCENE_MAX.toLocaleString("en-US")} characters to describe the video. No video was started.` };
   }
   if (recipe.kind === "tips") {
     // The chalkboard is `look: chalk` (+ optional board); the paper-cut card is
@@ -584,7 +587,17 @@ export async function startKitJob(
     return { ok: false, code: "unreachable", error: `Could not reach the video service: ${(e as Error).message.slice(0, 120)}` };
   }
   const body = await res.text();
-  if (!res.ok) return explain(res.status, body);
+  if (!res.ok) {
+    const refused = explain(res.status, body);
+    // Some renderer deployments still enforce the old short topic window.
+    // Never retry with a clipped brief or start a different kind of video.
+    if (refused.code === "topic_invalid" && typeof built.body.topic === "string" &&
+        (built.body.topic.length > 200 || built.body.topic.length < 8) &&
+        /8\D{1,8}200/.test(refused.error)) {
+      return { ok: false, code: "renderer_update_required", error: "The explainer renderer still uses its old short-topic limit and needs an update. No video was started. Your description wasn't shortened." };
+    }
+    return refused;
+  }
 
   let parsed: { job_id?: string; id?: string; state?: string; eta_minutes?: number };
   try {

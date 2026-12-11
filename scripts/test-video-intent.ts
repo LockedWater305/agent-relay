@@ -98,42 +98,59 @@ for (const m of [
   "",
 ]) expect(JSON.stringify(m), isVideoRequest(m), false);
 
-console.log("plans, storyboards and explicit holds never start the existing video makers:");
+console.log("written video work and explicit no-render orders never authorize a job:");
 for (const [label, message] of [
-  ["written narrated-explainer plan","Make a plan for a narrated explainer about an oak forest."],
-  ["infographic storyboard","Draft a storyboard for an infographic about winter."],
-  ["paper-cut shot list","Create a shot list for a paper-cut video of a glowing lantern."],
-  ["starting a clip but withholding the render","Make a video of a squirrel running up a tree. Do not render."],
-  ["kit with a do-not-render correction","I need a plan for a narrated explainer about a green garden. Do not render any video yet."],
-  ["video script","Draft a video script for an explainer about fall."],
-  ["approval still pending","Write a storyboard and generate a video of a cat once I approve."],
-  ["explicit negation wins","Don't render yet. Then render a video of a cat."],
-  ["hold a clip with duration","Don't make me a 6-second video of a squirrel."],
-  ["approval without plan","Render a video of a lamp only after I approve."],
-  ["spoken plan","Could you just help me plan a video about the tides?"],
-  ["a plan's subject is not a direct order","Write a storyboard for a video about a poster that says, render a video of a cat."],
-  ["declined render in kit language","Don't render a narrated explainer about pangolins."],
+  ["me and a duration", "Don't make me a 6-second video of a squirrel."],
+  ["the start", "Do not start generating the video."],
+  ["approval without plan", "Render a video of a lamp only after I approve."],
+  ["a quoted-looking subject is not an order", "Write a storyboard for a video about a poster that says, render a video of a cat."],
+  ["plan","Make a plan for a video of a squirrel running up a tree."],
+  ["storyboard","Make me a storyboard for a video about winter."],
+  ["shot list","Create a shot list for a video of a glowing lantern."],
+  ["video brief","Put together a video brief for a garden."],
+  ["explicit standalone","Don't generate a video of a squirrel running up a tree."],
+  ["later sentence","I need a plan for a video of a garden. Do not render any video yet."],
+  ["ideas and hold","Give me ideas for a video of a hedgehog. Don't start the render."],
+  ["text for kit","I need a written script for a narrated explainer about the tides."],
+  ["plan with topic","Storyboard a video about the tides."],
+  ["spoken request","Could you just help me plan a video about the tides?"],
+  ["cancelled","Make a video of the harbor, but don't render it."],
+  ["bare cancel","Do not render."],
+  ["curly cancel","Please don’t render a video of a lamp."],
+  ["contradiction","Don't render yet. Then render a video of a cat."],
+  ["approval pending","Write a storyboard and generate a video of a cat once I approve."],
+  ["nonpresent","Give me a storyboard so I can create a video myself."],
+  ["optional pure writing","Please write the storyboard."],
+  ["description reference","Make a video plan about a garden."],
+  ["no teaser","Make a clip of a dog. Don't generate a second video yet."],
+  ["conditional render","Write a storyboard for a video of a fox, and if I like it, render the video."],
+  ["no clip caveat","Please never render any clips here."],
+  ["no rendering pair","I want you to not render any video. Please draft the script."],
 ] as const) {
   expect(label + ": direct video route stays off", isVideoRequest(message), false);
   expect(label + ": optional video tool must decline", declinesGeneratedVideo(message), true);
 }
-console.log("an independent render order works, including alongside a written plan:");
+console.log("an independent render order still works, including alongside a written plan:");
 for (const [label, message, recipe] of [
-  ["ordinary footage","Make a video of a squirrel running up a tree.","clip"],
-  ["ordinary spoken explainer","Make a narrated explainer about the tides.","narrated-explainer"],
-  ["subtitle exclusion isn't a hold","Make a clip of a dog. Don't render any subtitles.","clip"],
-  ["storyboard visible in footage","Make a video of a storyboard blowing off a desk.","clip"],
-  ["plan then real render","Write a storyboard for a fox and then render a 6-second video of a fox in snow.","clip"],
-  ["real render then written plan","Generate a video of a sparrow. Also give me a rough storyboard.","clip"],
-  ["make a written plan and an explainer","Create a written plan first, then make a narrated explainer about tides.","narrated-explainer"],
-  ["explicitly render the planned clip","Write a storyboard for a video of a fox, then render it.","clip"],
+  ["but also is independent", "Give me a storyboard but also make a video of a tree.", "clip"],
+  ["actual","Make a video of a squirrel running up a tree.","clip"],
+  ["style exclusion","Make a video of a squirrel running up a tree. No infographic or voice-over.","clip"],
+  ["secondary exclusion","Make a clip of a dog. Don't render any subtitles.","clip"],
+  ["video game is topic","Make a video of a dog playing a video game.","clip"],
+  ["storyboard in footage","Make a video of a storyboard blowing off a desk.","clip"],
+  ["explicit mix plan first","Write a storyboard for a fox and then render a 6-second video of a fox in snow.","clip"],
+  ["explicit mix footage first","Generate a video of a sparrow. Also give me a rough storyboard.","clip"],
+  ["mixed format","Create a written plan first, then make a narrated explainer about tides.","narrated-explainer"],
+  ["mixed negatives about prose","Don't make a script for a video; generate a real video of a lamp.","clip"],
+  ["no planning clause","Make a video of trees and a fox.","clip"],
+  ["approved it","Write a storyboard for a video of a fox, then render it.","clip"],
 ] as const) {
   expectRecipe(label, message, recipe);
   expect(label + ": optional video tool may proceed", declinesGeneratedVideo(message), false);
 }
-expectTopic("the actual rendered scene comes from the affirmative clause", "Write a storyboard for a fox and then render a 6-second video of a fox in snow.", "a fox in snow");
-expectTopic("an explicitly requested render of the referenced planned video keeps its scene", "Write a storyboard for a video of a fox, then render it.", "a fox");
-expect("an implicit continuation still allows the established optional tool", declinesGeneratedVideo("Now one at night."), false);
+expectTopic("the render order, not the storyboard, supplies the scene", "Write a storyboard for a fox and then render a 6-second video of a fox in snow.", "a fox in snow");
+expectTopic("an explicit render of the planned video still has a scene", "Write a storyboard for a video of a fox, then render it.", "a fox");
+expect("an implicit follow-up can still use the established optional tool", declinesGeneratedVideo("Now one at night."), false);
 
 console.log("");
 if (failures) {

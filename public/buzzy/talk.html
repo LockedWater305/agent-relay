@@ -1610,6 +1610,7 @@
   font-size: 0.76rem;
   color: var(--bzag-text, var(--bz-accent));
 }
+#voiceReplyStatus:empty { margin: 0; }
 
 /* ── One mode: the quick choice and a question's suggested answer ────
    Buttons under BeeZilla's newest reply (oneMode.ts): "Ask me a few questions" /
@@ -1798,6 +1799,7 @@
         </span>
       </div>
       <p id="voiceStatus" class="voice-status hidden" role="status"></p>
+      <p id="voiceReplyStatus" class="voice-status" role="status"></p>
       <p id="chatSendStatus" class="voice-status hidden" role="status"></p>
       <!-- The plan/quota line lives in the account menu now (nav.js): a
            running total under the composer was noise, and the plan belongs
@@ -2596,6 +2598,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       clearTalkClarification();
       chatMusicTurn = null;
       resetDictation();
+      if (typeof voice !== "undefined" && voice && voice.replyAudioNotice) {
+        voice.replyAudioNotice = false;
+        paintVoice();
+      }
       pendingChoice = null;
       pendingExecute = false;
       paintSendAvailability();
@@ -3070,12 +3076,19 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       });
     }
 
+    function videoStoppedChecking(jobId) {
+      // Library can recover saved real clips, but it isn't a live status view
+      // and doesn't follow an explainer kit's unfinished jobs.
+      return "Stopped checking; the render may still be running." +
+        (/^clip-/.test(String(jobId)) ? " Check Library later for a saved copy." : "");
+    }
+
     function finishVideoQuietly(jobId, boardId) {
       followQuietly({
         url: function () { return "/api/buzzy/video/" + encodeURIComponent(jobId); },
         // A finished check downloads the video and its picture first: up to ten minutes.
         every: 8000, tries: 240, wait: 600000, boardId: boardId, flowId: "out:video:" + jobId,
-        tooLong: "The video is taking far longer than promised — ask again in a moment.",
+        tooLong: videoStoppedChecking(jobId),
         lost: "Lost touch with the video — check the connection.",
         read: function (p) {
           if (p.video && p.video.url) return { done: { title: p.video.name || "video.mp4", url: p.video.url, contentType: p.video.type || "video/mp4" } };
@@ -3307,7 +3320,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       function missed(why) {
         v.trouble = true;
         if (++misses >= 15) return stop("Lost touch with the video maker for two minutes \u2014 " + why + ".");
-        if (Date.now() - v.startedAt > giveUpMs) return stop("Still not finished after " + Math.round((Date.now() - v.startedAt) / 60000) + " minutes \u2014 the video maker seems stuck. Ask again later.");
+        if (Date.now() - v.startedAt > giveUpMs) return stop(videoStoppedChecking(jobId));
         paint("poll");
       }
       var tick = setInterval(function () {
@@ -3359,7 +3372,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             // The video maker's own words about where it is, when it gives any.
             v.note = typeof p.message === "string" ? p.message.replace(/\s+/g, " ").trim().slice(0, 80) : "";
             if (Date.now() - v.startedAt > giveUpMs) {
-              return stop("Still not finished after " + Math.round((Date.now() - v.startedAt) / 60000) + " minutes — the video maker seems stuck. Ask again later.");
+              return stop(videoStoppedChecking(jobId));
             }
             paint("poll");
             onBoard({ state: "running", detail: videoLine(v) });
@@ -4320,6 +4333,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     var LISTEN_KEY = "bz_listen_mode";
     var voice = {
       replies: false, mic: false, armed: false, rec: null, speaking: false, sending: false, note: "",
+      replyAudioNotice: false,
       // Barge-in is a TURN state, not a session flag. A reply streams in over
       // SSE and plays on a schedule, so the stream usually closes BEFORE the
       // owner hears the end of it: cutting during that tail left a global
@@ -4645,6 +4659,13 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         s.textContent = msg;
         s.classList.toggle("hidden", !msg);
       }
+      // The older listening chrome is hidden in the calm layout. Keep just
+      // the reply notice in the composer, without reviving the voice panel.
+      var replyStatus = document.getElementById("voiceReplyStatus");
+      var replyNotice = voice.replyAudioNotice && !voice.speaking && !voice.note
+        ? "Voice was unavailable for this reply. You can read it in chat."
+        : "";
+      if (replyStatus && replyStatus.textContent !== replyNotice) replyStatus.textContent = replyNotice;
       // The stage is the face of the conversation: only while voice is live.
       // `voice.replies` alone no longer counts — replies only exist inside a
       // session now, so a leftover preference cannot pop the panel open.
@@ -4720,11 +4741,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       stageNote(msg);
     }
 
-    function voiceUnavailable() {
-      var st = document.getElementById("voiceStageState");
-      if (st) st.textContent = "Voice unavailable for this turn — the answer is on screen";
-      var lat = document.getElementById("voiceStageLat");
-      if (lat && !lat.textContent) lat.textContent = "no audio returned";
+    function voiceUnavailable(showNotice) {
+      // The output notice survives listening again, unlike a microphone note.
+      if (showNotice) voice.replyAudioNotice = true;
       voice.speaking = false;
       for (var i = 0; i < avatars.length; i++) avatars[i].setLevel(0);
       paintVoice();
@@ -6399,6 +6418,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // stops talking if it was. Answers are still read aloud while the session is
     // paused, but a reload comes back as plain Talk to BeeZilla.
     function pauseVoice() {
+      voice.replyAudioNotice = false;
       dictFinishWindow();
       voice.mic = false;
       voice.paused = true;
@@ -6418,6 +6438,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Voice off altogether (the Stop on the Listening pill on other pages): words
     // already said still land in the box.
     function endVoice() {
+      voice.replyAudioNotice = false;
       dictFinishWindow();
       voice.mic = false;
       voice.armed = false;
@@ -6481,10 +6502,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     // A turn that produced no audio. Never substitutes the browser's voice.
-    function maybeSpeak(data) {
+    function maybeSpeak(data, requestedVoice) {
       if (!data || !data.ok) return;
       if (!voice.mic && !voice.replies) return;
-      voiceUnavailable();
+      voiceUnavailable(requestedVoice && !voice.paused && typeof data.reply === "string" && !!data.reply.trim());
     }
 
     function initVoice() {
@@ -8256,6 +8277,10 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       const input = document.getElementById("chatInput");
       const original = input.value, text = original.trim();
       if (!text) return;
+      if (typeof voice !== "undefined" && voice && voice.replyAudioNotice) {
+        voice.replyAudioNotice = false;
+        paintVoice();
+      }
       chatSendInFlight = true;
       paintSendAvailability();
       const turnEpoch = chatEpoch;
@@ -8671,11 +8696,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           metrics.ttfaMs = data.timings.ttfaMs;
         }
         logVoiceMetrics(metrics);
-        // The audio lane already spoke the answer; only the text lane needs the
-        // fallback speaker, and only if no audio came back at all.
-        // One voice only. Audio played -> done. No audio -> say so, never swap
-        // the browser's speech engine in mid-conversation.
-        if (!metrics.spoken && voice.cutTurn !== myTurn && (voice.mic || voice.replies)) maybeSpeak(data);
+        // Only the server handles same-voice readout. Say when a requested
+        // reply is available as text only, without swapping in browser speech.
+        if (turnIsCurrent() && !metrics.spoken && voice.cutTurn !== myTurn && (voice.mic || voice.replies)) {
+          maybeSpeak(data, useVoiceLane);
+        }
 
       } catch (err) {
         if (!turnIsCurrent()) return;

@@ -24,7 +24,16 @@ const cards={a:{id:'a',title:'First',body:'old'},b:{id:'b',title:'Second',body:'
 const nodes={a:element('div'),b:element('div')};
 const body=element('div'), world=element('div'), itemStage=element('section'), root=element('div');
 world.appendChild(nodes.a);world.appendChild(nodes.b);
+const fieldDictation={
+  active:null, lastScanned:null,
+  scan(form){assert.equal(form.parentNode,body,'scan needs the mounted editor');this.lastScanned=form;},
+  cancelWithin(form){
+    assert.equal(form.parentNode,body,'cancel the capture before detaching its editor');
+    if(this.active===form)this.active=null;
+  },
+};
 const ctx=vm.createContext({
+  window:{BeeZillaFieldDictation:fieldDictation},
   el:element,kindOf(){return 'note';},NODE_KINDS:{},KIND_LABEL:{note:'Note'},roleOf(){return '';},icon(){return element('icon');},
   nodes,body,world,itemStage,root,bar:{offsetLeft:0,offsetWidth:50},itemView:null,itemTimer:0,autoChat:true,gone:false,readingIntent:0,
   selected:{a:true,b:true},selectedLink:'ab',look:{},CHAT_ID:'chat',maxItem:element('button'),backItem:element('button'),
@@ -49,10 +58,13 @@ ctx.showItem(cards.a,true);
 ctx.openEditor(cards.a);
 assert.equal(ctx.itemView.full,true,'reopening the same editor preserves maximize');
 elements.filter(e=>e.cls==='wb-ed-body').at(-1).value='unfinished text';
+fieldDictation.active=ctx.editor;
 ctx.openEditor(cards.b);
 assert.equal(cards.a.body,'unfinished text');assert.equal(cards.a.user,true);assert.equal(persisted,1);
 assert.deepEqual(Object.keys(ctx.selected),['b']);assert.equal(ctx.itemView.id,'b');assert.equal(ctx.itemView.full,false);
 assert.equal(nodes.a.parentNode,world);assert.equal(nodes.b.parentNode,itemStage);assert.equal(world.inert,false);
+assert.equal(fieldDictation.active,null,'switching notes cancels the old editor capture');
+assert.equal(fieldDictation.lastScanned,ctx.editor,'the replacement editor was scanned');
 console.log('opening another card commits the draft and selects the new active card');
 
 ctx.openEditor(cards.a); elements.filter(e=>e.cls==='wb-ed-body').at(-1).value='draft before More';

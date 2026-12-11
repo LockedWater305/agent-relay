@@ -76,6 +76,16 @@ for (const [m, scene] of [
   const got = videoAsk(m);
   ok(`${JSON.stringify(m)} -> clip "${scene}"`, got?.recipe === "clip" && got.topic === scene, got);
 }
+const longScene = "a squirrel on a wet oak branch. " + "Wind moves the wet leaves across the foreground. ".repeat(18) + "The last shot shows the tail vanish.";
+for (const request of [
+  `Make a video of ${longScene} No infographic or voice-over.`,
+  `Make a real video about ${longScene} No voice-over.`,
+  "Make a video of a videographer editing clips on a chalkboard",
+]) {
+  const got = videoAsk(request);
+  ok("scene words do not choose an explainer recipe", got?.recipe === "clip", got);
+  if (request.includes(longScene)) ok("chat keeps the last direction beyond the old 600-character cut", got?.topic.includes("tail vanish") === true);
+}
 console.log("shape, length and a starting picture:");
 {
   const a = videoAsk("make a 10 second vertical video of a cat jumping");
@@ -183,6 +193,11 @@ process.env.BZ_CHAT_KEY = "nous-key";
 ok("a Nous chat key is NOT borrowed for OpenRouter", !clipConfigured() && clipBase() === "https://openrouter.ai/api/v1");
 process.env.BZ_CHAT_BASE_URL = "https://openrouter.ai/api/v1";
 ok("an OpenRouter chat key IS (same place)", clipConfigured() && clipApi() === "openrouter");
+process.env.BZ_CLIP_BASE_URL = "https://openrouter.ai/api/v1/";
+ok("an explicit identical OpenRouter endpoint reuses the matching chat key", clipConfigured());
+process.env.BZ_CLIP_API = "openai";
+ok("the shared OpenRouter key is off if the clip protocol is deliberately different", !clipConfigured());
+delete process.env.BZ_CLIP_API;
 process.env.BZ_CLIP_BASE_URL = "https://example-videos.test/v1";
 ok("…but not once clips go somewhere else", !clipConfigured());
 process.env.BZ_CLIP_KEY = "own-key";
@@ -225,7 +240,7 @@ const seen: Seen[] = [];
 let polls = 0;
 let made = 0;
 let started42 = false;
-let mode: "ok" | "402" | "403" | "429" | "400" = "ok";
+let mode: "ok" | "402" | "403" | "429" | "400" | "404" | "501" = "ok";
 const VIDEO = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypmp42"), Buffer.alloc(4096, 7)]);
 const server = createServer((req, res) => {
   let raw = "";
@@ -244,6 +259,8 @@ const server = createServer((req, res) => {
       if (mode === "403") return send(403, { error: { message: "Prompt flagged by moderation: violence. No credits were charged." } });
       if (mode === "429") return send(429, { error: { message: "Rate limited" } });
       if (mode === "400") return send(400, { error: { message: "duration 9 is not supported; use 4, 6, 8" } });
+      if (mode === "404") return send(404, { error: { code: "model_not_found", message: "private fixture model and account identifiers" } });
+      if (mode === "501") return send(501, { error: { message: "This model does not support video generation. Private fixture account details." } });
       // The first job walks pending → in_progress → completed; later ones finish at once; a
       // prompt that says GONE finishes with a file the provider no longer has.
       const id = !started42 ? "job_42" : /GONE/.test(String(body?.prompt || "")) ? `gone_${++made}` : `job_${++made}`;
@@ -280,12 +297,15 @@ process.env.BZ_CLIP_BASE_URL = `http://127.0.0.1:${port}/api/v1`;
 process.env.BZ_CLIP_KEY = "test-clip-key";
 process.env.BZ_CLIP_API = "openrouter";
 {
-  const started = await startClip({ scene: "a squirrel running up a tree", seconds: 10 });
+  const rejected = await startClip({ scene: "x".repeat(1501) });
+  ok("over-limit video description fails before any provider request", !rejected.ok && rejected.code === "invalid_input" && seen.length === 0, rejected);
+  const started = await startClip({ scene: longScene, seconds: 10 });
   ok("start: a job, BeeZilla's id is clip-<provider id>", started.ok && started.jobId === "clip-job_42" && started.providerId === "job_42", started);
   const post = seen.find((s) => s.method === "POST");
   ok("start: Bearer key in the header only", post?.auth === "Bearer test-clip-key" && !seen.some((s) => s.path.includes("test-clip-key")), post?.auth);
+  ok("model discovery is authenticated", seen.find((s) => s.path === "/api/v1/videos/models")?.auth === "Bearer test-clip-key");
   ok("start: the model's own limits were read (10 → 8 s)", post?.body?.duration === 8 && post?.body?.model === "google/veo-3.1-lite", post?.body);
-  ok("start: the scene leads the prompt", String(post?.body?.prompt).startsWith("a squirrel running up a tree."), post?.body?.prompt);
+  ok("start: the scene leads the prompt", String(post?.body?.prompt).startsWith(longScene), post?.body?.prompt);
   const r1 = await readClip("job_42");
   const r2 = await readClip("job_42");
   const r3 = await readClip("job_42");
@@ -314,6 +334,13 @@ for (const [m, code, words] of [
   mode = m;
   const r = await startClip({ scene: "a squirrel running up a tree" });
   ok(`${m}: ${code}, said plainly`, !r.ok && r.code === code && words.test(r.error), r);
+}
+for (const m of ["404", "501"] as const) {
+  mode = m;
+  const r = await startClip({ scene: "a squirrel running up a tree" });
+  ok(`${m}: unsupported provider start is actionable, not a blind retry or a raw provider error`,
+    !r.ok && r.code === "unsupported_video" && /Check the video-provider settings/.test(r.error) &&
+      !/private|fixture|account|model_not_found/i.test(r.error) && !r.retryable, r);
 }
 mode = "ok";
 

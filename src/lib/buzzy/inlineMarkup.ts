@@ -21,18 +21,19 @@
  *     emphasis is unaffected: that is what the model writes, and what 13888
  *     needed.
  *
- * Backticks: Word has no mono run on this path and the PDF is a single
- * built-in Helvetica face, so a code span has no second font to signal it. The
- * caller chooses: Word strips the ticks like other markers; the PDF keeps them,
- * because printing nothing is worse than leaving the only signal that a span is
- * code in a technical document (room 13909).
+ * Backticks: Word uses a monospace run and omits the ticks; the PDF has only
+ * Helvetica and keeps them. The span's contents are literal in both formats.
  */
 export function stripInlineMarkup(
   line: string,
   opts: { code?: "strip" | "keep" } = {},
 ): string {
-  const text = String(line ?? "");
-  const source = opts.code === "keep" ? text : text.replace(/`([^`\n]+)`/g, "$1");
+  return inlineRuns(line)
+    .map((run) => run.code && opts.code === "keep" ? "`" + run.text + "`" : run.text)
+    .join("");
+}
+
+function stripProseEmphasis(source: string): string {
   return (
     source
       // **bold** — the asterisk pair is what the model writes; the underscore
@@ -78,18 +79,22 @@ const CODE_SLOT = "\u0000";
 export function inlineRuns(line: string): InlineRun[] {
   const text = String(line ?? "");
   const codes: string[] = [];
-  const held = text.replace(/`([^`\n]+)`/g, (_m, code: string) => {
+  const tokens = new RegExp(CODE_SLOT + "|`([^`\\n]+)`", "g");
+  const held = text.replace(tokens, (_m, code: string | undefined) => {
+    // A literal slot marker from the source is escaped, not treated as a code-run index.
+    if (code === undefined) return CODE_SLOT + CODE_SLOT;
     codes.push(code);
     return `${CODE_SLOT}${codes.length - 1}${CODE_SLOT}`;
   });
-  const stripped = stripInlineMarkup(held, { code: "keep" });
+  const stripped = stripProseEmphasis(held);
   const runs: InlineRun[] = [];
-  const slot = new RegExp(`${CODE_SLOT}(\\d+)${CODE_SLOT}`, "g");
+  const slot = new RegExp(`${CODE_SLOT}(?:(\\d+)${CODE_SLOT}|${CODE_SLOT})`, "g");
   let last = 0;
   for (const m of stripped.matchAll(slot)) {
     const at = m.index ?? 0;
     if (at > last) runs.push({ text: stripped.slice(last, at), code: false });
-    runs.push({ text: codes[Number(m[1])] ?? "", code: true });
+    if (m[1] === undefined) runs.push({ text: CODE_SLOT, code: false });
+    else runs.push({ text: codes[Number(m[1])]!, code: true });
     last = at + m[0].length;
   }
   if (last < stripped.length) runs.push({ text: stripped.slice(last), code: false });

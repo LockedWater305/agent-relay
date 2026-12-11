@@ -73,6 +73,7 @@ import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getModels, chatCompletion } from "./llm";
 import { getSql, type Sql } from "@/lib/db";
+import { boardArtifactPreviewResponse } from "./boardArtifactPreview";
 import { honchoAvailable } from "./honcho";
 import { getModeReply as getPrivacyModeReply, setMode as setPrivacyMode } from "./openBoards";
 import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph, listGraphRevisions, loadGraphRevision, deleteGraph } from "./graphs";
@@ -97,7 +98,8 @@ import {
   videoJobOwnedBy,
   videoJobsToday,
 } from "./video";
-import { clipConfigured, isClipJob } from "./clip";
+import { clipConfigured, isClipJob, VIDEO_SETUP_REQUIRED } from "./clip";
+import { normalizeVideoScene, VIDEO_SCENE_MAX } from "./videoBrief";
 import { fetchPageText } from "./webpage";
 import { resolvePinLive, resolveReviewLive, frontierAsOfLive, frontierAsOf, getSnapshot, saveSnapshot, validateSnapshot, providerOf, type ModelPin } from "./frontier";
 import { startRun, resumeRun, readRun } from "./runner";
@@ -1147,6 +1149,7 @@ export default defineEventHandler(async (event) => {
         configured: videoConfigured(),
         // Real video (clip.ts): footage of what the person describes.
         realVideo: clipConfigured(),
+        realVideoMaxChars: VIDEO_SCENE_MAX,
         // One flat cap for every plan (room 6615). The page shows this number,
         // so it must be the same one the chat turn enforces.
         dailyLimit: videoDailyLimit(),
@@ -1176,14 +1179,14 @@ export default defineEventHandler(async (event) => {
       }
       if (!clipConfigured()) {
         setResponseStatus(event, 503);
-        return { ok: false, error: "Real video isn't switched on here yet.", code: "not_configured" };
+        return { ok: false, error: VIDEO_SETUP_REQUIRED, code: "not_configured" };
       }
       const limit = videoDailyLimit();
       if ((await videoJobsToday(user.id)) >= limit) {
         setResponseStatus(event, 429);
         return { ok: false, error: `Today's ${limit}-video limit is used up — it resets tomorrow.`, code: "daily_limit" };
       }
-      const scene = String(body.prompt ?? "").replace(/\s+/g, " ").trim().slice(0, 1500);
+      const scene = normalizeVideoScene(body.prompt);
       const pictureId = Number(body.pictureId);
       let firstFrame: string | null = null;
       if (body.pictureId != null && body.pictureId !== "") {
@@ -6139,6 +6142,13 @@ export default defineEventHandler(async (event) => {
       due: due.map((j) => ({ ...j, href: `/buzzy/talk?job=${j.id}` })),
       note: "Everything here is real state — drafts waiting on you, documents ready for review, and due dates you set. Nothing is generated to fill the page.",
     };
+  }
+
+  // A board may read a bounded text copy only for a file this exact owned turn delivered.
+  const artifactPreviewSession = path.match(/^\/api\/buzzy\/sessions\/(sess_[A-Za-z0-9_-]{6,40})\/artifact-preview$/);
+  if (method === "GET" && artifactPreviewSession) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    return boardArtifactPreviewResponse(user?.id, getSql, artifactPreviewSession[1]!, queryValue(fullPath, "file"));
   }
 
   // ── GET /api/buzzy/sessions/:id/log — a session's real log ───────────

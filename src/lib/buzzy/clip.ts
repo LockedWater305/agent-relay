@@ -25,7 +25,7 @@
  *
  * Environment (all optional except a key):
  *   BZ_CLIP_KEY        the provider key. Unset: BZ_CHAT_KEY is used when the chat
- *                      itself runs on OpenRouter; otherwise clips are off.
+ *                      itself uses the same official OpenRouter endpoint.
  *   BZ_CLIP_BASE_URL   default https://openrouter.ai/api/v1
  *   BZ_CLIP_API        openrouter | openai (default: openrouter for openrouter.ai)
  *   BZ_CLIP_MODEL      default google/veo-3.1-lite (real footage with sound, first
@@ -34,6 +34,10 @@
  *   BZ_CLIP_RESOLUTION default 720p
  *   BZ_CLIP_AUDIO      default on ("0" turns sound off)
  */
+import { normalizeVideoScene, VIDEO_SCENE_MAX } from "./videoBrief";
+
+export const VIDEO_SETUP_REQUIRED = "Real video isn't switched on yet. This BeeZilla deployment needs a video provider connection. No video was started.";
+
 const env = (k: string) => (process.env[k] ?? "").trim();
 
 const OPENROUTER = "https://openrouter.ai/api/v1";
@@ -51,7 +55,9 @@ function chatBase(): string {
 }
 
 function chatIsOpenRouter(): boolean {
-  return /(^|\.)openrouter\.ai$/.test(hostOf(chatBase()));
+  // Only borrow a key for the actual HTTPS OpenRouter API, never an arbitrary
+  // chat gateway or an OpenRouter-looking hostname.
+  return chatBase() === OPENROUTER;
 }
 
 /** Where clips are made. Read on every call, so a test (or ops) can change it. */
@@ -66,7 +72,7 @@ function clipKey(): string {
   if (own) return own;
   // The chat key is only borrowed when it is a key for the very place clips are
   // made: a Nous or local chat key must never be sent to OpenRouter.
-  if (!env("BZ_CLIP_BASE_URL") && chatIsOpenRouter()) return env("BZ_CHAT_KEY");
+  if (clipBase() === OPENROUTER && chatIsOpenRouter() && clipApi() === "openrouter") return env("BZ_CHAT_KEY");
   return "";
 }
 
@@ -154,7 +160,7 @@ const DRAWN_LOOK =
  * person named (cartoon, watercolour …) is kept; otherwise it is filmed footage.
  */
 export function clipPrompt(scene: string, opts?: { fromPicture?: boolean }): string {
-  const words = String(scene || "").replace(/\s+/g, " ").trim().slice(0, 1500);
+  const words = normalizeVideoScene(scene);
   const look = DRAWN_LOOK.test(words) ? "" : "Realistic video footage, as if filmed with a real camera. ";
   const tail = "Natural movement and natural sound. No on-screen text, captions, titles, logos or voice-over.";
   if (opts?.fromPicture) {
@@ -196,7 +202,7 @@ export async function clipCaps(model = clipModel()): Promise<ClipCaps> {
     return capsCache.models[model] ?? fallback;
   }
   try {
-    const res = await fetch(`${base}/videos/models`, { signal: AbortSignal.timeout(15_000) });
+    const res = await fetch(`${base}/videos/models`, { headers: authHeaders(false), redirect: "error", signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return fallback;
     const j = (await res.json()) as { data?: Array<Record<string, unknown>> };
     const models: Record<string, ClipCaps> = {};
@@ -297,15 +303,29 @@ export function sameProvider(url: string, base = clipBase()): boolean {
 }
 
 /** A sentence for the person; the provider's own words stay out of logs. */
-function explain(status: number, text: string): ClipFailure {
+function explain(status: number, text: string, starting = false): ClipFailure {
   let said = "";
+  let providerCode = "";
   try {
-    const j = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+    const j = JSON.parse(text) as { error?: { message?: string; code?: string } | string; message?: string; code?: string };
     said = typeof j.error === "string" ? j.error : j.error?.message || j.message || "";
+    providerCode = String((typeof j.error === "object" && j.error?.code) || j.code || "").toLowerCase();
   } catch {
     said = "";
   }
   said = String(said).replace(/\s+/g, " ").trim().slice(0, 200);
+  // Use provider details only to recognize a setup/model mismatch. They may
+  // contain account or routing data and must not be copied into this message.
+  if (starting && [400, 403, 404, 405, 422, 501].includes(status) && (
+    /^(?:unsupported_model|model_not_supported|model_not_found|unknown_model|video_not_supported|unsupported_operation|not_implemented)$/.test(providerCode) ||
+    /\b(?:does not|doesn['’]t|cannot|can['’]t) support (?:real )?video(?: generation)?\b|\bvideo(?: generation)? (?:is )?(?:unsupported|not supported|not implemented)\b|\b(?:unsupported|unknown) model\b|\bmodel\b[^.\n]{0,60}\b(?:not found|does not exist|not supported)\b/i.test(said)
+  )) {
+    return {
+      ok: false,
+      code: "unsupported_video",
+      error: "The connected video provider doesn't support this model or video request. Check the video-provider settings.",
+    };
+  }
   if (status === 401) return { ok: false, code: "bad_key", error: "The video maker turned down BeeZilla's key." };
   if (status === 402) {
     return { ok: false, code: "no_credit", error: "The video maker's account is out of credit, so no video was started. Nothing was charged." };
@@ -332,9 +352,12 @@ function explain(status: number, text: string): ClipFailure {
  */
 export async function startClip(ask: ClipAsk): Promise<ClipStarted | ClipFailure> {
   if (!clipConfigured()) {
-    return { ok: false, code: "not_configured", error: "Real video isn't switched on here yet." };
+    return { ok: false, code: "not_configured", error: VIDEO_SETUP_REQUIRED };
   }
-  const scene = String(ask.scene || "").replace(/\s+/g, " ").trim();
+  const scene = normalizeVideoScene(ask.scene);
+  if (scene.length > VIDEO_SCENE_MAX) {
+    return { ok: false, code: "invalid_input", error: `Use up to ${VIDEO_SCENE_MAX.toLocaleString("en-US")} characters to describe the footage. No video was started.` };
+  }
   if (!scene && !ask.firstFrame) {
     return { ok: false, code: "no_words", error: "Say what the video should show." };
   }
@@ -360,7 +383,7 @@ export async function startClip(ask: ClipAsk): Promise<ClipStarted | ClipFailure
     return { ok: false, code: "unreachable", retryable: true, error: `Could not reach the video maker: ${(e as Error).message.slice(0, 120)}` };
   }
   const text = await res.text().catch(() => "");
-  if (!res.ok) return explain(res.status, text);
+  if (!res.ok) return explain(res.status, text, true);
   let j: { id?: unknown; status?: unknown };
   try {
     j = JSON.parse(text) as typeof j;
@@ -415,7 +438,7 @@ export function readClipAnswer(raw: unknown, providerId: string, api: ClipApi, b
 
 /** GET /videos/<id>: where the job is. */
 export async function readClip(providerId: string): Promise<ClipRead | ClipFailure> {
-  if (!clipConfigured()) return { ok: false, code: "not_configured", error: "Real video isn't switched on here yet." };
+  if (!clipConfigured()) return { ok: false, code: "not_configured", error: VIDEO_SETUP_REQUIRED };
   if (!PROVIDER_ID.test(providerId)) return { ok: false, code: "bad_job", error: "That is not a video job." };
   const base = clipBase();
   let res: Response;
@@ -444,7 +467,7 @@ export async function readClip(providerId: string): Promise<ClipRead | ClipFailu
 
 /** The finished video's bytes. Only ever fetched from the provider's own host. */
 export async function fetchClip(contentUrl: string): Promise<{ ok: true; bytes: Buffer; contentType: string } | ClipFailure> {
-  if (!clipConfigured()) return { ok: false, code: "not_configured", error: "Real video isn't switched on here yet." };
+  if (!clipConfigured()) return { ok: false, code: "not_configured", error: VIDEO_SETUP_REQUIRED };
   if (!sameProvider(contentUrl)) return { ok: false, code: "bad_url", error: "The finished video is somewhere BeeZilla won't fetch from." };
   // Redirects are followed by hand, and only to the provider itself: the file is stored in the
   // person's Library, so a redirect elsewhere (an internal address) must never be read back.

@@ -28,6 +28,7 @@
  * the fields the board uses, caps its size, and keeps only web links (http, https or
  * this site's own paths) for anything a card opens or shows.
  */
+import { parseBoardArtifactRef } from "./boardArtifactPreview";
 import { createHash } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { NODE_TEXT_MAX, bodyFor, cleanNodeText, isNodeKind } from "./boardNodes";
@@ -65,6 +66,7 @@ const CARD_FIELDS: Record<string, Field> = {
   url: { kind: "text", max: 2048, link: true },
   thumb: { kind: "text", max: 2048, link: true },
   contentType: { kind: "text", max: 120 },
+  artifactRef: { kind: "text", max: 192 },
   x: { kind: "number" },
   y: { kind: "number" },
   flow: { kind: "text", max: 160 },
@@ -173,6 +175,10 @@ function cleanCard(raw: unknown): WhiteboardCard | null {
     if (f.kind === "text") out[key] = f.link ? webLink(text(r[key], f.max)) : text(r[key], f.max);
     else if (f.kind === "number") out[key] = num(r[key]);
     else if (r[key] === true) out[key] = true;
+  }
+  // Keep a reference, never private preview text. Its shape alone is not authorization.
+  if (out.artifactRef && (!parseBoardArtifactRef(out.artifactRef) || (out.kind !== "document" && out.kind !== "pdf"))) {
+    delete out.artifactRef;
   }
   // The details of a node are kept for a node, checked and with every secret left out;
   // on any other card the field means nothing and is dropped. A node's own words (`body`) are

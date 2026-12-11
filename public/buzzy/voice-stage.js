@@ -500,7 +500,10 @@
     }
     var music = window.BeeZillaChatMusic && window.BeeZillaChatMusic.fromDone(data);
     var outs = [];
-    (data.artifacts || []).forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.contentType }); });
+    (data.artifacts || []).forEach(function (a) {
+      if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.contentType,
+        artifactRef: a.kind === "document" ? a.url : "" });
+    });
     [data.audio, data.image].forEach(function (a) { if (a && a.url) outs.push({ url: a.url, title: a.name, contentType: a.type }); });
     if (data.document && data.document.downloadUrl) {
       outs.push({ url: data.document.libraryUrl || data.document.downloadUrl, title: data.document.filename, contentType: data.document.contentType, id: data.document.documentId ? "out:doc:" + data.document.documentId : null });
@@ -513,7 +516,8 @@
       var id = o.id || flowIdFor(o.url);
       if (seen[id] || !board) return;
       seen[id] = 1;
-      board.flow({ kind: "output", id: id, title: o.title || "Result", url: o.url, contentType: o.contentType || "", state: "done", parent: "agent" });
+      board.flow({ kind: "output", id: id, title: o.title || "Result", url: o.url, contentType: o.contentType || "",
+        artifactRef: o.artifactRef || "", state: "done", parent: "agent" });
     });
     paintFace();
   };

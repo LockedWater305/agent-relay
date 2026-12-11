@@ -12,6 +12,8 @@
  * save it in the file" is the canonical phrasing and it used to fall through.
  */
 
+import { normalizeVideoScene } from "./videoBrief";
+
 /** Any request that should produce a file in the Library. */
 export function isFileRequest(message: string): boolean {
   const m = String(message || "");
@@ -511,7 +513,8 @@ export function videoAsk(message: string): VideoAskResult | null {
   const m = videoRenderOrder(String(message || "").trim());
   if (!m) return null;
 
-  const hint = VIDEO_RECIPE_HINTS.find((h) => h.re.test(m));
+  const formatWords = m.replace(/\b(?:no|without)\s+(?:an?\s+)?(?:infographic|explainer|narration|narrated video|voice[-\s]?over|slideshow)\b/gi, "");
+  const hint = VIDEO_RECIPE_HINTS.find((h) => h.re.test(formatWords));
   const hasVideoNoun = VIDEO_NOUN.test(m);
   const hasMake = VIDEO_MAKE.test(m);
 
@@ -540,7 +543,15 @@ export function videoAsk(message: string): VideoAskResult | null {
   // clip). Only words that ask for an explanation ("explain", "how to", "about
   // how …", "narrated") make it the narrated explainer. The explainer was the
   // default until 2026-12-08, and that was the owner's squirrel infographic.
-  if (!hint && !EXPLAIN_ASK.test(m)) return clipAsk(m);
+  // A format mentioned inside the scene is not a request for that format.
+  // "video of a squirrel … no infographic or voice-over" is still footage.
+  const lead = CLIP_LEAD.exec(m);
+  const format = lead?.[1] ?? "";
+  const depicts = lead && /\b(?:video|clip|film|movie)s?\b/i.test(lead[0]) && /\b(?:of|showing|that shows|which shows|featuring|in which)\b[\s:,–—-]*$/i.test(lead[0]);
+  const explicitFootage = lead && /\b(?:real|actual|live-action)\b/i.test(format);
+  if ((depicts || explicitFootage) && !EXPLAIN_ASK.test(format) &&
+      !VIDEO_RECIPE_HINTS.some((h) => h.re.test(lead[0]))) return clipAsk(m);
+  if (!hint && !EXPLAIN_ASK.test(formatWords)) return clipAsk(m);
   const recipe: VideoAskRecipe = hint ? hint.recipe : "narrated-explainer";
   // The chart race is the one recipe a sentence cannot supply: POST /jobs wants a
   // table and a source alongside the question. The harness must ask for the
@@ -599,8 +610,8 @@ export function clipSceneFrom(message: string): string {
   // What it is FOR is not what it shows ("a video for my mom's birthday"), and words that still
   // hold the request ("I need to film a video for my class") say nothing about a scene: BeeZilla
   // asks what it should show rather than paying for a guess (DeepSeek's review).
-  if (/^(?:for|to|from)\b/i.test(scene) || /\b(?:videos?|clips?|reels?|movies?|films?)\b/i.test(scene)) return "";
-  return scene.slice(0, 600);
+  if (/^(?:for|to|from)\b/i.test(scene) || (/\b(?:videos?|clips?|reels?|movies?|films?)\b/i.test(scene) && !/\b(?:of|showing|that shows|which shows|featuring|in which)\b[\s:,–—-]*$/i.test(lead?.[0] ?? ""))) return "";
+  return normalizeVideoScene(scene);
 }
 
 /** The start of a request for a clip, up to and including the video noun and its joining word. */
@@ -631,7 +642,7 @@ const VIDEO_SCAFFOLD = [
  * cannot be mistaken for the "about/on" separator.
  */
 export function videoTopicFrom(message: string, recipeRe?: RegExp): string {
-  return videoTopicCore(message, recipeRe) || String(message || "").trim().slice(0, 300);
+  return videoTopicCore(message, recipeRe) || String(message || "").trim();
 }
 
 /** The topic with nothing to fall back on: "" when only the request's own words were there. */
@@ -665,7 +676,7 @@ function videoTopicCore(message: string, recipeRe?: RegExp): string {
   const lead = /^(about|on|of|covering|that explains|explaining)\b\s+(.+)$/i.exec(t);
   if (lead && lead[2]) t = lead[2];
   t = t.replace(/^[\s:–—-]+/, "").replace(/[\s.!?]+$/, "").trim();
-  return t.slice(0, 300);
+  return t;
 }
 
 /**

@@ -27,6 +27,32 @@ export function stripCitationMarkers(text: string): string {
     .trim();
 }
 
+/** Strip internal decision markers without changing unrelated Markdown indentation.
+ * Coalesce only the whitespace around a removed group of markers. */
+export function stripSlotMarkers(text: string): string {
+  const removed = /\[\w+:\s*[^\]]*\](?:[ \t]*\[\w+:\s*[^\]]*\])*/g;
+  const horizontal = (c: string | undefined) => c === " " || c === "\t";
+  const newLine = (c: string | undefined) => c === "\r" || c === "\n";
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const marker of text.matchAll(removed)) {
+    const start = marker.index;
+    const end = start + marker[0].length;
+    let left = start;
+    let right = end;
+    while (left > cursor && horizontal(text[left - 1])) left--;
+    while (right < text.length && horizontal(text[right])) right++;
+    const hasLeft = left > 0 && !newLine(text[left - 1]);
+    const hasRight = right < text.length && !newLine(text[right]);
+    const before = text.slice(left, start);
+    const after = text.slice(end, right);
+    const gap = hasRight ? (hasLeft ? before || after : before) : hasLeft && right < text.length ? after : "";
+    parts.push(text.slice(cursor, left), gap);
+    cursor = right;
+  }
+  return cursor ? parts.join("") + text.slice(cursor) : text;
+}
+
 /**
  * CR-56 follow-up (room 14983) — a count of discrete things is a whole number.
  *
