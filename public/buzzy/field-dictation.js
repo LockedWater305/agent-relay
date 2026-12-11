@@ -196,7 +196,12 @@
   win.addEventListener("pagehide", cancel);
   doc.addEventListener("visibilitychange", function () { if (doc.hidden) cancel(); });
   win.addEventListener("bz:page", function () { cancel(); scan(); });
-  win.BeeZillaFieldDictation = { scan: scan };
+  // An editor that closes or moves owns only the capture inside its own DOM.
+  // It must not stop or consume a recording in another editor.
+  function cancelWithin(root) {
+    if (active && root && root.contains(active.field)) cancel();
+  }
+  win.BeeZillaFieldDictation = { scan: scan, cancelWithin: cancelWithin };
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", function () { scan(); }, { once: true });
   else scan();
 })(window, document);
