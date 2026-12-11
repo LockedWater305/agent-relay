@@ -46,7 +46,7 @@ try {
     "INSERT INTO buzzy_turn_log (user_id,session_id,job_id,artifacts,created_at) VALUES ($1,$2,$3,$4::jsonb,$5)",
     [u,s,j,JSON.stringify(refs.map(url=>({kind,url}))),when.toISOString()]
   );
-  await append("alice", A, "job_a", [doc("actual",1),doc("actual",1,"pdf"),doc("large",1),doc("bound_b",1),doc("other",1),asset(11),asset(12),asset(13),asset(14),asset(15),asset(16),asset(17),asset(18),asset(19)]);
+  await append("alice", A, "job_a", [doc("actual",1),doc("actual",1,"pdf"),doc("large",1),doc("bound_b",1),doc("other",1),asset(11),asset(12),asset(13),asset(14),asset(15),asset(16),asset(17),asset(18),asset(19),asset(22),asset(23),asset(24)]);
   await append("alice", B, "job_b", [doc("bound_b",1)]);
   await append("alice", OTHER, "job_a", [doc("actual",1)]);
   await append("alice", A, "job_a", [asset(20)], "image");
@@ -62,6 +62,9 @@ try {
     [19,"alice",A,"job_a","text/plain",body("x".repeat(size))],
     [20,"alice",A,"job_a","text/plain",body("Wrong stored receipt kind")],
     [21,"alice",A,"job_a","text/plain",body("No recorded receipt")],
+    [22,"alice",A,"job_a","text/plain",body("a" + String.fromCharCode(9, 13, 10) + "b")],
+    [23,"alice",A,"job_a","text/plain",body("a" + String.fromCharCode(0x1b) + "b")],
+    [24,"alice",A,"job_a","text/plain",body("a" + String.fromCharCode(0x7f) + "b")],
   ]) await db.query("INSERT INTO buzzy_assets VALUES ($1,$2,$3,$4,$5,$6)",[id,user,session,job,mime,data]);
 
   await check("signed out; no SQL access", { owner: "", ref: doc("actual",1), status: 401 });
@@ -87,6 +90,9 @@ try {
   await check("asset job does not match receipt job", { ref:asset(16),status:404 });
   await check("asset belongs to another account", { ref:asset(17),status:404 });
   await check("invalid UTF-8 fails closed", { ref:asset(18),status:404 });
+  await check("tabs and newlines remain verbatim in code", { ref:asset(22), text:"a" + String.fromCharCode(9, 13, 10) + "b", mode:"plain" });
+  await check("nonprinting low control bytes are not previewed", { ref:asset(23), status:404 });
+  await check("delete control character is not previewed", { ref:asset(24), status:404 });
   await check("exact 64KiB asset is accepted", { ref:asset(19),text:"x".repeat(size),mode:"plain" });
   await check("a receipt labeled image does not authorize a text preview", { ref:asset(20),status:404 });
   await check("matching account, session and job without the exact receipt are insufficient", { ref:asset(21),status:404 });

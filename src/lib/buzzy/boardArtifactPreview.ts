@@ -70,7 +70,12 @@ export async function ownedBoardArtifactPreview(sql: Sql, userId: string, sessio
   if (row.body === null) return { kind: "too_large" };
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(row.body);
-    if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(text)) return { kind: "unavailable" };
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code === 0x7f || (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d)) {
+        return { kind: "unavailable" };
+      }
+    }
     return { kind: MARKDOWN_MIME.includes(row.mime) ? "markdown" : "plain", text };
   } catch { return { kind: "unavailable" }; }
 }
