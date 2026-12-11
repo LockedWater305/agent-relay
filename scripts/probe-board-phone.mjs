@@ -229,12 +229,17 @@ for (const size of SIZES) {
       const x = w.querySelector(".wb-nwin-x");
       if (!x) return null;
       const xr = x.getBoundingClientRect();
+      const cr = w.closest(".wb-canvas")?.getBoundingClientRect();
       const header = document.querySelector("header.bz-chrome-head") || document.querySelector("#bzChrome")?.closest("header") || document.getElementById("bzChrome");
       const hr = header ? header.getBoundingClientRect() : null;
       const hit = document.elementFromPoint(xr.left + xr.width / 2, xr.top + xr.height / 2);
       const meets = !!hr && xr.left < hr.right && hr.left < xr.right && xr.top < hr.bottom && hr.top < xr.bottom;
       return {
         x: [Math.round(xr.left), Math.round(xr.top), Math.round(xr.width), Math.round(xr.height)],
+        size: [xr.width, xr.height],
+        center: [xr.left + xr.width / 2, xr.top + xr.height / 2],
+        fits: !!cr && xr.left >= Math.max(0, cr.left) - 0.5 && xr.top >= Math.max(0, cr.top) - 0.5 &&
+          xr.right <= Math.min(innerWidth, cr.right) + 0.5 && xr.bottom <= Math.min(innerHeight, cr.bottom) + 0.5,
         header: hr ? [Math.round(hr.left), Math.round(hr.top), Math.round(hr.right), Math.round(hr.bottom)] : null,
         meets, tap: !!hit && (hit === x || x.contains(hit)),
         inline: !!w.closest(".wb-k-browser.wb-browser-open") && !w.closest(".wb-item-screen") && getComputedStyle(w).position === "static",
@@ -242,9 +247,15 @@ for (const size of SIZES) {
     });
     check("the Browser controls open in their own board card", !!win && win.inline, win ? JSON.stringify(win.x) : "no open card");
     check("its X is not under the page header", !!win && !win.meets, win ? `X ${JSON.stringify(win.x)} header ${JSON.stringify(win.header)}` : "");
+    check("the entire X is inside the board and viewport", !!win && win.fits);
     check("a tap at the X lands on the X", !!win && win.tap);
-    check("the X is a 40px target", !!win && win.x[2] >= 40 && win.x[3] >= 40, win ? `${win.x[2]}x${win.x[3]}` : "");
+    check("the X is at least 40px on screen", !!win && win.size.every((edge) => edge >= 40),
+      win ? win.size.map((edge) => edge.toFixed(2)).join("x") : "");
     await shot(page, `${size.label}-03-browser-x`);
+    if (win) {
+      await page.mouse.click(win.center[0], win.center[1]);
+      check("a real center click collapses the inline controls", await page.locator(".wb-nwin-browser").count() === 0);
+    }
     await page.keyboard.press("Escape");
     await page.waitForTimeout(400);
   } else {

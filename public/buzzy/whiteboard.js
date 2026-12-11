@@ -3602,6 +3602,12 @@
       }
       if (sx + w > r.width - m - sw) dx = (r.width - m - sw) - (sx + w);
       if (sx + dx < m + bar.offsetWidth) dx = m + bar.offsetWidth - sx;
+      if (n.classList.contains("wb-browser-open")) {
+        // The open rail can use more than the space left beside a wide inline
+        // Browser card. Don't let the left-edge correction hide its exit.
+        var right = Math.min(r.width, (window.innerWidth || r.right) - r.left) - 12 - sw;
+        if (sx + dx + w > right) dx = right - (sx + w);
+      }
       if (sy + h > bottom) dy = bottom - (sy + h);
       if (sy + dy < top) dy = top - sy;
       if (!dx && !dy) return;
