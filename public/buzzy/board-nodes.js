@@ -264,7 +264,19 @@
         h.addEventListener("pointercancel", up);
       });
     });
+    // Once in an active item the browser uses board-relative coordinates. Keep
+    // its controls below the fixed site header even when the board scrolls under it.
+    function fitBoardChrome() {
+      if (kind !== "browser" || !ctx.host.closest(".wb-item-active")) return;
+      var header = document.querySelector("header.bz-chrome-head");
+      var chrome = header && header.getBoundingClientRect();
+      var board = ctx.host.getBoundingClientRect();
+      var top = chrome && chrome.height && chrome.left < board.right && chrome.right > board.left
+        ? Math.max(0, Math.ceil(chrome.bottom - board.top)) : 0;
+      root.style.setProperty("--wb-browser-chrome-top", top + "px");
+    }
     function fit() {
+      fitBoardChrome();
       var lim = limits(ctx, kind);
       var s = savedSize(kind);
       // On a phone the browser window starts under the page's header, measured: a fixed 64px
@@ -278,7 +290,11 @@
     fit();
     // The screen changed size: keep the window on it.
     window.addEventListener("resize", fit);
-    root.dispose = function () { window.removeEventListener("resize", fit); };
+    if (kind === "browser") window.addEventListener("scroll", fitBoardChrome, { passive: true });
+    root.dispose = function () {
+      window.removeEventListener("resize", fit);
+      if (kind === "browser") window.removeEventListener("scroll", fitBoardChrome);
+    };
     return { root: root, head: head, title: title, body: body, closeBtn: x };
   }
 

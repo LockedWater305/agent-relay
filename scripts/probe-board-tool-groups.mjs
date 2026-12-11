@@ -5,8 +5,8 @@
 // create an image" — and: "They position all 4 images together and they say, okay, I'd like
 // you to make that into one bigger image").
 //
-//   A. the rail: seven group buttons, every one inside the window at 1280×620 (his main zoom),
-//      1366×768 and 1920×1080; on a window too short for one column, two columns
+//   A. the left lip reveals seven group buttons in one column; even on a short window,
+//      scrolling the rail (not the page) brings each one within reach.
 //   B. each group's options: the right names, all on screen; a click elsewhere leaves them open;
 //      Esc, their X, the group's button again and a choice close them; after an option done at
 //      once (Fit everything) the board's letters still work
@@ -144,6 +144,30 @@ const toolOf = () => page.evaluate(() => {
   const c = document.querySelector(".wb-canvas");
   return c.classList.contains("wb-areatool") ? "area" : c.classList.contains("wb-zoomtool") ? "zoom" : c.classList.contains("wb-hand") ? "hand" : "other";
 });
+const revealEdge = async (edge) => {
+  const tray = page.locator(`.wb-edge-tray[data-edge="${edge}"]`);
+  await tray.locator(".wb-edge-tab").hover();
+  await tray.locator(edge === "left" ? ".wb-toolbar" : ".wb-zoom").waitFor({ state: "visible" });
+};
+const pressGroup = async (g) => {
+  await revealEdge("left");
+  await page.locator(`.wb-tool[data-group="${g}"]`).click();
+};
+// Check the button's centre actually receives input. This is stronger than a
+// nonempty rect: a short rail can clip a button that is inside the viewport.
+const allReachable = async () => {
+  const tools = page.locator(".wb-toolbar .wb-tool[data-group]");
+  const count = await tools.count();
+  for (let i = 0; i < count; i++) {
+    const b = tools.nth(i);
+    await b.scrollIntoViewIfNeeded();
+    if (!await b.evaluate(n => {
+      const r = n.getBoundingClientRect();
+      return n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })) return false;
+  }
+  return count === 7;
+};
 const railLabel = (g) => page.locator(`.wb-tool[data-group="${g}"]`).getAttribute("aria-label");
 // Keys go to the board itself (in this probe's own headless browser).
 const onBoard = () => page.locator(".wb-canvas");
@@ -155,6 +179,7 @@ const rail = () => page.evaluate(() => [...document.querySelectorAll(".wb-toolba
   const r = b.getBoundingClientRect();
   return { g: b.getAttribute("data-group"), key: (b.querySelector(".wb-key") || {}).textContent, popup: b.getAttribute("aria-haspopup"), top: r.top, bottom: r.bottom, left: Math.round(r.left), w: r.width };
 }));
+await revealEdge("left");
 let r0 = await rail();
 // Chat and writing comes third, on C (owner, 2026-12-07: "just under that as chat … just have it with C").
 check("seven group buttons: Select, Move the board, Chat and writing, Agent, Draw, Video, Attach", r0.map((b) => b.g).join() === "select,hand,chat,agent,draw,video,upload", r0.map((b) => b.g).join());
@@ -163,10 +188,12 @@ check("each group with more tools says so (a menu); Attach opens its card", r0.e
 for (const [w, h] of [[1280, 620], [1366, 768], [1920, 1080], [1280, 470]]) {
   await page.setViewportSize({ width: w, height: h });
   await page.waitForTimeout(400);
+  await revealEdge("left");
   const rr = await rail();
-  const inside = rr.every((b) => b.top >= 0 && b.bottom <= h + 0.5);
-  check(`at ${w}×${h} every tool is inside the window (the last at ${Math.round(rr[rr.length - 1].bottom)} of ${h})`, inside, JSON.stringify(rr.map((b) => [b.g, Math.round(b.top), Math.round(b.bottom)])));
-  if (h === 470) check("on a window that short the tools go into two columns", new Set(rr.map((b) => b.left)).size === 2, JSON.stringify(rr.map((b) => b.left)));
+  check(`at ${w}×${h} all group buttons are reachable in one column`,
+    new Set(rr.map(b => b.left)).size === 1 && await allReachable(), JSON.stringify(rr.map(b => [b.g, b.left])));
+  if (h >= 768) check("on a full-size display all seven fit at once",
+    await page.locator(".wb-toolbar").evaluate(n => n.scrollHeight <= n.clientHeight + 1));
   if (w === 1280 && h === 620) await shot("02-rail-1280x620");
 }
 // Scrolled down the page, the tools stay in sight.
@@ -174,8 +201,8 @@ await page.setViewportSize({ width: 1280, height: 620 });
 await page.waitForTimeout(300);
 await page.evaluate(() => window.scrollBy(0, 200));
 await page.waitForTimeout(300);
-const rs = await rail();
-check("scrolled down the page, the tools are still all in the window", rs.every((b) => b.top >= 0 && b.bottom <= 620.5), JSON.stringify(rs.map((b) => [b.g, Math.round(b.top), Math.round(b.bottom)])));
+await revealEdge("left");
+check("after scrolling the page, every group remains reachable from the left lip", await allReachable());
 await page.evaluate(() => window.scrollTo(0, 0));
 await page.waitForTimeout(300);
 
@@ -191,7 +218,7 @@ const EXPECT = {
 };
 const NAME = { select: "Select", hand: "Move the board", chat: "Chat and writing", agent: "Agent", draw: "Draw", video: "Video" };
 for (const g of Object.keys(EXPECT)) {
-  await page.locator(`.wb-tool[data-group="${g}"]`).click();
+  await pressGroup(g);
   await page.waitForTimeout(200);
   const names = await page.locator(".wb-fly-item strong").allInnerTexts();
   const box = await page.locator(".wb-fly").boundingBox();
@@ -221,7 +248,7 @@ for (const g of Object.keys(EXPECT)) {
     const xb = await page.locator(".wb-fly-x").boundingBox().catch(() => null);
     check("  its X closes it", !(await flyOpen()), JSON.stringify(xb));
   } else if (g === "chat") {
-    await page.locator(`.wb-tool[data-group="${g}"]`).click();
+    await pressGroup(g);
     await page.waitForTimeout(150);
     check("  pressing the group's button again closes it", !(await flyOpen()));
   } else if (g === "agent") {
@@ -286,7 +313,7 @@ async function drag(from, to, opts = {}) {
   await page.waitForTimeout(250);
 }
 async function pick(group, toolId) {
-  await page.locator(`.wb-tool[data-group="${group}"]`).click();
+  await pressGroup(group);
   await page.waitForTimeout(150);
   await page.locator(`.wb-fly-item[data-tool="${toolId}"]`).click();
   await page.waitForTimeout(150);
@@ -302,7 +329,7 @@ const fn = await noteBox("First note");
 await page.mouse.click(fn.x + fn.w / 2, fn.y + 14);
 await page.waitForTimeout(150);
 const pickedOne = await page.locator(".wb-card.wb-k-note.wb-on").count();
-await page.locator('.wb-tool[data-group="select"]').click();
+await pressGroup("select");
 await page.waitForTimeout(150);
 await page.locator(".wb-fly-item").first().press("Backspace");
 await page.waitForTimeout(200);
@@ -323,6 +350,7 @@ const areaBox = await page.locator(".wb-areasel .wb-areasel-line").boundingBox()
 const overArea = abox && areaBox && abox.x < areaBox.x + areaBox.width - 1 && areaBox.x < abox.x + abox.width - 1 && abox.y < areaBox.y + areaBox.height - 1 && areaBox.y < abox.y + abox.height - 1;
 const beside = abox && areaBox && (abox.x >= areaBox.x + areaBox.width - 1 || abox.x + abox.width <= areaBox.x + 1);
 check("it covers none of the marked area (too tall for above or below it in this window: it goes beside it)", areaBox && !overArea && beside, JSON.stringify({ abox, areaBox }));
+await revealEdge("bottom");
 const zb = await page.locator(".wb-zoom").boundingBox();
 const xb = await page.locator(".wb-areabar-x").boundingBox();
 const overZoom = abox && zb && abox.x < zb.x + zb.width && zb.x < abox.x + abox.width && abox.y < zb.y + zb.height && zb.y < abox.y + abox.height;
@@ -571,11 +599,17 @@ const headCard = await page.evaluate(() => {
 });
 check("Heading (Shift+T) puts a big title on the board", headCard && headCard.size >= 32, JSON.stringify(headCard));
 check("  and the title stands on one line (it was \"Big / titl / e\")", headCard && headCard.h < headCard.lineH * 1.5, JSON.stringify(headCard));
-// The bar for what is selected stays next to it, even on a full board (not nudged far off over
-// other cards, where it is unclear what it belongs to).
+// Saving leaves the heading active, where the board's contextual controls are intentionally
+// folded away. Go back to the board before checking that the visible bar stays by the heading.
+check("  the active heading is visible without the board selection bar",
+  await page.locator(".wb-item-stage .wb-words-heading.wb-on").isVisible() &&
+  !(await page.locator(".wb-selbar").isVisible()));
+await page.getByRole("button", { name: "Back to board", exact: true }).click();
 const barNear = await page.evaluate(() => {
-  const s = document.querySelector(".wb-selbar"), on = [...document.querySelectorAll(".wb-card.wb-on")];
-  if (!s || s.hidden || !on.length) return { shown: false, on: on.length };
+  const s = document.querySelector(".wb-selbar"), on = [...document.querySelectorAll(".wb-world .wb-card.wb-on")];
+  if (!s || s.hidden || !s.getClientRects().length || on.length !== 1 || !on[0].classList.contains("wb-words-heading")) {
+    return { shown: false, on: on.length };
+  }
   const b = s.getBoundingClientRect(), rs = on.map((n) => n.getBoundingClientRect());
   const t = Math.min(...rs.map((r) => r.top)), f = Math.max(...rs.map((r) => r.bottom));
   return { shown: true, on: on.length, gap: Math.round(b.top >= f ? b.top - f : t - b.bottom) };
@@ -682,19 +716,15 @@ check("Show them puts every card in sight, in the middle of what can be seen",
   JSON.stringify({ cards: cb, seen: s, midOff }));
 await shot("15-shown");
 // The board's foot near the window's (as here, at 1280×620): the page's gear is in that corner.
+await revealEdge("bottom");
 const gearClear = await page.evaluate(() => {
   const g = document.getElementById("bzGear"), z = document.querySelector(".wb-zoom");
   if (!g || !z) return { missing: !g ? "gear" : "zoom" };
   const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   const a = g.getBoundingClientRect(), b = z.getBoundingClientRect();
-  // Where the zoom bar would be without stepping aside, to show the two really would meet here.
-  const was = z.style.marginRight;
-  z.style.marginRight = "";
-  const before = meets(a, z.getBoundingClientRect());
-  z.style.marginRight = was;
-  return { shown: a.width > 0 && a.height > 0, before, meet: meets(a, b), gear: [Math.round(a.left), Math.round(a.top), Math.round(a.right), Math.round(a.bottom)], zoom: [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)] };
+  return { shown: a.width > 0 && b.width > 0 && a.height > 0 && b.height > 0, meet: meets(a, b), gear: [Math.round(a.left), Math.round(a.top), Math.round(a.right), Math.round(a.bottom)], zoom: [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)] };
 });
-check("the zoom buttons step clear of the page's settings gear (they would meet in this corner)", gearClear.shown && gearClear.before && gearClear.meet === false, JSON.stringify(gearClear));
+check("the revealed zoom buttons stay clear of the settings gear", gearClear.shown && gearClear.meet === false, JSON.stringify(gearClear));
 await resetTool();
 
 // ── I. the notification question ─────────────────────────────────────────

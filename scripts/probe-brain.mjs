@@ -80,7 +80,14 @@ const check = (name, cond, detail) => {
 const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
 const names = () => page.evaluate(() => [...document.querySelectorAll("#bzAgents .bzag-item[data-agent]")].map((n) => n.getAttribute("aria-label")));
 const press = async (agentName) => {
-  await page.locator(`#bzAgents .bzag-item[data-agent]`).filter({ has: page.locator(".bzag-name", { hasText: new RegExp(`^${agentName}$`) }) }).first().click();
+  const face = page.locator("#bzAgents .bzag-item[data-agent]").filter({ has: page.locator(".bzag-name", { hasText: new RegExp(`^${agentName}$`) }) }).first();
+  // After the first turn the board folds the agent strip behind its Agents tab.
+  if (!(await face.isVisible())) {
+    const tab = page.getByRole("button", { name: "Agents", exact: true });
+    await tab.click();
+    check("the in-board Agents tab opens the agent strip", await tab.getAttribute("aria-expanded") === "true");
+  }
+  await face.click();
 };
 const look = () => page.evaluate(() => {
   const mic = document.querySelector("#micBtn");

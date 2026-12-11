@@ -1,0 +1,18 @@
+/* Only agent reply bodies on the main conversation and connected Chat cards. */
+.bubble.bz-md, .wb-ask-a.bz-md { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.bz-md :is(p, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6, .bz-md-table) { margin: .55em 0; }
+.bz-md > :first-child, .bz-md li > :first-child { margin-top: 0; }
+.bz-md > :last-child, .bz-md li > :last-child { margin-bottom: 0; }
+.bz-md :is(h1, h2, h3, h4, h5, h6) { font-weight: 700; line-height: 1.25; }
+.bz-md h1 { font-size: 1.4em; }
+.bz-md h2 { font-size: 1.26em; }
+.bz-md :is(h3, h4, h5, h6) { font-size: 1.1em; }
+.bz-md :is(ul, ol) { padding-inline-start: 1.55em; }
+.bz-md blockquote { border-inline-start: .2em solid currentColor; padding-inline-start: .75em; }
+.bz-md code { font: .9em ui-monospace, monospace; }
+.bz-md pre { max-width: 100%; overflow-x: auto; padding: .6em; background: rgb(0 0 0 / 25%); border-radius: .4em; }
+.bz-md pre code { white-space: pre; overflow-wrap: normal; word-break: normal; }
+.bz-md-table { max-width: 100%; overflow-x: auto; }
+.bz-md table { border-collapse: collapse; }
+.bz-md :is(th, td) { text-align: start; padding: .25em .5em; border: 1px solid currentColor; }
+.bz-md a { color: inherit; text-decoration: underline; }

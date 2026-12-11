@@ -471,3 +471,56 @@ a.ob-item { text-decoration: none; }
 @keyframes bzDsNudge { 0%, 100% { transform: translate(-50%, 0); } 50% { transform: translate(-50%, -5px); } }
 @media (prefers-reduced-motion: reduce) { .bz-dropstrip.bz-ds-press { animation: none; } }
 
+
+/* Site-wide Agents and Search/places are still reachable in immersive board
+   mode. Only the compact handles take space; the original controls stay live. */
+html.wb-site-peeking.bz-has-agents { padding-left: 0 !important; scroll-padding-left: 0; }
+html.wb-site-peeking #bzAgentsTab,
+html.wb-site-peeking .wb-site-panel:not(.wb-site-revealed),
+html.wb-site-full :is(.wb-site-edge,.wb-site-panel,#bzGear) { display: none !important; }
+.wb-site-edge {
+  position: fixed; z-index: 44; box-sizing: border-box; margin: 0; min-height: 0;
+  padding: 4px 8px !important; border: 1px solid #606875; background: #22272e;
+  color: #eee; font: 600 11px/1.15 system-ui,sans-serif; white-space: nowrap;
+  cursor: pointer; touch-action: manipulation; clip-path: none;
+}
+.wb-site-edge:focus-visible, .wb-site-edge:hover {
+  border-color: var(--ob-yellow); outline: 2px solid var(--ob-yellow); outline-offset: -2px;
+}
+.wb-site-edge[data-for="bzAgents"] {
+  left: 0; top: max(80px, 18dvh); width: 26px; height: 68px; writing-mode: vertical-rl;
+  border-left: 0; border-radius: 0 8px 8px 0;
+}
+.wb-site-edge[data-for="bzBrowse"] {
+  left: 8px; bottom: 0; min-height: 26px; border-bottom: 0; border-radius: 8px 8px 0 0;
+}
+html.wb-site-peeking #bzAgents.wb-site-revealed {
+  left: 26px; top: max(48px, var(--bz-chrome-h, 0px)); bottom: auto; transform: none;
+  max-height: calc(100dvh - max(48px, var(--bz-chrome-h, 0px)) - 8px); width: min(310px, 76vw);
+}
+html.wb-site-peeking #bzAgents .bzag-text { display: flex; align-items: baseline; gap: 5px; }
+html.wb-site-peeking #bzAgents :is(.bzag-name,.bzag-role) { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+html.wb-site-peeking #bzAgents :is(.bzag-more,.bzag-add-text) { display: inline-flex; }
+html.wb-site-peeking #bzAgents :is(.bzag-foot,.bzag-edge,.bzag-close) { display: none; }
+html.wb-site-peeking #bzBrowse.wb-site-revealed {
+  position: fixed; z-index: 44; inset: auto 8px 26px; max-height: min(45dvh, 400px);
+  margin: 0; padding: 8px; overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--ob-slate-edge); border-radius: 12px; background: var(--bz-panel, #14171b);
+  box-shadow: 0 -8px 22px rgba(0,0,0,.32);
+}
+/* The open board deliberately unpins #bzHead. Keep its z-index effective: a
+   static isolated header otherwise paints these fixed controls under page tiles. */
+html.wb-site-peeking .bz-head:has(.ob-board:not(.hidden)) { position: relative; top: auto; }
+/* Reserve the middle for the board's zoom lip even on a 320px phone. */
+@media (max-width: 520px) {
+  .wb-site-edge[data-for="bzBrowse"] { left: 2px; width: 58px; min-width: 0; padding-inline: 3px !important; }
+}
+/* The mobile keyboard ordinarily hides Browse. An explicit reveal must still
+   work while the visual-viewport keyboard hint is set (e.g. phone landscape). */
+html.wb-site-peeking:not(.wb-site-full) #bzBrowse.wb-site-revealed { display: block !important; }
+
+/* When the person deliberately opens Browse, its fixed search panel must be
+   usable above a live card editor. Closing it restores the untouched draft. */
+html.wb-site-peeking #bzHead:has(.wb-item-active:not(.wb-item-maximized) .wb-editor) #bzBrowse.wb-site-revealed {
+  z-index: 49;
+}

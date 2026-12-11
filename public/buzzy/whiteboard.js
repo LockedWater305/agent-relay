@@ -159,6 +159,8 @@
     return n;
   }
   // Orchestration cards (owner, 2026-11-24: orchestrate "on the normal whiteboard").
+  ICONS.maxItem = "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6";
+  ICONS.restoreItem = "M9 3h12v12h-4M3 8h13v13H3z";
   ICONS.start = "M8 5v14l11-7z";
   ICONS.tool = "M14.7 6.3a4 4 0 00-5.2 5.2L3.8 17.2a1.6 1.6 0 002.3 2.3l5.7-5.7a4 4 0 005.2-5.2l-2.4 2.4-2.2-.5-.5-2.2z";
   ICONS.decision = "M12 3l9 9-9 9-9-9z";
@@ -2104,6 +2106,40 @@
   }
 
   // The board on the page now, for BeeZilla's on-screen steps (pilot.js).
+  // Both kinds of board chat use this around a live DOM paint. Talk is newest-turn-first;
+  // board chats are oldest-first. Follow this answer's edge, not the end of the transcript,
+  // and only when the reader was there *before* this chunk changed the layout.
+  function paintReply(answer, paint) {
+    var log = answer && answer.closest(".chat-messages, .wb-ask-log");
+    var card = log && log.closest(".wb-card");
+    if (!card || !log.clientHeight) { paint(); return; }
+    var frame = log.getBoundingClientRect();
+    var scale = frame.height / (log.offsetHeight || 1) || 1;
+    var edge = answer.getBoundingClientRect().bottom;
+    var slack = 8 * scale;
+    var parked = answer.bzReadTop != null && Math.abs(log.scrollTop - answer.bzReadTop) > 2;
+    var focused = document.activeElement;
+    var readingLink = focused && focused.tagName === "A" && log.contains(focused) && focused.closest(".bz-md");
+    var follow = !readingLink && edge >= frame.top && edge <= frame.bottom + slack &&
+      (!parked || Math.abs(edge - frame.bottom) <= slack);
+    var oldHeight = card.offsetHeight;
+    paint();
+    // A saved manual height is a starting point, not a permanent clip on a new answer.
+    // Natural-size cards grow in CSS. Never save or move a card as a side effect of a token.
+    if (card.style.height && !card.closest(".wb-item-stage") && !document.documentElement.hasAttribute("data-bz-rs")) {
+      var cap = parseFloat(getComputedStyle(card).maxHeight);
+      var extra = Math.ceil((answer.getBoundingClientRect().bottom - log.getBoundingClientRect().bottom) / scale);
+      var wanted = Math.min(cap, card.offsetHeight + extra);
+      if (wanted > card.offsetHeight) { card.bzReadHeight = wanted; card.style.height = wanted + "px"; }
+    }
+    if (follow) {
+      var spill = (answer.getBoundingClientRect().bottom - log.getBoundingClientRect().bottom) / scale;
+      if (spill > 0) log.scrollTop += Math.ceil(spill);
+      answer.bzReadTop = log.scrollTop;
+    }
+    if (oldHeight !== card.offsetHeight) card.dispatchEvent(new CustomEvent("bz:reply-grew", { bubbles: true }));
+  }
+
   var mountedBoard = null;
 
   function mount(host, opts) {
@@ -2452,17 +2488,10 @@
       document.addEventListener("keydown", attachEsc);
       toolBtns.upload.classList.add("on");
       toolBtns.upload.setAttribute("aria-expanded", "true");
-      var narrow = window.matchMedia && window.matchMedia("(max-width: 760px)").matches;
-      if (!narrow) {
-        attachBox.style.right = "";
-        attachBox.style.left = ((bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10) + "px";
-        attachBox.style.top = ((bar.offsetTop || 12)) + "px";
-      } else {
-        // On a phone the tools are a row across the top: the card opens under it.
-        attachBox.style.left = "8px";
-        attachBox.style.right = "8px";
-        attachBox.style.top = ((bar.offsetTop || 8) + bar.offsetHeight + 8) + "px";
-      }
+      var gap = railRight() + 8;
+      attachBox.style.left = gap + "px";
+      attachBox.style.right = phone() ? "8px" : "";
+      attachBox.style.top = Math.max(8, seenBody().top + 8) + "px";
       attachPick.focus({ preventScroll: true });
     }
     function closeAttach() {
@@ -2480,13 +2509,13 @@
     function spotFree(x, y, w, h) {
       return !state.cards.some(function (c) {
         var n = nodes[c.id];
-        var cw = n ? n.offsetWidth : 200, ch = n ? n.offsetHeight : 130;
+        var cw = n ? boardFoot(n).offsetWidth : 200, ch = n ? boardFoot(n).offsetHeight : 130;
         return x < c.x + cw + 16 && x + w + 16 > c.x && y < c.y + ch + 16 && y + h + 16 > c.y;
       });
     }
     function attachSpot() {
       var r = canvas.getBoundingClientRect();
-      var left = r.left + (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 16;
+      var left = r.left + railRight() + 16;
       if (!attachBox.hidden) { var a = attachBox.getBoundingClientRect(); if (a.width) left = Math.max(left, a.right + 24); }
       var w = 200 * view.z, h = 130 * view.z;
       for (var sx = left; sx + w < r.right - 16; sx += 110) {
@@ -2650,25 +2679,19 @@
       if (zr && zr.top - br.top < foot) foot = zr.top - br.top;
       return foot;
     }
+    function railRight() {
+      // Keyboard shortcuts work even while the drawer is collapsed.
+      return bar.hidden ? 24 : bar.offsetLeft + bar.offsetWidth;
+    }
     function placeFly() {
       if (fly.hidden || !flyFor) return;
       var btn = toolBtns[flyFor], seen = seenBody(), floor = seenFloor();
-      if (!phone()) {
-        fly.style.right = "";
-        fly.style.left = ((bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10) + "px";
-        fly.style.maxHeight = Math.max(160, floor - seen.top - 16) + "px";
-        fitFly();
-        var top = (bar.offsetTop || 12) + (btn ? btn.offsetTop : 0) - 6;
-        fly.style.top = clamp(top, seen.top + 8, Math.max(seen.top + 8, floor - fly.offsetHeight - 8)) + "px";
-      } else {
-        // On a phone the tools are a row across the top: the list opens under it.
-        var under = (bar.offsetTop || 8) + bar.offsetHeight + 8;
-        fly.style.left = "8px";
-        fly.style.right = "8px";
-        fly.style.top = under + "px";
-        fly.style.maxHeight = Math.max(160, floor - under - 8) + "px";
-        fitFly();
-      }
+      fly.style.left = (railRight() + 8) + "px";
+      fly.style.right = phone() ? "8px" : "";
+      fly.style.maxHeight = Math.max(100, floor - seen.top - 16) + "px";
+      fitFly();
+      var top = btn && !bar.hidden ? btn.getBoundingClientRect().top - body.getBoundingClientRect().top - 6 : seen.top + 8;
+      fly.style.top = clamp(top, seen.top + 8, Math.max(seen.top + 8, floor - fly.offsetHeight - 8)) + "px";
     }
     // Every option in sight, never one hidden below a scroll (at the owner's usual zoom the Agent
     // list ran past the board's edge and End result was out of sight): on a short window the
@@ -2757,6 +2780,7 @@
       return true;
     }
     function doTool(id) {
+      if (itemView && !editor && !pad && !nodesOpen()) leaveItem(false);
       if (id === "fit") { world.classList.add("wb-glide"); fit(); setTimeout(function () { world.classList.remove("wb-glide"); }, 420); return; }
       if (id === "upload") { openAttach(); return; }
       if (id === "videoFile") { videoPicker.click(); return; }
@@ -2769,7 +2793,7 @@
       if (id === "animate") {
         var pics = state.cards.filter(function (c) { return selected[c.id] && kindOf(c) === "image" && safeUrl(c.url); }).sort(byPlace);
         var last = pics[pics.length - 1], ln = last ? nodes[last.id] : null;
-        var spot = last ? freeSpot(last.x + (ln ? ln.offsetWidth : 220) + COL_GAP, last.y, 560, 260) : attachSpot();
+        var spot = last ? freeSpot(last.x + (ln ? boardFoot(ln).offsetWidth : 220) + COL_GAP, last.y, 560, 260) : attachSpot();
         addFrames({ x: spot.x, y: spot.y }, pics);
       }
     }
@@ -2815,7 +2839,9 @@
       if (!N || !N.open) { say("This part is still loading. Try again in a moment."); return; }
       closeEditor();
       closeFly();
+      showItem(c, itemView && itemView.id === c.id && itemView.full);
       N.open(c, nodeCtx);
+      addEditorToggle(body.querySelector(".wb-nwin .wb-nwin-head"), c);
     }
     function closeNodes() { var N = window.BeeZillaBoardNodes; if (N && N.closeAll) N.closeAll(); }
     function nodesOpen() { var N = window.BeeZillaBoardNodes; return !!(N && N.isOpen && N.isOpen()); }
@@ -3099,9 +3125,83 @@
     sideHome.hidden = true;
     sideHome.appendChild(side);
 
-    body.appendChild(bar);
+    // Edge controls take no space until needed. The handle is always there, unlike
+    // an invisible hover hotspot. Keyboard and touch can do everything a mouse can.
+    var edgeCleanups = [];
+    function edgeTray(edge, panel, label, companions) {
+      var tray = el("div", "wb-edge-tray");
+      tray.dataset.edge = edge;
+      var tab = el("button", "wb-edge-tab", label);
+      tab.type = "button";
+      panel.id = "wb-edge-" + edge + "-" + uid();
+      tab.setAttribute("aria-controls", panel.id);
+      var pinned = false, over = false, dismissed = false;
+      function draw() {
+        var childOpen = companions.some(function (n) { return !n.hidden; });
+        // An action (e.g. Fit everything) can return focus from its flyout
+        // after a mouse click. Hiding that focused button drops all board keys.
+        var shown = !dismissed && (pinned || over || childOpen || panel.contains(document.activeElement) || tab.matches(":focus-visible"));
+        panel.hidden = !shown;
+        tab.setAttribute("aria-expanded", String(shown));
+      }
+      function close() {
+        pinned = false;
+        if (panel.contains(document.activeElement)) tab.focus({ preventScroll: true });
+        dismissed = true;
+        draw();
+      }
+      tray.addEventListener("pointerenter", function (e) {
+        if (e.pointerType === "touch") return;
+        over = true; dismissed = false; draw();
+      });
+      tray.addEventListener("pointerleave", function () { over = false; draw(); });
+      tray.addEventListener("focusin", function (e) {
+        if (panel.contains(e.target) || e.target.matches(":focus-visible")) dismissed = false;
+        draw();
+      });
+      tray.addEventListener("focusout", function (e) {
+        // Do not hide the next button mid-Tab, before focusin can fire.
+        if (!tray.contains(e.relatedTarget)) queueMicrotask(draw);
+      });
+      tab.addEventListener("click", function () {
+        if (pinned) close(); else { pinned = true; dismissed = false; draw(); }
+      });
+      tray.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          e.preventDefault(); e.stopPropagation(); close();
+        } else if (e.key === " " || e.key === "Enter") {
+          // The board owns Space for panning. Here it must activate the button.
+          e.stopPropagation();
+        }
+      });
+      function off(e) {
+        if (tray.contains(e.target) || companions.some(function (n) { return n.contains(e.target); })) return;
+        if (pinned) { pinned = false; over = false; dismissed = true; draw(); }
+      }
+      document.addEventListener("pointerdown", off, true);
+      // A menu/attach panel may also have opened from a shortcut. Keep its rail
+      // present for keyboard focus to return to when the menu is dismissed.
+      var watch = new MutationObserver(draw);
+      companions.forEach(function (n) { watch.observe(n, { attributes: true, attributeFilter: ["hidden"] }); });
+      edgeCleanups.push(function () { watch.disconnect(); document.removeEventListener("pointerdown", off, true); });
+      tray.appendChild(tab); tray.appendChild(panel); draw();
+      return tray;
+    }
+    body.appendChild(edgeTray("left", bar, "Board tools", [fly, attachBox]));
     body.appendChild(canvas);
-    body.appendChild(zoom);
+    // A view, not another copy of the card. Its textarea, streamed answer, media and
+    // controls stay live. The board camera and saved card dimensions do not change.
+    var itemStage = el("section", "wb-item-stage");
+    itemStage.hidden = true;
+    itemStage.setAttribute("aria-label", "Active board item");
+    var itemBar = el("div", "wb-item-bar");
+    var maxItem = itemButton("wb-item-max", "Maximize item");
+    var backItem = itemButton("wb-item-back", "Back to board", "Back to board");
+    itemBar.appendChild(maxItem);
+    itemBar.appendChild(backItem);
+    itemStage.appendChild(itemBar);
+    body.appendChild(itemStage);
+    body.appendChild(edgeTray("bottom", zoom, "Zoom and board options", [keyList, hist]));
     body.appendChild(keyList);
     body.appendChild(hist);
     body.appendChild(sell);
@@ -3241,7 +3341,15 @@
     }
 
     // ── Camera ───────────────────────────────────────────────────────────
+    var readZoom;
+    function updateReadRoom() {
+      var room = chatRoom();
+      if (room.r <= room.l || room.b <= room.t) return;
+      var value = room.h + "px";
+      if (root.style.getPropertyValue("--wb-read-room") !== value) root.style.setProperty("--wb-read-room", value);
+    }
     function applyView() {
+      if (readZoom !== view.z) { readZoom = view.z; updateReadRoom(); }
       world.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + view.z + ")";
       canvas.style.setProperty("--wb-z", String(view.z));
       canvas.style.backgroundSize = (24 * view.z) + "px " + (24 * view.z) + "px, auto";
@@ -3293,7 +3401,7 @@
       var seen = seenCanvas();
       return state.cards.some(function (c) {
         var n = nodes[c.id];
-        var w = (n ? n.offsetWidth : 180) * view.z, h = (n ? n.offsetHeight : 120) * view.z;
+        var w = (n ? boardFoot(n).offsetWidth : 180) * view.z, h = (n ? boardFoot(n).offsetHeight : 120) * view.z;
         var x = c.x * view.z + view.x, y = c.y * view.z + view.y;
         return x < r.width && x + w > 0 && y < seen.bottom && y + h > seen.top;
       });
@@ -3358,8 +3466,9 @@
       var open = !!(root.isConnected && r.width && r.height);
       var now = Date.now();
       var sizes = {};
-      state.cards.forEach(function (c) { var n = nodes[c.id]; if (n) sizes[c.id] = { w: n.offsetWidth, h: n.offsetHeight }; });
-      var inside = open && look.on && look.cx >= r.left && look.cx <= r.right && look.cy >= r.top && look.cy <= r.bottom;
+      state.cards.forEach(function (c) { var n = nodes[c.id]; if (n) sizes[c.id] = { w: boardFoot(n).offsetWidth, h: boardFoot(n).offsetHeight }; });
+      var activeSubject = itemView && itemView.id !== CHAT_ID ? itemView.id : null;
+      var inside = !activeSubject && open && look.on && look.cx >= r.left && look.cx <= r.right && look.cy >= r.top && look.cy <= r.bottom;
       return viewOf({
         open: open,
         cards: state.cards,
@@ -3372,7 +3481,7 @@
         held: dragging && dragging.held ? dragging.held : null,
         incoming: dragNow(),
         selected: selected,
-        pointed: !inside && look.pointed ? { id: look.pointed.id, agoMs: now - look.pointed.at } : null,
+        pointed: !activeSubject && !inside && look.pointed ? { id: look.pointed.id, agoMs: now - look.pointed.at } : null,
       });
     }
     // What "this" meant as the person's latest turn started (turnFocus, kept outside any
@@ -3386,7 +3495,7 @@
       var b = null;
       list.forEach(function (c) {
         var n = nodes[c.id];
-        var w = n ? n.offsetWidth : 180, h = n ? n.offsetHeight : 120;
+        var w = n ? boardFoot(n).offsetWidth : 180, h = n ? boardFoot(n).offsetHeight : 120;
         if (!b) b = { x1: c.x, y1: c.y, x2: c.x + w, y2: c.y + h };
         else { b.x1 = Math.min(b.x1, c.x); b.y1 = Math.min(b.y1, c.y); b.x2 = Math.max(b.x2, c.x + w); b.y2 = Math.max(b.y2, c.y + h); }
       });
@@ -3402,17 +3511,10 @@
     function openArea() {
       var r = canvas.getBoundingClientRect();
       var seen = seenCanvas();
-      // The zoom bar sits on the board's bottom edge: room for it only when that edge is on screen.
-      var foot = seen.bottom >= r.height - 1 ? 64 : 16;
-      if (r.width <= 760) {
-        // Phone: the tools are a row along the top, the conversation sits below.
-        var top = Math.max(seen.top, (bar.offsetTop || 8) + (bar.offsetHeight || 40)) + 12;
-        var bottom = Math.min(seen.bottom, r.height - (sideOpen && sideWrap.offsetHeight ? sideWrap.offsetHeight + 70 : 64)) - (foot === 16 ? 12 : 0);
-        return { x: 12, y: top, w: Math.max(120, r.width - 24), h: Math.max(120, bottom - top) };
-      }
-      var left = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 16;
+      var foot = zoom.hidden ? 24 : zoom.offsetHeight + 32;
+      var left = railRight() + 8;
       var right = r.width - (sideOpen && sideWrap.offsetWidth ? sideWrap.offsetWidth + 24 : 16);
-      return { x: left, y: seen.top + 16, w: Math.max(120, right - left), h: Math.max(120, seen.bottom - seen.top - 16 - foot) };
+      return { x: left, y: seen.top + 12, w: Math.max(120, right - left), h: Math.max(120, seen.bottom - seen.top - 12 - foot) };
     }
     function frame(list, maxZ) {
       stopGlide();   // Fit everything and Show them land where they aim, not a glide's rest away
@@ -3440,7 +3542,7 @@
       var r = canvas.getBoundingClientRect();
       if (!n || !r.width) return;
       if (auto && Date.now() - steeredAt < 4000) return;
-      var w = n.offsetWidth * view.z, h = n.offsetHeight * view.z;
+      var w = boardFoot(n).offsetWidth * view.z, h = boardFoot(n).offsetHeight * view.z;
       var sx = c.x * view.z + view.x, sy = c.y * view.z + view.y;
       var m = 30, dx = 0, dy = 0;
       var sw = sideOpen ? (sideWrap.offsetWidth || 0) : 0;
@@ -3458,6 +3560,202 @@
 
     // ── Cards ────────────────────────────────────────────────────────────
     var nodes = {};
+    var itemView = null, itemTimer = 0, autoChat = true;
+    function boardFoot(n) { return itemView && itemView.node === n ? itemView.foot : n; }
+    function itemButton(cls, label, text) {
+      var b = el("button", cls, cls === "wb-item-max" ? "" : text);
+      if (cls === "wb-item-max") b.appendChild(icon("maxItem"));
+      b.type = "button"; b.title = label; b.setAttribute("aria-label", label);
+      return b;
+    }
+    function moveItem(n, parent, before) {
+      // moveBefore keeps media and keyboard focus intact. Restore the focused field
+      // explicitly in browsers that have only the older insertBefore.
+      if (parent.moveBefore && n.isConnected && parent.isConnected) parent.moveBefore(n, before);
+      else {
+        var a = document.activeElement;
+        var field = a && n.contains(a) ? a : null;
+        parent.insertBefore(n, before);
+        if (field && document.activeElement !== field) field.focus({ preventScroll: true });
+      }
+    }
+    // Explicit maximize on the Talk page alone: keep the actual board/composer
+    // mounted (including an active mic). Its host keeps its place on the page.
+    var screenReturn = null, vv = window.visualViewport;
+    function sizeItemScreen() {
+      if (!screenReturn) return;
+      root.style.setProperty("--wb-screen-h", (vv ? vv.height : window.innerHeight) + "px");
+      root.style.setProperty("--wb-screen-y", (vv ? vv.offsetTop : 0) + "px");
+      fitItemStage();
+    }
+    function screenItem(on) {
+      if (host.id !== "obBoard" || !/\/buzzy\/talk(?:\.html)?\/?$/.test(window.location.pathname) || !!screenReturn === on) return;
+      if (on) {
+        screenReturn = { x: window.scrollX, y: window.scrollY };
+        root.classList.add("wb-item-screen");
+        root.setAttribute("role", "dialog"); root.setAttribute("aria-modal", "true");
+        sizeItemScreen();
+        if (vv) { vv.addEventListener("resize", sizeItemScreen); vv.addEventListener("scroll", sizeItemScreen); }
+      } else {
+        if (vv) { vv.removeEventListener("resize", sizeItemScreen); vv.removeEventListener("scroll", sizeItemScreen); }
+        root.classList.remove("wb-item-screen");
+        root.setAttribute("role", "region"); root.removeAttribute("aria-modal");
+        root.style.removeProperty("--wb-screen-h"); root.style.removeProperty("--wb-screen-y");
+        window.scrollTo({ left: screenReturn.x, top: screenReturn.y, behavior: "instant" });
+        screenReturn = null;
+      }
+    }
+    root.addEventListener("keydown", function (e) {
+      if (!screenReturn || e.key !== "Tab" || e.defaultPrevented) return;
+      // Keep Tab off the page behind the board. A real modal opened by an item
+      // still owns its own keys (e.g. the API setup window or browser picker).
+      var scope = e.target.closest('[role="dialog"]') || root;
+      var stops = Array.from(scope.querySelectorAll('button,input,textarea,select,a[href],[tabindex]')).filter(function (n) {
+        return n.tabIndex >= 0 && !n.disabled && !n.closest("[inert]") && n.getClientRects().length && getComputedStyle(n).visibility === "visible";
+      });
+      if (!stops.length) return;
+      var first = stops[0], last = stops[stops.length - 1];
+      if (e.shiftKey && e.target === first) { e.preventDefault(); last.focus({ preventScroll: true }); }
+      if (!e.shiftKey && e.target === last) { e.preventDefault(); first.focus({ preventScroll: true }); }
+    });
+    function fitItemStage() {
+      if (!itemView) return;
+      var seen = seenBody(), br = body.getBoundingClientRect();
+      itemStage.style.top = seen.top + "px";
+      itemStage.style.bottom = Math.max(0, br.height - seen.bottom) + "px";
+      body.style.setProperty("--wb-item-top", itemStage.style.top);
+      body.style.setProperty("--wb-item-bottom", itemStage.style.bottom);
+    }
+    function itemLabel(c) { return c.title || KIND_LABEL[kindOf(c)] || "item"; }
+    function listAreaItems(c) {
+      if (kindOf(c) !== "area") return;
+      var list = el("div", "wb-item-members");
+      list.setAttribute("aria-label", "Items in this area");
+      state.cards.filter(function (member) { return member.id !== c.id && inArea(c, member); })
+        .forEach(function (member) {
+          var b = itemButton("wb-btn", "Open " + itemLabel(member), itemLabel(member));
+          b.addEventListener("click", function () { showItem(member, !!(itemView && itemView.full)); maxItem.focus({ preventScroll: true }); });
+          list.appendChild(b);
+        });
+      if (!list.children.length) list.textContent = "There are no items in this area yet.";
+      itemView.node.appendChild(list);
+    }
+    function showItem(c, full) {
+      clearTimeout(itemTimer);
+      if (!c || !nodes[c.id] || gone) return;
+      var wasNear = itemView && itemView.id === c.id && !itemView.full;
+      if (itemView && itemView.id !== c.id) leaveItem(false);
+      if (!itemView) {
+        var n = nodes[c.id];
+        itemView = { id: c.id, node: n, next: n.nextSibling, full: false, fromNear: false,
+          foot: { offsetWidth: n.offsetWidth, offsetHeight: n.offsetHeight } };
+        itemStage.hidden = false;
+        moveItem(n, itemStage, null);
+        listAreaItems(c);
+      }
+      if (full && !itemView.full) itemView.fromNear = !!wasNear;
+      itemView.full = !!full;
+      autoChat = false;
+      root.classList.add("wb-item-active");
+      root.classList.toggle("wb-item-maximized", !!full);
+      screenItem(!!full);
+      world.inert = !!full;
+      backItem.hidden = !!full;
+      // Whichever way it was opened (Enter on another card's top-left control too),
+      // "this" means the item on screen. Typing into Talk preserves the last work
+      // item as the subject of the next question, rather than selecting the Talk log.
+      if (c.id !== CHAT_ID) {
+        if (!selected[c.id] || Object.keys(selected).length !== 1) select(c.id, false);
+        look.over = null; look.on = false; look.pointed = null;
+      }
+      var label = (full ? "Restore " : "Maximize ") + itemLabel(c);
+      maxItem.replaceChildren(icon(full ? "restoreItem" : "maxItem"));
+      maxItem.title = label; maxItem.setAttribute("aria-label", label);
+      maxItem.setAttribute("aria-pressed", String(!!full));
+      itemStage.setAttribute("aria-label", itemLabel(c));
+      holdWheel(true);
+      fitItemStage();
+      canvas.dispatchEvent(new CustomEvent("wb:item-view", { detail: { id: c.id, mode: full ? "maximized" : "active" } }));
+    }
+    function leaveItem(focus) {
+      clearTimeout(itemTimer);
+      var old = itemView;
+      if (!old) return;
+      itemView = null;
+      autoChat = false;
+      world.inert = false;
+      root.classList.remove("wb-item-active", "wb-item-maximized");
+      screenItem(false);
+      var members = old.node.querySelector(".wb-item-members");
+      if (members) members.remove();
+      moveItem(old.node, world, old.next && old.next.parentNode === world ? old.next : null);
+      itemStage.hidden = true;
+      if (focus && nodes[old.id]) old.node._itemMax.focus({ preventScroll: true });
+      canvas.dispatchEvent(new CustomEvent("wb:item-view", { detail: { id: old.id, mode: "board" } }));
+    }
+    function restoreItem() {
+      if (!itemView) return;
+      if (itemView.full && itemView.fromNear) {
+        showItem(cardById(itemView.id), false);
+        maxItem.focus({ preventScroll: true });
+      } else leaveItem(true);
+    }
+    function addEditorToggle(header, c) {
+      if (!header) return;
+      var b = itemButton("wb-item-max", "Maximize " + itemLabel(c));
+      function paint() {
+        var full = !!(itemView && itemView.full);
+        var label = (full ? "Restore " : "Maximize ") + itemLabel(c);
+        b.title = label; b.setAttribute("aria-label", label);
+        b.setAttribute("aria-pressed", String(full)); b.replaceChildren(icon(full ? "restoreItem" : "maxItem"));
+      }
+      b.addEventListener("click", function () { showItem(c, !itemView || !itemView.full); paint(); });
+      paint();
+      header.insertBefore(b, header.firstChild);
+    }
+    function armItem(c) {
+      clearTimeout(itemTimer);
+      // Let a double-click open the existing editor before the card changes position.
+      itemTimer = setTimeout(function () {
+        if (!gone && !itemView && !pointerBusy && !editor && !pad && !nodesOpen() && nodes[c.id]) showItem(c, false);
+      }, 330);
+    }
+    function maybeShowConversation(c) {
+      if (autoChat && !itemView && !editor && !pad && !nodesOpen() && !pointerBusy && c) showItem(c, false);
+    }
+    maxItem.addEventListener("click", function () {
+      if (!itemView) return;
+      if (itemView.full) restoreItem(); else { showItem(cardById(itemView.id), true); maxItem.focus({ preventScroll: true }); }
+    });
+    backItem.addEventListener("click", function () { leaveItem(true); });
+    // Opening the main Talk box is new intent. Incoming tokens themselves never
+    // reopen an item after the person chose to leave it or moved to other work.
+    function talkIntent(e) {
+      if (editor || pad || nodesOpen() || !e.target.closest || !e.target.closest("textarea, [contenteditable], .talk-btn")) return;
+      if (itemView && itemView.id === CHAT_ID) return; // typing a follow-up must not arm an unseen future reopen
+      if (itemView) leaveItem(false);
+      autoChat = true;
+      maybeShowConversation(cardById(CHAT_ID));
+    }
+    dock.addEventListener("pointerdown", talkIntent);
+    dock.addEventListener("input", talkIntent);
+    // The right-hand strip is the real board. The first wheel or drag there goes
+    // straight through to the original pan/zoom handlers, without a dead click.
+    function boardIntent(e) {
+      clearTimeout(itemTimer);
+      if (!canvas.contains(e.target)) return;
+      autoChat = false;
+      if (itemView && !itemView.full && !editor && !pad && !nodesOpen()) { leaveItem(false); holdWheel(true); }
+    }
+    root.addEventListener("pointerdown", boardIntent, true);
+    root.addEventListener("wheel", boardIntent, { capture: true, passive: true });
+    root.addEventListener("keydown", function (e) {
+      if (!itemView || e.key !== "Escape" || e.defaultPrevented || editor || pad || nodesOpen() ||
+          !fly.hidden || !attachBox.hidden || !hist.hidden || !keyList.hidden || drawing) return;
+      // A dialog/editor or an open menu owns its own Escape, including unsaved fields.
+      if (!itemStage.contains(e.target) && !dock.contains(e.target) && e.target !== canvas) return;
+      e.stopPropagation(); e.preventDefault(); restoreItem();
+    });
     function cardById(id) { for (var i = 0; i < state.cards.length; i++) if (state.cards[i].id === id) return state.cards[i]; return null; }
     function cardByFlow(fid) { for (var i = 0; i < state.cards.length; i++) if (state.cards[i].flow === fid) return state.cards[i]; return null; }
 
@@ -3539,7 +3837,7 @@
       var room = chatRoom();
       if (room.r <= room.l || room.b <= room.t) return;
       sizeChat(c, n);
-      var w = n.offsetWidth * room.z, h = n.offsetHeight * room.z;
+      var w = boardFoot(n).offsetWidth * room.z, h = boardFoot(n).offsetHeight * room.z;
       if (w > room.r - room.l || h > room.b - room.t) return;   // cannot fit at this zoom
       if (steeredAt && Date.now() - steeredAt < 1500) return;   // their fingers, their view
       var sx = c.x * room.z + view.x, sy = c.y * room.z + view.y;
@@ -3563,7 +3861,7 @@
     function sizeChat(c, n) {
       if (!n) return;
       var w = Number(c.w) > 0 ? Math.max(CHAT_MIN_W, Math.round(Number(c.w))) : 360;
-      var h = Number(c.h) > 0 ? Math.max(CHAT_MIN_H, Math.round(Number(c.h))) : 480;
+      var h = Number(c.h) > 0 ? Math.max(CHAT_MIN_H, Math.round(Number(c.h)), n.bzReadHeight || 0) : 0;
       // What is on screen is the limit, not the desk size: on a phone the card has to fit
       // the board, and on a short desk window (1280x800) a 480px card is 54px taller than
       // the canvas that is actually visible (#623). c.w/c.h still hold what the person
@@ -3571,7 +3869,8 @@
       var room = chatRoom();
       if (room.r > room.l) { w = Math.min(w, room.w); h = Math.min(h, room.h); }
       n.style.width = w + "px";
-      n.style.height = h + "px";
+      n.style.height = h ? h + "px" : "";
+      n.style.maxHeight = "";   // resize.js unsets the limit during a drag
       if (n.bzSized) return;
       n.bzSized = true;
       // While it is pulled, the board is busy like it is for any drag: an update from the
@@ -3581,6 +3880,7 @@
       n.addEventListener("bz:resize", function () { drawLinks(); });
       n.addEventListener("bz:resized", function (e) {
         var d = e.detail || {};
+        n.bzReadHeight = 0;
         snapshot();
         if (d.reset) { delete c.w; delete c.h; }
         else { c.w = Math.round(d.w); c.h = Math.round(d.h); c.x = Math.round(d.x); c.y = Math.round(d.y); }
@@ -3617,6 +3917,23 @@
       sizeChat(c, n);
     }
     function fillCard(n, c) {
+      fillCardBody(n, c);
+      // All kinds, including a chat rebuilt while it is streaming, share one control.
+      if (!n._itemMax) {
+        var b = itemButton("wb-item-max", "Maximize " + itemLabel(c));
+        b.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        b.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+        b.addEventListener("click", function (e) {
+          e.stopPropagation();
+          showItem(cardById(c.id), true);
+          maxItem.focus({ preventScroll: true });
+        });
+        n._itemMax = b;
+      }
+      n.appendChild(n._itemMax);
+      if (itemView && itemView.node === n) listAreaItems(c);
+    }
+    function fillCardBody(n, c) {
       if (kindOf(c) === "chat") { fillChat(n, c); return; }
       if (kindOf(c) === "area") { fillArea(n, c); return; }
       if (kindOf(c) === "sketch") { fillSketch(n, c); return; }
@@ -3843,11 +4160,17 @@
       checkLost();
     }
     function rebuild() {
+      var resume = itemView && { id: itemView.id, full: itemView.full, fromNear: itemView.fromNear };
+      leaveItem(false);
       if (side.parentNode !== sideHome) sideHome.appendChild(side);   // never thrown out with a card
       Object.keys(nodes).forEach(function (id) { nodes[id].remove(); });
       nodes = {};
       selected = {};
       state.cards.forEach(renderCard);
+      if (resume && nodes[resume.id]) {
+        showItem(cardById(resume.id), resume.full);
+        itemView.fromNear = resume.fromNear;
+      }
       drawLinks();
       refreshHint();
       paintSelection();
@@ -3859,7 +4182,7 @@
         var yy = y + i * 28;
         var hit = state.cards.some(function (c) {
           var n = nodes[c.id];
-          var cw = n ? n.offsetWidth : 200, ch = n ? n.offsetHeight : 130;
+          var cw = n ? boardFoot(n).offsetWidth : 200, ch = n ? boardFoot(n).offsetHeight : 130;
           return x < c.x + cw + 16 && x + w + 16 > c.x && yy < c.y + ch + 16 && yy + h + 16 > c.y;
         });
         if (!hit) return { x: Math.round(x), y: Math.round(yy) };
@@ -3978,6 +4301,7 @@
     function removeCards(ids) {
       var gone = {};
       ids = ids.filter(function (id) { return id !== CHAT_ID; });
+      if (itemView && ids.indexOf(itemView.id) >= 0) leaveItem(false);
       ids.forEach(function (id) { gone[id] = true; });
       if (drawing && gone[drawing.card.id]) { drawing = null; sketchStrip.hidden = true; }
       state.cards = state.cards.filter(function (c) { return !gone[c.id]; });
@@ -4051,7 +4375,7 @@
       }
       selbar.classList.remove("wb-selbar-phone");
       selbar.style.right = "";
-      var minX = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
+      var minX = railRight() + 10;
       var x = clamp(b.x1 * view.z + view.x + ox, minX, Math.max(minX, br.width - selbar.offsetWidth - 12));
       var y = b.y1 * view.z + view.y + oy - 50;
       // No room above them (cards at the top of what can be seen, as after Fit everything): the
@@ -4072,7 +4396,7 @@
           var n = nodes[c.id];
           if (selected[c.id] || !n || kindOf(c) === "area") return;
           var l = c.x * view.z + view.x + ox, t = c.y * view.z + view.y + oy;
-          var r = l + n.offsetWidth * view.z, foot = t + n.offsetHeight * view.z;
+          var r = l + boardFoot(n).offsetWidth * view.z, foot = t + boardFoot(n).offsetHeight * view.z;
           if (l < sx2 && sx1 < r && t < sy2 && sy1 < foot) return;
           if (l < x + bw && x < r) near.push({ t: t, foot: foot });
         });
@@ -4171,7 +4495,7 @@
       if (!a) return [];
       return state.cards.filter(function (c) {
         if (c.id === CHAT_ID || kindOf(c) === "area") return false;
-        var n = nodes[c.id], w = n ? n.offsetWidth : 180, h = n ? n.offsetHeight : 120;
+        var n = nodes[c.id], w = n ? boardFoot(n).offsetWidth : 180, h = n ? boardFoot(n).offsetHeight : 120;
         return inMark(a, c.x + w / 2, c.y + h / 2);
       });
     }
@@ -4374,7 +4698,7 @@
       var right = (a.x + a.w) * view.z + view.x + (cr.left - br.left);
       var top = a.y * view.z + view.y + (cr.top - br.top);
       var bottom = (a.y + a.h) * view.z + view.y + (cr.top - br.top);
-      var minX = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
+      var minX = railRight() + 10;
       var maxR = br.width - 12;
       // Measured from the left edge: where it sat last time would squeeze its width.
       areaBar.style.left = "0px";
@@ -4494,7 +4818,7 @@
     // A card's edges on the board (not boxOf, further down, which gives x, y, w, h).
     function edgesOf(c) {
       var n = nodes[c.id];
-      return { x1: c.x, y1: c.y, x2: c.x + (n ? n.offsetWidth : 240), y2: c.y + (n ? n.offsetHeight : 240) };
+      return { x1: c.x, y1: c.y, x2: c.x + (n ? boardFoot(n).offsetWidth : 240), y2: c.y + (n ? boardFoot(n).offsetHeight : 240) };
     }
     // The pictures in rows, top to bottom, each row left to right.
     function rowsOf(list) {
@@ -4692,14 +5016,14 @@
     var preview = null;
     function cornerXY(c, corner) {
       var n = nodes[c.id];
-      var w = n ? n.offsetWidth : 180, h = n ? n.offsetHeight : 120;
+      var w = n ? boardFoot(n).offsetWidth : 180, h = n ? boardFoot(n).offsetHeight : 120;
       return { x: c.x + (corner.charAt(1) === "e" ? w : 0), y: c.y + (corner.charAt(0) === "s" ? h : 0) };
     }
     function sidePoint(a, b) {
       // Where a line leaves card a heading for card b: the middle of the facing side.
       var na = nodes[a.id], nb = nodes[b.id];
-      var aw = na ? na.offsetWidth : 180, ah = na ? na.offsetHeight : 120;
-      var bw = nb ? nb.offsetWidth : 180, bh = nb ? nb.offsetHeight : 120;
+      var aw = na ? boardFoot(na).offsetWidth : 180, ah = na ? boardFoot(na).offsetHeight : 120;
+      var bw = nb ? boardFoot(nb).offsetWidth : 180, bh = nb ? boardFoot(nb).offsetHeight : 120;
       var acx = a.x + aw / 2, acy = a.y + ah / 2, bcx = b.x + bw / 2, bcy = b.y + bh / 2;
       if (Math.abs(bcx - acx) * ah >= Math.abs(bcy - acy) * aw) return { x: bcx > acx ? a.x + aw : a.x, y: acy, dir: bcx > acx ? 1 : -1, h: true };
       return { x: acx, y: bcy > acy ? a.y + ah : a.y, dir: bcy > acy ? 1 : -1, h: false };
@@ -4713,7 +5037,12 @@
       return best;
     }
     function wireCard(n, c) {
+      n.addEventListener("click", function (e) {
+        if (itemView || addKey(e) || e.altKey || tool !== "select" || !e.target.closest) return;
+        if (e.target.closest(".wb-ask-in,.wb-ask-log,.wb-chat-body") && !e.target.closest("a,button")) armItem(c);
+      });
       n.addEventListener("pointerdown", function (e) {
+        if (itemView && itemView.node === n) return; // presented content selects text, never drags its world card
         if (e.button !== 0 || spaceDown || tool === "hand" || AREA_TOOLS[tool] || tool === "zoom") return; // the board's: it pans, marks an area or zooms
         if (e.target.closest && (e.target.closest(".wb-rm") || e.target.closest(".bzw") || e.target.closest(".wb-nd-btn") || e.target.closest("a,video,audio"))) return;
         e.stopPropagation();
@@ -4782,6 +5111,7 @@
         var upm = function (ev) {
           n.classList.remove("wb-moving");
           selbar.classList.remove("wb-quiet");
+          if (!moved && !adding && !e.altKey && tool === "select" && Object.keys(selected).length === 1) armItem(c);
           if (moved) {
             // A picture let go on a frame of an animation goes into that frame, and back to its place.
             var slot = ev && orig.length === 1 && kindOf(orig[0].c) === "image" && safeUrl(orig[0].c.url) ? frameSlotAt(ev.clientX, ev.clientY) : null;
@@ -4821,6 +5151,7 @@
         moveDrag.held = { id: c.id, how: "moving it" };
       });
       n.addEventListener("dblclick", function (e) {
+        clearTimeout(itemTimer);
         if (c.id === CHAT_ID) return;
         // A double-click on the dot: a chat about this card, to its right. The dot's presses go
         // to the card (it holds the pointer while a line might be drawn), so it is found by place.
@@ -4829,7 +5160,7 @@
           e.preventDefault();
           var cur = cardById(c.id);
           if (!cur) return;
-          var w0 = kindOf(cur) === "area" ? Number(cur.w) || 200 : n.offsetWidth || 210;
+          var w0 = kindOf(cur) === "area" ? Number(cur.w) || 200 : boardFoot(n).offsetWidth || 210;
           popAsk(cur, freeSpot(cur.x + w0 + 90, cur.y, ASK_W, 220));
           return;
         }
@@ -4843,7 +5174,8 @@
         openEditor(c);
       });
       n.addEventListener("keydown", function (e) {
-        if (c.id === CHAT_ID) return;
+        if (e.target !== n) return;
+        if (c.id === CHAT_ID) { if (e.key === "Enter") { e.preventDefault(); showItem(c, false); maxItem.focus({ preventScroll: true }); } return; }
         if (e.key === "Enter" && !typingInto(e.target)) { e.preventDefault(); openEditor(c); }
       });
       n.addEventListener("focus", function () { if (!selected[c.id]) select(c.id, false); });
@@ -4856,6 +5188,7 @@
       var k = kindOf(c);
       if (NODE_KINDS[k]) { openNode(c); return; }
       if (k === "ask") { focusAsk(c); return; }            // a chat is written in its own box
+      showItem(c, itemView && itemView.id === c.id && itemView.full);
       editor = el("form", "wb-editor");
       editor.setAttribute("role", "dialog");
       var words = k === "note" && (c.style === "text" || c.style === "heading") ? c.style : "";
@@ -4867,6 +5200,7 @@
       x.type = "button";
       h.appendChild(x);
       editor.appendChild(h);
+      addEditorToggle(h, c);
       var t = el("input", "wb-ed-title");
       t.value = c.title || "";
       t.maxLength = 140;
@@ -4928,7 +5262,7 @@
       editor.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); closeEditor(); } });
       body.appendChild(editor);
       var r = nodes[c.id].getBoundingClientRect(), br = body.getBoundingClientRect();
-      var minE = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
+      var minE = railRight() + 10;
       editor.style.left = clamp(r.right - br.left + 12, minE, Math.max(minE, br.width - 340)) + "px";
       editor.style.top = clamp(r.top - br.top, 8, Math.max(8, br.height - 320)) + "px";
       (words === "heading" ? t : words === "text" || c.body ? b : t).focus();
@@ -4975,13 +5309,13 @@
     function portXY(c) {
       var n = nodes[c.id];
       if (kindOf(c) === "area") return { x: c.x + (Number(c.w) || 0), y: c.y + 20 };
-      var w = n ? n.offsetWidth : 210, h = n ? n.offsetHeight : 120;
+      var w = n ? boardFoot(n).offsetWidth : 210, h = n ? boardFoot(n).offsetHeight : 120;
       return { x: c.x + w, y: c.y + Math.min(h / 2, 56) };
     }
     function inXY(c) {
       var n = nodes[c.id];
       if (kindOf(c) === "area") return { x: c.x, y: c.y + 20 };
-      var h = n ? n.offsetHeight : 120;
+      var h = n ? boardFoot(n).offsetHeight : 120;
       return { x: c.x - 3, y: c.y + Math.min(h / 2, 56) };
     }
     function flowCurve(p, q) {
@@ -4993,12 +5327,12 @@
     function goesBack(l, a, b) {
       if (!l.label) return false;
       var na = nodes[a.id], nb = nodes[b.id];
-      return b.x + (nb ? nb.offsetWidth : 210) / 2 < a.x + (na ? na.offsetWidth : 210) / 2;
+      return b.x + (nb ? boardFoot(nb).offsetWidth : 210) / 2 < a.x + (na ? boardFoot(na).offsetWidth : 210) / 2;
     }
     function backCurve(a, b) {
       var p = portXY(a), q = inXY(b);
       var na = nodes[a.id], nb = nodes[b.id];
-      var low = Math.max(a.y + (na ? na.offsetHeight : 120), b.y + (nb ? nb.offsetHeight : 120)) + 46;
+      var low = Math.max(a.y + (na ? boardFoot(na).offsetHeight : 120), b.y + (nb ? boardFoot(nb).offsetHeight : 120)) + 46;
       return "M" + p.x + "," + p.y + " C" + (p.x + 70) + "," + p.y + " " + (p.x + 70) + "," + low + " " + (p.x - 10) + "," + low +
         " L" + (q.x + 10) + "," + low + " C" + (q.x - 70) + "," + low + " " + (q.x - 70) + "," + q.y + " " + q.x + "," + q.y;
     }
@@ -5120,6 +5454,9 @@
     var ASK_W = 300;
     var askDrafts = {};          // card id → what is typed in its box, not asked yet (kept across redraws)
     var askBusy = {};            // card id → { ctl, turn, live } while BeeZilla answers
+    // The latest complete answer belongs to the mounted reader, not board data.
+    // Weak keys cannot carry it to another card, account, restored version or board.
+    var lastFullReply = new WeakMap();
     var freshAsk = null;         // a chat just put down: Esc with nothing typed takes it away again
     var freshAskUndo = null;     // …and the undo step taken as it was made
     // Shift, or Ctrl/⌘ (Miro's "select multiple items"), adds a card to the selection.
@@ -5141,6 +5478,7 @@
       reveal(made);
       clearZoomBar(made);
       select(made.id, false);
+      showItem(made, false);
       focusAsk(made);
       return made;
     }
@@ -5153,7 +5491,7 @@
       // Where the card will be (from the view's numbers: a glide may still be under way on screen).
       var zr = zoom.getBoundingClientRect(), r = canvas.getBoundingClientRect();
       var cl = r.left + c.x * view.z + view.x, ct = r.top + c.y * view.z + view.y;
-      var cr = { left: cl, top: ct, right: cl + n.offsetWidth * view.z, bottom: ct + n.offsetHeight * view.z };
+      var cr = { left: cl, top: ct, right: cl + boardFoot(n).offsetWidth * view.z, bottom: ct + boardFoot(n).offsetHeight * view.z };
       if (!(cr.right > zr.left && cr.left < zr.right && cr.bottom > zr.top && cr.top < zr.bottom)) return;
       var up = cr.bottom - zr.top + 12;
       if (cr.top - up >= Math.max(r.top, 0) + 12) view.y -= up;
@@ -5226,7 +5564,9 @@
     function askTurnEl(x, live) {
       var t = el("div", "wb-ask-turn");
       t.appendChild(el("p", "wb-ask-q", x.q));
-      var a = el("div", "wb-ask-a" + (live && !x.a ? " wb-ask-wait" : ""), x.a || (live ? "Thinking…" : ""));
+      var a = el("div", "wb-ask-a" + (live && !x.a ? " wb-ask-wait" : ""));
+      if (x.a && window.BeeZillaBoardMarkdown) window.BeeZillaBoardMarkdown.render(a, x.a);
+      else a.textContent = x.a || (live ? "Thinking…" : "");
       t.appendChild(a);
       if (x.f && x.f.length) {
         var files = el("div", "wb-ask-files");
@@ -5239,12 +5579,19 @@
       // Typing in its box (a follow-up while the answer arrived): the new box takes the keys.
       var had = document.activeElement && n.contains(document.activeElement) && document.activeElement.classList.contains("wb-ask-in");
       var caret = had ? document.activeElement.selectionStart : 0;
+      var oldLog = n.querySelector(".wb-ask-log");
+      var md = window.BeeZillaBoardMarkdown;
+      var restoreLink = md && md.keepLinkFocus(n);
+      var readTop = oldLog ? oldLog.scrollTop : 0;
+      var atEnd = !restoreLink && (!oldLog || oldLog.scrollHeight - readTop - oldLog.clientHeight <= 8);
+      var reading = oldLog && document.activeElement === oldLog;
       var chat = chatOf(c);
       var busy = askBusy[c.id];
       n.textContent = "";
       n.className = "wb-card wb-k-ask wb-r-ask" + (selected[c.id] ? " wb-on" : "") + (busy ? " wb-s-running" : "");
       n.style.width = (Number(c.w) > 0 ? clamp(Math.round(Number(c.w)), 240, 900) : ASK_W) + "px";
-      n.style.height = Number(c.h) > 0 ? clamp(Math.round(Number(c.h)), 170, 1400) + "px" : "";
+      n.style.height = Number(c.h) > 0 ? Math.max(clamp(Math.round(Number(c.h)), 170, 1400), n.bzReadHeight || 0) + "px" : "";
+      n.style.maxHeight = "";
       var top = el("div", "wb-ctop");
       top.appendChild(icon("chat", "wb-cico"));
       top.appendChild(el("span", "wb-ckind", c.title && c.title !== "Chat" ? c.title : "Chat"));
@@ -5258,7 +5605,13 @@
       log.setAttribute("role", "log");
       log.setAttribute("aria-label", "This chat");
       log.tabIndex = 0;            // its own keys: arrows and Page Up / Down scroll the answers
-      chat.m.forEach(function (x) { log.appendChild(askTurnEl(x, false)); });
+      var full = lastFullReply.get(c);
+      chat.m.forEach(function (x, i) {
+        if (full && i === chat.m.length - 1 && full.session === chat.s && full.q === x.q && full.a.slice(0, CHAT_A_MAX) === x.a) {
+          x = { q: x.q, a: full.a, f: x.f };
+        }
+        log.appendChild(askTurnEl(x, false));
+      });
       if (busy) { busy.live = askTurnEl(busy.turn, true); log.appendChild(busy.live); }
       log.hidden = !chat.m.length && !busy;
       n.appendChild(log);
@@ -5343,7 +5696,11 @@
       n.appendChild(rm);
       n.appendChild(portDot(c));
       n.setAttribute("aria-label", "Chat" + (about.length ? " about " + about.join(", ") : ""));
-      if (busy) requestAnimationFrame(function () { log.scrollTop = log.scrollHeight; });
+      if (oldLog || busy) requestAnimationFrame(function () {
+        if (log.isConnected) log.scrollTop = atEnd ? log.scrollHeight : readTop;
+      });
+      if (reading) log.focus({ preventScroll: true });
+      if (restoreLink) restoreLink();
       if (had) { try { box.focus({ preventScroll: true }); box.setSelectionRange(caret, caret); } catch (_) { /* gone */ } }
       sizeAsk(c, n);
     }
@@ -5362,6 +5719,7 @@
       n.addEventListener("bz:resize", function () { drawLinks(); });
       n.addEventListener("bz:resized", function (e) {
         var d = e.detail || {};
+        n.bzReadHeight = 0;
         snapshot();
         if (d.reset) { delete c.w; delete c.h; }
         else { c.w = Math.round(d.w); c.h = Math.round(d.h); c.x = Math.round(d.x); c.y = Math.round(d.y); }
@@ -5417,6 +5775,7 @@
       if (!text || askBusy[c.id]) return;
       if (!cardById(c.id)) return;
       if (freshAsk === c.id) freshAsk = null;
+      showItem(c, itemView && itemView.id === c.id && itemView.full);
       delete askDrafts[c.id];
       var ctx = askContext(c.id, state.cards, state.links);
       var about = askAbout(c);
@@ -5438,9 +5797,12 @@
       function paintLive() {
         if (!busy.live || !busy.live.isConnected) return;
         var a = busy.live.querySelector(".wb-ask-a");
-        if (a) { a.textContent = turn.a || "Thinking…"; a.classList.toggle("wb-ask-wait", !turn.a); }
-        var log = busy.live.parentNode;
-        if (log && log.scrollHeight - log.scrollTop - log.clientHeight < 80) log.scrollTop = log.scrollHeight;
+        if (a) {
+          a.classList.toggle("wb-ask-wait", !turn.a);
+          if (turn.a && window.BeeZillaBoardMarkdown) {
+            window.BeeZillaBoardMarkdown.queue(a, turn.a, window.BeeZillaWhiteboard && window.BeeZillaWhiteboard.paintReply);
+          } else a.textContent = turn.a || "Thinking…";
+        }
       }
       // When the person had been talking here before but the card lost its conversation (a copy):
       // the exchanges on it go along, so "and the other one?" still makes sense.
@@ -5491,7 +5853,7 @@
           if (!data.length) return;
           var p;
           try { p = JSON.parse(data.join("\n")); } catch (_) { return; }
-          if (ev === "text" && p && typeof p.t === "string") { turn.a = (turn.a + p.t).slice(0, CHAT_A_MAX); paintLive(); }
+          if (ev === "text" && p && typeof p.t === "string") { turn.a += p.t; paintLive(); }
           else if (ev === "done") final = p;
           else if (ev === "error") failed = (p && p.error) || "The answer failed. Try again.";
         }
@@ -5511,7 +5873,7 @@
         return pump();
       }).then(function (result) {
         clearTimeout(timer);
-        turn.a = String((result && result.reply) || turn.a || "").slice(0, CHAT_A_MAX) || "(No words came back.)";
+        turn.a = String((result && result.reply) || turn.a || "") || "(No words came back.)";
         turn.f = askFiles(result);
         finish();
       }, function (err) {
@@ -5528,10 +5890,12 @@
       });
       function finish() {
         delete askBusy[c.id];
+        // The account still stores the same bounded preview; the full session is in History.
+        var preview = { q: turn.q, a: turn.a.slice(0, CHAT_A_MAX), f: turn.f };
         if (gone) {
           // The board was put away while it answered: the answer still goes on the card, in the saved board.
           var kept = chatOf(c);
-          kept.m.push({ q: turn.q, a: turn.a, f: turn.f });
+          kept.m.push(preview);
           kept.m = kept.m.slice(-CHAT_KEEP);
           patchCard(boardId, c.id, { chat: chatText(kept) });
           return;
@@ -5539,15 +5903,17 @@
         var cur = cardById(c.id);
         if (!cur) return;                     // removed while it answered: nothing to put back
         var ch = chatOf(cur);
-        ch.m.push({ q: turn.q, a: turn.a, f: turn.f });
+        ch.m.push(preview);
+        if (turn.a.length > CHAT_A_MAX) lastFullReply.set(cur, { session: ch.s, q: turn.q, a: turn.a });
+        else lastFullReply.delete(cur);
         ch.m = ch.m.slice(-CHAT_KEEP);
         cur.chat = chatText(ch);
         if (nodes[cur.id]) fillCard(nodes[cur.id], cur);
         placeAskFiles(cur, turn.f);
         drawLinks();
         persist();
-        reveal(cur, true);          // the answer in sight (not while the person is moving the board)
-        clearZoomBar(cur, true);
+        // The reply grew in its card. If the person went back to the board or started
+        // work on something else, finishing this answer must not pan the camera away.
         if (turn.failed && !document.hidden) say(turn.a.split("\n").pop().slice(0, 160), 5200);
       }
     }
@@ -5555,7 +5921,7 @@
     function placeAskFiles(c, files) {
       if (!files || !files.length) return;
       var n0 = nodes[c.id];
-      var x = c.x + (n0 ? n0.offsetWidth : ASK_W) + 80;
+      var x = c.x + (n0 ? boardFoot(n0).offsetWidth : ASK_W) + 80;
       var y = c.y;
       files.forEach(function (f) {
         if (state.cards.some(function (k) { return k.url === f.u; })) return;      // already on the board
@@ -6103,7 +6469,7 @@
           if (had) { had.url = url; if (nodes[had.id]) fillCard(nodes[had.id], had); }
           else {
             var n0 = nodes[now.id];
-            var spot = freeSpot(now.x + (n0 ? n0.offsetWidth : 600) + COL_GAP, now.y, 260, 220);
+            var spot = freeSpot(now.x + (n0 ? boardFoot(n0).offsetWidth : 600) + COL_GAP, now.y, 260, 220);
             gifCard = addCard({ kind: "image", title: (now.title && now.title !== "Animation" ? now.title : "Animation") + " (GIF)", url: url, contentType: "image/gif" },
               { x: spot.x, y: spot.y, exact: true }, true);
             if (gifCard) link(now.id, gifCard.id, null, null, true);
@@ -6703,6 +7069,7 @@
     // marker as the pen a new drawing starts with.
     function setTool(t) {
       t = String(t || "select");
+      if (itemView && t !== "select" && !editor && !pad && !nodesOpen()) leaveItem(false);
       if (/^sketch:/.test(t)) { sketchPen = t.slice(7) || "pen"; t = "sketch"; }
       if (!toolInfo[t] && t !== "sketch") t = "select";
       tool = t;
@@ -6881,7 +7248,7 @@
         selected = Object.assign({}, base);
         state.cards.forEach(function (c) {
           var n = nodes[c.id];
-          var cw = n ? n.offsetWidth : 180, ch = n ? n.offsetHeight : 120;
+          var cw = n ? boardFoot(n).offsetWidth : 180, ch = n ? boardFoot(n).offsetHeight : 120;
           // Miro's rule today: a plain drag selects every card the box touches.
           if (kindOf(c) === "area") { if (c.x >= wa.x && c.x + cw <= wb.x && c.y >= wa.y && c.y + ch <= wb.y) selected[c.id] = true; }
           else if (c.x < wb.x && c.x + cw > wa.x && c.y < wb.y && c.y + ch > wa.y) selected[c.id] = true;
@@ -7016,6 +7383,7 @@
     }
     root.addEventListener("wheel", function (e) {
       if (wheelHere || e.ctrlKey || e.metaKey) return;
+      if (itemStage.contains(e.target)) return;
       // Not the board's: its pan and the conversation's own scrolling never see it.
       e.stopPropagation();
       // Where nothing on the board would scroll, the browser scrolls the page as it
@@ -7156,6 +7524,7 @@
     var pastedByKey = 0;          // the cards pasted from the keys (the browser sent no paste event in time)
     var pasteKeyAt = 0;           // the last Ctrl/⌘ + V on the board
     function boardHasKeys(t) {
+      if (itemView && itemStage.contains(t)) return false;
       var a = document.activeElement;
       if (!root.isConnected || typingInto(t) || !a || !body.contains(a) || side.contains(a) || hist.contains(a)) return false;
       return !(a.closest && a.closest(".wb-editor, .wb-node-pop, .wb-fpad, .wb-ask-form, .wb-menu"));
@@ -7321,7 +7690,7 @@
         if (one && one.id !== CHAT_ID) menuItem(kindOf(one) === "ask" ? "Ask in this chat" : "Ask about this", "", function () {
           if (kindOf(one) === "ask") { focusAsk(one); return; }
           var on = nodes[one.id];
-          var ow = kindOf(one) === "area" ? Number(one.w) || 200 : on ? on.offsetWidth : 210;
+          var ow = kindOf(one) === "area" ? Number(one.w) || 200 : on ? boardFoot(on).offsetWidth : 210;
           popAsk(one, freeSpot(one.x + ow + 90, one.y, ASK_W, 220));
         });
         if (one && one.id !== CHAT_ID && kindOf(one) !== "ask") menuItem("Edit", "Enter", function () { openEditor(one); });
@@ -7394,6 +7763,7 @@
 
     // ── Keyboard ─────────────────────────────────────────────────────────
     function onKeyDown(e) {
+      if (itemView && itemStage.contains(e.target)) return;
       if (!root.isConnected || typingInto(e.target)) return;
       // Only while the board itself has focus: never while the Talk bar or the
       // conversation beside it does.
@@ -7659,26 +8029,32 @@
       }
       return null;
     }
-    canvas.addEventListener("dragover", function (e) {
-      if (!acceptable(e)) return;
+    function boardDragOver(e) {
+      if ((itemStage.contains(e.target) && (itemView.full || typingInto(e.target))) || !acceptable(e)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
       root.classList.add("wb-over");
-    });
+    }
+    canvas.addEventListener("dragover", boardDragOver);
+    itemStage.addEventListener("dragover", boardDragOver);
     canvas.addEventListener("dragleave", function (e) {
       if (!canvas.contains(e.relatedTarget)) root.classList.remove("wb-over");
     });
-    canvas.addEventListener("drop", function (e) {
+    function boardDrop(e) {
+      if (itemStage.contains(e.target) && (itemView.full || typingInto(e.target))) return;
       root.classList.remove("wb-over");
       root.classList.remove("wb-target");
       if (!acceptable(e)) return;
       e.preventDefault();
       e.stopPropagation();
+      if (itemStage.contains(e.target)) leaveItem(false);
       var at = toWorld(e.clientX, e.clientY);
       at = { x: at.x - 90, y: at.y - 30 };
       takeDrop(e.dataTransfer, at);
       window.dispatchEvent(new CustomEvent("bz:dropped"));
-    });
+    }
+    canvas.addEventListener("drop", boardDrop);
+    itemStage.addEventListener("drop", boardDrop);
     function dragStarted(e) { if (acceptable(e)) root.classList.add("wb-target"); }
     function dragFinished() { root.classList.remove("wb-target"); root.classList.remove("wb-over"); }
     document.addEventListener("dragstart", dragStarted);
@@ -7812,7 +8188,7 @@
       if (c && c.kind === "browser") { workNode(c, step); return c; }
       if (!c && step.node && /^browser:/.test(fid)) {
         var gparent = cardByFlow(String(step.parent || "agent"));
-        var gat = gparent ? { x: gparent.x + ((nodes[gparent.id] && nodes[gparent.id].offsetWidth) || 200) + COL_GAP, y: gparent.y } : viewCentre();
+        var gat = gparent ? { x: gparent.x + ((nodes[gparent.id] && boardFoot(nodes[gparent.id]).offsetWidth) || 200) + COL_GAP, y: gparent.y } : viewCentre();
         c = addCard({ kind: "browser", title: step.title || "Browser job", node: String(step.node).slice(0, 60000), flow: fid, user: true }, gat, true);
         if (!c) return null;
         c.body = nodeBody(c);
@@ -7840,13 +8216,13 @@
           if (talkCard && at.x < talkCard.x + 360 + 40 && at.x + 240 > talkCard.x) at = { x: talkCard.x + 360 + COL_GAP / 2, y: talkCard.y };
         } else if (parent) {
           var pn = nodes[parent.id];
-          var px = parent.x + (pn ? pn.offsetWidth : 200) + COL_GAP;
+          var px = parent.x + (pn ? boardFoot(pn).offsetWidth : 200) + COL_GAP;
           // Next to the parent, below whatever already hangs in that column.
           var lowest = parent.y;
           state.cards.forEach(function (o) {
             if (o.id === parent.id || Math.abs(o.x - px) > 40) return;
             var hangs = state.links.some(function (l) { return l.from === parent.id && l.to === o.id; });
-            if (hangs) { var on = nodes[o.id]; lowest = Math.max(lowest, o.y + (on ? on.offsetHeight : 120) + 24); }
+            if (hangs) { var on = nodes[o.id]; lowest = Math.max(lowest, o.y + (on ? boardFoot(on).offsetHeight : 120) + 24); }
           });
           at = { x: px, y: lowest };
         } else at = viewCentre();
@@ -8131,7 +8507,7 @@
       var n = nodes[drawing.card.id];
       if (!n) return;
       var r = n.getBoundingClientRect(), br = body.getBoundingClientRect();
-      var minX = (bar.offsetLeft || 12) + (bar.offsetWidth || 52) + 10;
+      var minX = railRight() + 10;
       sketchStrip.style.left = clamp(r.left - br.left, minX, Math.max(minX, br.width - sketchStrip.offsetWidth - 12)) + "px";
       // Above the drawing, else below it, and always where it can be seen whole: it used to
       // sit under the board's top edge, cutting off the top of its buttons and their yellow
@@ -8201,7 +8577,7 @@
           }
           var n0 = nodes[c.id];
           var out = addCard({ title: want ? want.slice(0, 80) : "From your drawing", url: res.j.image.url, contentType: "image/png" },
-            { x: c.x + (n0 ? n0.offsetWidth : SKETCH_W) + COL_GAP, y: c.y }, true);
+            { x: c.x + (n0 ? boardFoot(n0).offsetWidth : SKETCH_W) + COL_GAP, y: c.y }, true);
           if (out) { link(c.id, out.id, null, null, true); drawLinks(); reveal(out); }
           persist();
           return { ok: true, note: "Made it real: the picture is beside your drawing." };
@@ -8523,7 +8899,7 @@
     }
     function boxOf(c) {
       var n = nodes[c.id];
-      return { id: c.id, x: c.x, y: c.y, w: n ? n.offsetWidth : CARD_W, h: n ? n.offsetHeight : CARD_H, kind: kindOf(c) };
+      return { id: c.id, x: c.x, y: c.y, w: n ? boardFoot(n).offsetWidth : CARD_W, h: n ? boardFoot(n).offsetHeight : CARD_H, kind: kindOf(c) };
     }
     function boardBoxes() { return state.cards.filter(function (c) { return kindOf(c) !== "area"; }).map(boxOf); }
     function seenRect() {
@@ -8687,7 +9063,7 @@
             n.classList.add("wb-arrive");
             setTimeout(function () { n.classList.remove("wb-arrive"); }, 700);
             // Now that its real height is known, nothing may sit under it.
-            var spot = O.freeSpotNear(c.x, c.y, n.offsetWidth, n.offsetHeight, boardBoxes(), { has: function (id) { return id === c.id; } });
+            var spot = O.freeSpotNear(c.x, c.y, boardFoot(n).offsetWidth, boardFoot(n).offsetHeight, boardBoxes(), { has: function (id) { return id === c.id; } });
             if (spot.y !== c.y || spot.x !== c.x) { c.x = spot.x; c.y = spot.y; place(c); }
           }
           lightUp([c]);
@@ -8718,7 +9094,7 @@
             var qa = realId(run, o.from), qb = realId(run, o.to);
             if (qa && qb) ahead.push({ from: qa, to: qb, label: o.label || "" });
           });
-          var spot = O.placeInFlow(lost, { w: ln ? ln.offsetWidth : CARD_W, h: ln ? ln.offsetHeight : CARD_H }, others, ahead, { colGap: COL_GAP, rowGap: 40, origin: run.origin });
+          var spot = O.placeInFlow(lost, { w: ln ? boardFoot(ln).offsetWidth : CARD_W, h: ln ? boardFoot(ln).offsetHeight : CARD_H }, others, ahead, { colGap: COL_GAP, rowGap: 40, origin: run.origin });
           glideCards((spot.moves || []).concat(lc ? [{ id: lost, x: spot.x, y: spot.y }] : []));
           if (lc) keepInSight(lc);
         }
@@ -8830,7 +9206,7 @@
         var first = state.links.filter(function (l) { return l.from === p.id && !/^(?:again|back)$/i.test(String(l.label || "")); })[0];
         if (!first || first.to !== id) return;
         var n = nodes[id];
-        var me = { x: c.x, y: p.y, w: n ? n.offsetWidth : CARD_W, h: n ? n.offsetHeight : CARD_H };
+        var me = { x: c.x, y: p.y, w: n ? boardFoot(n).offsetWidth : CARD_W, h: n ? boardFoot(n).offsetHeight : CARD_H };
         var blocked = boardBoxes().some(function (b) {
           return b.id !== id && me.x < b.x + b.w + 24 && me.x + me.w + 24 > b.x && me.y < b.y + b.h + 24 && me.y + me.h + 24 > b.y;
         });
@@ -9243,14 +9619,14 @@
           c = r.cards[0];
           var moving = withAreaContents([c]);
           var n0 = nodes[c.id];
-          var w = n0 ? n0.offsetWidth : 210, h = n0 ? n0.offsetHeight : 130;
+          var w = n0 ? boardFoot(n0).offsetWidth : 210, h = n0 ? boardFoot(n0).offsetHeight : 130;
           var nx = c.x, ny = c.y;
           if (a.to) {
             t = findCards(a.to);
             if (t.cards.length !== 1) return no(notFound(t, a.to));
             t = t.cards[0];
             var nt = nodes[t.id];
-            var tw = nt ? nt.offsetWidth : 210, th = nt ? nt.offsetHeight : 130;
+            var tw = nt ? boardFoot(nt).offsetWidth : 210, th = nt ? boardFoot(nt).offsetHeight : 130;
             if (a.dir === "under") { nx = t.x; ny = t.y + th + 30; }
             else if (a.dir === "above") { nx = t.x; ny = t.y - h - 30; }
             else if (a.dir === "leftof") { nx = t.x - w - 50; ny = t.y; }
@@ -9342,7 +9718,7 @@
             var had = state.cards.filter(function (x) { return x.url === it.url; })[0];
             if (had) { put.push(had); return; }
             var src = it.near ? state.cards.filter(function (x) { return x.url === it.near; })[0] : null;
-            var beside = src ? { x: src.x + (nodes[src.id] ? nodes[src.id].offsetWidth : 200) + 24, y: src.y } : null;
+            var beside = src ? { x: src.x + (nodes[src.id] ? boardFoot(nodes[src.id]).offsetWidth : 200) + 24, y: src.y } : null;
             c = addCard({ title: it.title || "Animation", url: it.url, contentType: it.contentType || "image/gif" }, beside || nextSpot(), true);
             if (c) put.push(c);
           });
@@ -9436,7 +9812,7 @@
     // the rest, and a board that would open with nothing in sight is fitted into view.
     var back = strays(state.cards, function (c) {
       var n = nodes[c.id];
-      return { w: (n && n.offsetWidth) || 240, h: (n && n.offsetHeight) || 150 };
+      return { w: (n && boardFoot(n).offsetWidth) || 240, h: (n && boardFoot(n).offsetHeight) || 150 };
     });
     back.forEach(function (m) { var c = cardById(m.id); if (c) { c.x = m.x; c.y = m.y; place(c); } });
     if (back.length) {
@@ -9459,6 +9835,8 @@
         roomAsk = 0;
         if (!root.isConnected) return;
         fitRail();
+        updateReadRoom();
+        fitItemStage();
         placeFly();
         clearGear();
         positionSelbar();
@@ -9494,21 +9872,18 @@
         positionAreaBar();
       });
     }
+    root.addEventListener("bz:reply-grew", onGrown);
     if (window.ResizeObserver) new ResizeObserver(onRoom).observe(canvas);
     window.addEventListener("resize", onRoom);
     window.addEventListener("scroll", onRoom, true);
-    // The rail always fits the board on screen (owner, 2026-12-05: "the pencil icon cannot be
-    // found because it's too far down… at least the main zoom for me"): it starts below the
-    // top of what is seen, and on a window too short for one column its buttons go into two.
+    // Keep the handles on the visible edges even if the board extends below the
+    // viewport. At short heights this stays one column: scroll for more tools.
     function fitRail() {
-      if (phone()) { bar.style.top = ""; bar.style.removeProperty("--wb-rows"); bar.classList.remove("wb-cols"); return; }
       var seen = seenBody();
-      var top = Math.max(12, Math.round(seen.top + 12));
-      bar.style.top = top + "px";
-      var n = bar.querySelectorAll(".wb-tool").length;
-      var rows = Math.max(2, Math.min(n, Math.floor((seen.bottom - top - 24) / 44)));
-      bar.style.setProperty("--wb-rows", String(rows));
-      bar.classList.toggle("wb-cols", rows < n);
+      var floor = Math.min(body.clientHeight, seen.bottom);
+      body.style.setProperty("--wb-edge-mid", Math.round((seen.top + floor) / 2) + "px");
+      body.style.setProperty("--wb-edge-height", Math.max(64, floor - seen.top - 36) + "px");
+      body.style.setProperty("--wb-edge-floor", Math.max(0, Math.round(body.clientHeight - floor)) + "px");
     }
     fitRail();
 
@@ -9574,7 +9949,9 @@
           if (nb && side.parentNode !== nb) nb.appendChild(side);
           // A reply just landed (voice-stage syncs on every bubble): on a phone board put
           // the card back where it can be read before anyone has to pan for it.
-          keepChatInView(c);
+          if (autoChat && !itemView) keepChatInView(c);
+          else sizeChat(c, nodes[c.id]);
+          maybeShowConversation(c);
           return true;
         }
         var r = canvas.getBoundingClientRect();
@@ -9588,8 +9965,8 @@
         // It was put where you are looking: the board's first-look "fit everything"
         // must not move the view out from under it (the steps follow on its right).
         if (made) state.viewSet = true;
-        if (made && b) reveal(made);
-        if (made) keepChatInView(made);
+        if (made && b && autoChat && !itemView) reveal(made);
+        if (made && autoChat && !itemView) { keepChatInView(made); maybeShowConversation(made); }
         return !!made;
       },
       /** A drop that landed somewhere else (the drop strip): onto a free spot in view. */
@@ -9611,6 +9988,8 @@
       isOpen: function () { return !!root.isConnected; },
       count: function () { return state.cards.length; },
       destroy: function () {
+        leaveItem(false);
+        edgeCleanups.forEach(function (stop) { stop(); });
         closeNodes();
         document.removeEventListener("keydown", onKeyDown);
         document.removeEventListener("keyup", onKeyUp);
@@ -9699,6 +10078,7 @@
   }
 
   window.BeeZillaWhiteboard = {
+    paintReply: paintReply,
     mount: mount,
     /** The board as the owner sees it now (viewOf), on screen or folded away. */
     seeing: function () { return viewNow("now"); },
