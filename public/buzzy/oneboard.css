@@ -518,3 +518,9 @@ html.wb-site-peeking .bz-head:has(.ob-board:not(.hidden)) { position: relative; 
 /* The mobile keyboard ordinarily hides Browse. An explicit reveal must still
    work while the visual-viewport keyboard hint is set (e.g. phone landscape). */
 html.wb-site-peeking:not(.wb-site-full) #bzBrowse.wb-site-revealed { display: block !important; }
+
+/* When the person deliberately opens Browse, its fixed search panel must be
+   usable above a live card editor. Closing it restores the untouched draft. */
+html.wb-site-peeking #bzHead:has(.wb-item-active:not(.wb-item-maximized) .wb-editor) #bzBrowse.wb-site-revealed {
+  z-index: 49;
+}
