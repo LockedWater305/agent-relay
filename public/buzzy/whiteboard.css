@@ -1031,6 +1031,10 @@
   z-index: 18; margin: 0; left: 50%; right: auto; bottom: calc(var(--wb-edge-floor, 0px) + 24px);
   transform: translateX(-50%); max-width: calc(100% - 16px); overflow-x: auto;
 }
+@media (max-width: 640px) and (pointer: fine) {
+  /* Keep Talk's touch-sized minimum from widening this lip over the open toolbar. */
+  .wb-edge-tray[data-edge="left"] .wb-edge-tab { min-width: 0; }
+}
 @media (pointer: coarse) {
   .wb-edge-tray[data-edge="left"] .wb-edge-tab { width: 32px; }
   .wb-edge-tray .wb-toolbar { left: 32px; }
