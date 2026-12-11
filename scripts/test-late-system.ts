@@ -38,6 +38,13 @@ type Msg = { role: string; content: unknown };
 type Seen = { path: string; auth: string; model: string; stream: boolean; roles: string[]; messages: Msg[]; tools: unknown; toolChoice: unknown; modalities: unknown };
 const seen: Seen[] = [];
 const REPLY = "plain answer";
+const PCM_CASES: Record<string, { sent: unknown[]; frames: string[]; bytes: number }> = {
+  "pcm-empty": { sent: [undefined, "", " "], frames: [], bytes: 0 },
+  "pcm-invalid": { sent: ["%%%=", "AQ===", 123], frames: [], bytes: 0 },
+  "pcm-incomplete": { sent: ["AA==", "AAEC"], frames: [], bytes: 0 },
+  "pcm-complete": { sent: ["AQI=", "AwQFBg=="], frames: ["AQI=", "AwQFBg=="], bytes: 6 },
+  "pcm-valid-and-invalid": { sent: ["%%%=", "AQI=", "AA=="], frames: ["AQI="], bytes: 2 },
+};
 const late = (ms: Msg[]) => { let past = false; for (const m of ms) { if (m.role !== "system") past = true; else if (past) return true; } return false; };
 const server = http.createServer((req, res) => {
   let body = "";
@@ -66,6 +73,9 @@ const server = http.createServer((req, res) => {
     if (parsed.stream) {
       res.writeHead(200, { "content-type": "text/event-stream" });
       for (const part of ["plain ", "answer"]) res.write(`data: ${JSON.stringify({ model, choices: [{ index: 0, delta: { content: part } }] })}\n\n`);
+      for (const data of PCM_CASES[model]?.sent ?? []) {
+        res.write(`data: ${JSON.stringify({ model, choices: [{ index: 0, delta: { audio: { data } } }] })}\n\n`);
+      }
       res.write(`data: ${JSON.stringify({ model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
       res.end("data: [DONE]\n\n");
       return;
@@ -263,6 +273,30 @@ const server = http.createServer((req, res) => {
     eq(calls.length, 1);
     eq(calls[0]!.roles, ["system", "user"]);
   });
+
+  console.log("\nComplete streaming PCM frames");
+  for (const [model, fixture] of Object.entries(PCM_CASES)) {
+    await ok(model, async () => {
+      const voice = await import("../src/lib/buzzy/voice");
+      const n = seen.length;
+      let words = "";
+      const chunks: string[] = [];
+      const said = await voice.voiceCompletion(
+        [{ role: "user", content: "Say hello." }],
+        { model, format: "pcm16" },
+        {
+          onText: (delta) => { words += delta; },
+          onAudio: (data, format) => { eq(format, "pcm16"); chunks.push(data); },
+        },
+      );
+      eq(said.text, REPLY, "settled answer");
+      eq(words, REPLY, "one live answer");
+      eq(said.audioBytes, fixture.bytes, "decoded bytes playable by the client");
+      eq(said.ttfaMs === null, fixture.bytes === 0, "time to first real audio");
+      eq(chunks, fixture.frames, "preserve valid frames, in order and unchanged");
+      eq(since(n).length, 1, "the transport does not retry");
+    });
+  }
 
   console.log("\nC. Everyone else");
   await ok("a model that takes the late note is sent exactly what it was sent before", async () => {

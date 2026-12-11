@@ -11,7 +11,8 @@
  *   - the Word file has a Consolas run around the span and no backtick;
  *   - a heading with a code span keeps its mono run and prints once;
  *   - the SAME document's PDF still prints the backticks, because Helvetica is
- *     the only face it has and the pair is the only signal it can give.
+ *     the only face it has and the pair is the only signal it can give;
+ *   - both formats preserve literal operators in code, but remove prose markers.
  *
  * Boots the built server against an in-process stand-in model: no key, no
  * network, no spend.
@@ -32,12 +33,17 @@ const SERVER_ENTRY = join(ROOT, ".output", "server", "index.mjs");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const COMMAND = "npm run build";
+const CODE_LITERALS = ["src/**/test/**/fixture.ts", "2 ** 3 ** 2"];
 const DOC_ARGS = JSON.stringify({
   title: "Build notes",
   sections: [
     {
       heading: "Getting started",
-      paragraphs: [`Run \`${COMMAND}\` before you ship.`, "The config lives in `config/app.yml`."],
+      paragraphs: [
+        `Run \`${COMMAND}\` before you ship.`, "The config lives in `config/app.yml`.",
+        `Find \`${CODE_LITERALS[0]}\` and check **\`${CODE_LITERALS[1]}\`**.`,
+        "This is **actual emphasis** and ordinary text.",
+      ],
     },
     { heading: `Run \`${COMMAND}\` first`, paragraphs: ["Then deploy."] },
   ],
@@ -217,7 +223,8 @@ async function devSignIn(mailLog) {
 
 /** The `<w:r>` that carries `text`, so an assertion can name the run, not the file. */
 function runFor(xml, text) {
-  const m = xml.match(new RegExp(`<w:r>(?:(?!<\\/w:r>).)*${text}(?:(?!<\\/w:r>).)*<\\/w:r>`));
+  const literal = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const m = xml.match(new RegExp(`<w:r>(?:(?!<\\/w:r>).)*${literal}(?:(?!<\\/w:r>).)*<\\/w:r>`));
   return m ? m[0] : "";
 }
 
@@ -276,6 +283,12 @@ try {
     pdfRes.ok && pdfText.includes(`\`${COMMAND}\``),
     `pdf ${pdfRes.status}, pair present: ${pdfText.includes(`\`${COMMAND}\``)}`,
   );
+  for (const literal of CODE_LITERALS) {
+    check(`Word preserves ${literal} in its code run`, /w:ascii="Consolas"/.test(runFor(xml, literal)));
+    check(`PDF preserves ${literal} in backticks`, pdfText.includes("`" + literal + "`"));
+  }
+  check("true prose emphasis still exports without visible markers", [xml, pdfText].every((text) =>
+    text.includes("This is actual emphasis and ordinary text.") && !text.includes("**actual emphasis**")));
 } catch (err) {
   check("the probe ran", false, err.message);
 }

@@ -156,10 +156,19 @@ export async function voiceCompletion(
           handlers.onText?.(delta.content);
         }
         const audio = delta.audio;
-        if (audio?.data) {
-          if (ttfaMs === null) ttfaMs = Date.now() - started;
-          audioBytes += Math.floor((audio.data.length * 3) / 4);
-          handlers.onAudio?.(audio.data, format);
+        const data = audio?.data;
+        if (typeof data === "string" && data) {
+          // Base64 length includes padding; even a single byte used to count
+          // as speech and suppress the same-voice fallback on a text-only turn.
+          let bytes = 0;
+          try { bytes = atob(data).length; } catch { /* Ignore unreadable audio, not the text. */ }
+          // Each PCM16 chunk must contain whole samples. Keep valid chunks
+          // unchanged and independent so playback can still start immediately.
+          if (bytes && (format !== "pcm16" || bytes % 2 === 0)) {
+            if (ttfaMs === null) ttfaMs = Date.now() - started;
+            audioBytes += bytes;
+            handlers.onAudio?.(data, format);
+          }
         }
         if (audio?.transcript) {
           transcript += audio.transcript;

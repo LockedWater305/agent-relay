@@ -511,6 +511,10 @@
     return /^\/api\/buzzy\/(?:assets\/\d{1,15}|documents\/[a-z0-9_-]{1,90})(?:[?#][^\s"'<>]*)?$/i.test(s) ||
       /^https:\/\/[^\s"'<>]+$/i.test(s) ? s.slice(0, 2048) : "";
   }
+  function artifactRef(u) {
+    var s = typeof u === "string" ? u : "";
+    return /^\/api\/buzzy\/(?:documents\/doc_[A-Za-z0-9_-]{1,100}\?format=(?:md|pdf|docx)&version=[1-9][0-9]{0,8}|assets\/[1-9][0-9]{0,14})$/.test(s) ? s : "";
+  }
   function resultUrl(u) {
     return safeUrl(u) || (/^\/buzzy\/(?:library|sketch)\?job=[a-z0-9_-]{1,100}$/i.test(String(u || "")) ? String(u) : "");
   }
@@ -3999,6 +4003,8 @@
       if (itemView && itemView.node === n) listAreaItems(c);
     }
     function fillCardBody(n, c) {
+      var ref = !c.state && (kindOf(c) === "document" || kindOf(c) === "pdf") ? artifactRef(c.artifactRef) : "";
+      if (n._artifactView && n._artifactView.ref !== ref) releaseArtifactPreview(n);
       if (n._modelView && (kindOf(c) !== "model" || c.url !== n._modelView.url || !paintableModel(c))) releaseModelView(n);
       if (kindOf(c) === "chat") { fillChat(n, c); return; }
       if (kindOf(c) === "area") { fillArea(n, c); return; }
@@ -4083,6 +4089,7 @@
           openResult.href = href; openResult.target = "_blank"; openResult.rel = "noopener";
           openResult.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
           n.appendChild(openResult);
+          if (ref && SESSION_ID.test(boardId)) mountArtifactPreview(n, ref);
         }
       }
       if (NODE_KINDS[k]) paintNode(n, c);
@@ -4233,7 +4240,7 @@
       leaveItem(false);
       closeInlineNode(body);
       if (side.parentNode !== sideHome) sideHome.appendChild(side);   // never thrown out with a card
-      Object.keys(nodes).forEach(function (id) { releaseModelView(nodes[id]); nodes[id].remove(); });
+      Object.keys(nodes).forEach(function (id) { releaseModelView(nodes[id]); releaseArtifactPreview(nodes[id]); nodes[id].remove(); });
       nodes = {};
       selected = {};
       state.cards.forEach(renderCard);
@@ -4383,6 +4390,84 @@
         persist();
       });
     }
+    // An owned turn receipt may show a bounded, read-only preview. Never retain
+    // content in board state, use a remote URL, or turn it into an executable view.
+    function releaseArtifactPreview(n) {
+      var view = n._artifactView;
+      if (!view) return;
+      n._artifactView = null;
+      if (view.observe) view.observe.disconnect();
+      view.abort.abort();
+    }
+    function readArtifactBody(response) {
+      var kind = response.headers.get("X-BZ-Board-Preview");
+      if (!response.ok || response.redirected || (kind !== "markdown" && kind !== "plain") ||
+          !/^text\/plain(?:;|$)/i.test(response.headers.get("content-type") || "") || !response.body) {
+        if (response.body) response.body.cancel().catch(function () {});
+        throw new Error(response.status === 413 ? "Use the original to read this larger file." : "Preview unavailable. You can still open the original.");
+      }
+      var reader = response.body.getReader(), decoder = new TextDecoder("utf-8", { fatal: true });
+      var total = 0, text = "";
+      function next() {
+        return reader.read().then(function (item) {
+          if (item.done) return { text: text + decoder.decode(), kind: kind };
+          total += item.value.byteLength;
+          if (total > 65536) {
+            reader.cancel().catch(function () {});
+            throw new Error("Use the original to read this larger file.");
+          }
+          text += decoder.decode(item.value, { stream: true });
+          return next();
+        });
+      }
+      return next();
+    }
+    function mountArtifactPreview(n, ref) {
+      var existing = n._artifactView;
+      if (existing) { n.appendChild(existing.slot); return; }
+      var slot = el("div", "wb-artifact-preview");
+      var status = el("p", "wb-artifact-status", "Loading a read-only preview…");
+      status.setAttribute("role", "status");
+      slot.appendChild(status); n.appendChild(slot);
+      var v = n._artifactView = { ref: ref, slot: slot, observe: null, abort: new AbortController(), begun: false };
+      var valid = function () { return !gone && n.isConnected && n._artifactView === v && !v.abort.signal.aborted && root.contains(n); };
+      function start() {
+        if (!valid() || v.begun) return;
+        v.begun = true;
+        if (v.observe) v.observe.disconnect();
+        fetch("/api/buzzy/sessions/" + boardId + "/artifact-preview?file=" + encodeURIComponent(ref), {
+          credentials: "same-origin", redirect: "error", cache: "no-store", signal: v.abort.signal,
+        }).then(readArtifactBody).then(function (data) {
+          if (!valid()) return;
+          var area = el("div", "wb-artifact-reading");
+          area.tabIndex = 0;
+          area.setAttribute("role", "region");
+          area.setAttribute("aria-label", "Read-only file preview");
+          if (data.kind === "markdown" && window.BeeZillaBoardMarkdown) {
+            window.BeeZillaBoardMarkdown.render(area, data.text, false); // words and formatting, no new links
+          } else {
+            var plain = el("pre", "", data.text); // textContent only, even if a file resembles HTML
+            area.appendChild(plain);
+          }
+          slot.replaceChildren(el("div", "wb-artifact-status", "Read-only text preview"), area);
+          onGrown();
+        }).catch(function (err) {
+          if (!valid()) return;
+          status.textContent = err && err.message === "Use the original to read this larger file." ?
+            err.message : "Preview unavailable. You can still open the original.";
+          onGrown();
+        });
+      }
+      slot.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+      slot.addEventListener("dblclick", function (e) { e.stopPropagation(); });
+      slot.addEventListener("wheel", function (e) { if (!e.metaKey && !e.ctrlKey) e.stopPropagation(); }, { passive: true });
+      if (window.IntersectionObserver) {
+        v.observe = new IntersectionObserver(function (entries) {
+          if (entries.some(function (entry) { return entry.isIntersecting; })) start();
+        });
+        v.observe.observe(slot);
+      } else requestAnimationFrame(start);
+    }
     // ── Paint changes on a 3D model (testers, 2026-11-24) ─────────────────────
     // The painter is loaded the first time it is needed. What it makes goes back on the
     // board: the changed model beside the original (kept), a note per painted colour with what
@@ -4517,6 +4602,13 @@
       return made;
     }
 
+    function keepArtifactRef(card, from) {
+      var ref = artifactRef(from && from.artifactRef);
+      if (!ref || card.artifactRef || (kindOf(card) !== "document" && kindOf(card) !== "pdf")) return false;
+      card.artifactRef = ref; // The first pinned receipt is immutable on this card.
+      return true;
+    }
+
     function addCard(card, at, noUndo) {
       if (state.cards.length >= MAX_CARDS) { say("The board is full — remove a few cards first."); return null; }
       if (!noUndo) snapshot();
@@ -4533,6 +4625,7 @@
         x: 0, y: 0,
       };
       if (card.flow) c.flow = String(card.flow);
+      keepArtifactRef(c, card);
       if (card.state) c.state = card.state;
       if (card.user) c.user = true;
       if (card.region === "red" || card.region === "blue") c.region = card.region;     // the brush a note came from
@@ -4560,7 +4653,7 @@
       if (drawing && gone[drawing.card.id]) { drawing = null; sketchStrip.hidden = true; }
       state.cards = state.cards.filter(function (c) { return !gone[c.id]; });
       state.links = state.links.filter(function (l) { return !gone[l.from] && !gone[l.to]; });
-      ids.forEach(function (id) { outputMoves.delete(id); if (nodes[id]) { closeInlineNode(nodes[id]); releaseModelView(nodes[id]); nodes[id].remove(); delete nodes[id]; } delete selected[id]; });
+      ids.forEach(function (id) { outputMoves.delete(id); if (nodes[id]) { closeInlineNode(nodes[id]); releaseModelView(nodes[id]); releaseArtifactPreview(nodes[id]); nodes[id].remove(); delete nodes[id]; } delete selected[id]; });
       state.cards.forEach(function (c) { if ((c.id === CHAT_ID || c.kind === "ask") && nodes[c.id]) fitStackedReader(c, nodes[c.id]); });
       selectedLink = null;
       drawLinks();
@@ -5835,8 +5928,9 @@
     }
     function fillAsk(n, c) {
       // Typing in its box (a follow-up while the answer arrived): the new box takes the keys.
-      var had = document.activeElement && n.contains(document.activeElement) && document.activeElement.classList.contains("wb-ask-in");
-      var caret = had ? document.activeElement.selectionStart : 0;
+      var active = document.activeElement;
+      var selection = active && n.contains(active) && active.classList.contains("wb-ask-in")
+        ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
       var oldLog = n.querySelector(".wb-ask-log");
       var md = window.BeeZillaBoardMarkdown;
       var restoreLink = md && md.keepLinkFocus(n);
@@ -5959,7 +6053,9 @@
       });
       if (reading) log.focus({ preventScroll: true });
       if (restoreLink) restoreLink();
-      if (had) { try { box.focus({ preventScroll: true }); box.setSelectionRange(caret, caret); } catch (_) { /* gone */ } }
+      if (selection) {
+        try { box.focus({ preventScroll: true }); box.setSelectionRange(selection[0], selection[1], selection[2]); } catch (_) { /* gone */ }
+      }
       sizeAsk(c, n);
     }
     // A chat can be made bigger or smaller from its bottom edge and corners (resize.js; the
@@ -8467,11 +8563,19 @@
       var c = cardByFlow(fid);
       var isOutput = step.kind === "output";
       var readyOutput = isOutput && step.state === "done" && !!resultUrl(step.url);
-      if (isOutput && c && !c.state && c.url) return c;
+      if (isOutput && c && !c.state && c.url) {
+        // The ready stream can arrive before the completed turn is logged.
+        // Only the final envelope carries the new preview reference.
+        if (step.state === "done" && keepArtifactRef(c, step)) { fillCard(nodes[c.id], c); persist(); }
+        return c;
+      }
       if (isOutput && c && c.state === "failed" && step.state === "failed" && c.err === step.detail) return c;
       if (readyOutput && !c) {
         var already = sameOutput(step.url);
-        if (already) return already; // SSE, JSON and async pollers can all report the same file
+        if (already) {
+          if (keepArtifactRef(already, step)) { fillCard(nodes[already.id], already); persist(); }
+          return already; // SSE, JSON and async pollers can all report the same file
+        }
       }
       // A browser job BeeZilla was asked for in words: it is a globe on the board, like any other.
       if (c && c.kind === "browser") { workNode(c, step); return c; }
@@ -8524,7 +8628,7 @@
         } else at = viewCentre();
         c = addCard({
           kind: kind, title: step.title || KIND_LABEL[kind], body: step.detail || "",
-          url: step.url || "", contentType: step.contentType || "", flow: fid,
+          url: step.url || "", contentType: step.contentType || "", flow: fid, artifactRef: step.artifactRef,
           exact: !!source,
           state: step.state === "done" ? "" : (step.state || ""), taskId: step.taskId,
         }, at, true);
@@ -8552,6 +8656,7 @@
         if (step.state) c.state = step.state === "done" ? "" : step.state;
         if (step.state === "failed") c.err = step.detail || c.err || "";
         if (step.kind === "output" && step.url) c.kind = kindOf({ title: c.title, url: c.url, contentType: c.contentType });
+        if (step.state === "done") keepArtifactRef(c, step);
         fillCard(nodes[c.id], c);
         drawLinks();
         if (isOutput && step.state !== "running") {
@@ -10458,7 +10563,7 @@
         clearTimeout(outputTimer);
         outputMoves.clear();
         edgeCleanups.forEach(function (stop) { stop(); });
-        Object.keys(nodes).forEach(function (id) { releaseModelView(nodes[id]); });
+        Object.keys(nodes).forEach(function (id) { releaseModelView(nodes[id]); releaseArtifactPreview(nodes[id]); });
         closeNodes();
         document.removeEventListener("keydown", onKeyDown);
         document.removeEventListener("keyup", onKeyUp);

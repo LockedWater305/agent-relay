@@ -90,7 +90,7 @@ import { claimsDelivery, withoutDeliveryClaims, deliveryDisclaimer } from "./del
 import { compactHistory, normalizeToolResult, estimateTokens, conversationWindowFor, contextState, CONTEXT_COMPACT_AT, CONTEXT_TOOL_OVERHEAD_TOKENS, BOARD_VIEW_BUDGET_CHARS, type ContextState } from "./context";
 import { boardViewBlock, boardViewFocusNote, pointedPicture, type BoardView } from "./boardView";
 import { sanitizeReplyText, leaksJargon } from "./sanitizer";
-import { stripCitationMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer } from "./replyGuards";
+import { stripCitationMarkers, stripSlotMarkers, nameTheSource, stripUnreadCitations, rewriteUnverifiedLiveFigures, urlsIn, wholeCountAnswer } from "./replyGuards";
 import { markJobStarted } from "./jobLifecycle";
 import { costOf } from "./pricing";
 import { withoutPlaceholderExamples } from "./placeholderText";
@@ -262,16 +262,6 @@ function extractSlotsFromReply(
     }
   }
   return updated;
-}
-
-/** Strip decision markers from the user-visible reply (they fill the
- *  Decisions Made box, never the chat bubble) — dogfood B1. */
-function stripSlotMarkers(text: string): string {
-  return text
-    .replace(/\[\w+:\s*[^\]]*\]/g, "")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
 }
 
 // ── Discovery extraction (structural, model-independent) ────────────────
@@ -5170,6 +5160,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
     // BZ-F015: materialize the actual produced text as a durable document
     // with immutable versions — never reconstruct it later from the brief.
     let materializedId: string | null = null;
+    let materializedVersion: number | null = null;
     try {
       // The rendered document when there is one; the reply only when the turn
       // produced no artifact at all.
@@ -5179,6 +5170,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         creator: userId,
       });
       materializedId = mat && mat.id ? String(mat.id) : null;
+      materializedVersion = mat && Number.isSafeInteger(mat.version) && mat.version > 0 ? mat.version : null;
     } catch (derr) {
       console.error("[buzzy/documents] materialize failed:", derr instanceof Error ? derr.message : derr);
     }
@@ -5204,7 +5196,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         contentType: renderedDoc?.contentType ?? "text/markdown",
         bytes: renderedDoc?.bytesB64 ? Math.round((renderedDoc.bytesB64.length * 3) / 4) : null,
         documentId: docId,
-        downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}`,
+        downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}${materializedVersion === null ? "" : "&version=" + materializedVersion}`,
         libraryUrl: `/buzzy/library?job=${encodeURIComponent(recordId)}`,
       };
       req.onFlow?.({

@@ -73,6 +73,7 @@ import { readChatBody, ChatBodyTooLarge } from "./chatBody";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getModels, chatCompletion } from "./llm";
 import { getSql, type Sql } from "@/lib/db";
+import { boardArtifactPreviewResponse } from "./boardArtifactPreview";
 import { honchoAvailable } from "./honcho";
 import { getModeReply as getPrivacyModeReply, setMode as setPrivacyMode } from "./openBoards";
 import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph, listGraphRevisions, loadGraphRevision, deleteGraph } from "./graphs";
@@ -6141,6 +6142,13 @@ export default defineEventHandler(async (event) => {
       due: due.map((j) => ({ ...j, href: `/buzzy/talk?job=${j.id}` })),
       note: "Everything here is real state — drafts waiting on you, documents ready for review, and due dates you set. Nothing is generated to fill the page.",
     };
+  }
+
+  // A board may read a bounded text copy only for a file this exact owned turn delivered.
+  const artifactPreviewSession = path.match(/^\/api\/buzzy\/sessions\/(sess_[A-Za-z0-9_-]{6,40})\/artifact-preview$/);
+  if (method === "GET" && artifactPreviewSession) {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    return boardArtifactPreviewResponse(user?.id, getSql, artifactPreviewSession[1]!, queryValue(fullPath, "file"));
   }
 
   // ── GET /api/buzzy/sessions/:id/log — a session's real log ───────────

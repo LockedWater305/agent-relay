@@ -1430,3 +1430,14 @@ html:has(#obBoard > .wb-item-screen) { overflow: hidden; }
 #bzHead:has(#obBoard > .wb-item-screen) { z-index: 950; }
 html:has(#obBoard > .wb-item-screen) :is(.bz-dropstrip,.bz-totop) { visibility: hidden; }
 .wb-item-max .wb-ico { display: block; width: 18px; height: 18px; margin: auto; }
+
+
+/* Small, scrollable excerpts on cards; the maximized card can use its height. */
+.wb-artifact-preview { width: 100%; min-width: 0; color: var(--ob-text); font-size: .86rem; }
+.wb-artifact-status { color: var(--ob-muted); margin: 5px 0; }
+.wb-artifact-reading {
+  max-height: 145px; overflow: auto; overscroll-behavior: contain; user-select: text;
+  border: 1px solid var(--ob-card-edge); border-radius: 8px; padding: 8px; overflow-wrap: anywhere;
+}
+.wb-artifact-reading pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wb-item-stage > .wb-card .wb-artifact-reading { max-height: none; }
