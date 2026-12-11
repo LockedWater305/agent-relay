@@ -88,6 +88,12 @@
    leaves it: this one window is fixed to the screen (board-nodes.js keeps it from the top
    of the board's work area down). */
 .wb-nwin-browser { position: fixed; right: 12px; bottom: 12px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); }
+/* The active item's insets are measured from the board body, not the viewport. */
+.wb-item-active .wb-body > .wb-nwin-browser { position: absolute; }
+/* In the near-full view the page can still scroll underneath its fixed header. */
+.wb-item-active:not(.wb-item-screen) .wb-body > .wb-nwin-browser {
+  top: max(var(--wb-item-top, 0px), var(--wb-browser-chrome-top, 0px)) !important;
+}
 /* Resize: the left edge, the top edge and the top-left corner (the window is held to the
    bottom-right corner). */
 .wb-rs { position: absolute; z-index: 2; touch-action: none; }

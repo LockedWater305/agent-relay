@@ -371,9 +371,29 @@ async function exerciseTouch(width, height) {
   await coverEdges(page,true);
   const id=await page.evaluate(()=>window.BeeZillaWhiteboard.current().addCard({kind:'note',title:'Touch target',body:'Tap to focus',user:true}).id);
   const target=page.locator('.wb-card[data-id="'+id+'"]');
-  await target.tap(); await ensureFirstNear(page,'.wb-card[data-id="'+id+'"]'); await coverSiteEdges(page,true); await shot(page,'immersive-touch-'+width+'x'+height);
-  const button=page.locator(stage+' .wb-item-bar .wb-item-max'); await button.tap(); await page.locator(max).waitFor(); await verifyViewportMax(page);
-  await button.tap(); await page.locator(max).waitFor({state:'hidden'});
+  // Open the edit view explicitly, rather than letting Chromium's synthesized
+  // tap/double-click decide which of two overlapping toolbars the test gets.
+  await target.focus(); await target.press('Enter');
+  const editor=page.getByRole('dialog',{name:'Edit Note'});
+  const text=editor.getByRole('textbox',{name:'Text',exact:true});
+  const draft='Still editing; keep this draft through full screen.';
+  await text.fill(draft);
+  await ensureFirstNear(page,'.wb-card[data-id="'+id+'"]');
+  await coverSiteEdges(page,true); await shot(page,'immersive-touch-'+width+'x'+height);
+  await editor.getByRole('button',{name:'Maximize Touch target',exact:true}).tap();
+  await page.locator(max).waitFor(); await verifyViewportMax(page);
+  const background=page.locator(stage+' .wb-item-bar .wb-item-max');
+  assert(await background.evaluate(n=>{
+    const r=n.getBoundingClientRect();
+    if(!r.width||!r.height||getComputedStyle(n).visibility==='hidden') return true;
+    return !n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  }), 'The editor left the background reader control hittable in full screen');
+  assert.equal(await text.inputValue(),draft);
+  await editor.getByRole('button',{name:'Restore Touch target',exact:true}).tap();
+  await page.locator(max).waitFor({state:'hidden'});
+  assert.equal(await text.inputValue(),draft,'Restoring the editor replaced the draft');
+  await editor.getByRole('button',{name:'Close',exact:true}).tap();
+  await editor.waitFor({state:'hidden'});
   await page.locator(stage+' .wb-item-back').tap(); await page.locator(near).waitFor({state:'hidden'});
   assert.equal(await page.locator('.wb-card[data-id="'+id+'"]').count(),1);
   record('TOUCH',{width,height,device:'emulated Chromium',tabsMaxRestore:true}); await ctx.close();

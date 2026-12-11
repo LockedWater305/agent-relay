@@ -223,7 +223,7 @@ for (const size of SIZES) {
       return null;
     });
     if (spot) { await page.mouse.click(spot[0], spot[1]); await page.waitForTimeout(900); }
-    const win = await page.evaluate(() => {
+    const browserX = () => page.evaluate(() => {
       const w = document.querySelector(".wb-nwin-browser");
       if (!w) return null;
       const x = w.querySelector(".wb-nwin-x");
@@ -237,13 +237,29 @@ for (const size of SIZES) {
         x: [Math.round(xr.left), Math.round(xr.top), Math.round(xr.width), Math.round(xr.height)],
         header: hr ? [Math.round(hr.left), Math.round(hr.top), Math.round(hr.right), Math.round(hr.bottom)] : null,
         meets, tap: !!hit && (hit === x || x.contains(hit)),
+        boardTop: w.parentElement.getBoundingClientRect().top, scrollY: window.scrollY,
       };
     });
+    const win = await browserX();
     check("the Browser skill window opens", !!win, win ? JSON.stringify(win.x) : "no window");
     check("its X is not under the page header", !!win && !win.meets, win ? `X ${JSON.stringify(win.x)} header ${JSON.stringify(win.header)}` : "");
     check("a tap at the X lands on the X", !!win && win.tap);
     check("the X is a 40px target", !!win && win.x[2] >= 40 && win.x[3] >= 40, win ? `${win.x[2]}x${win.x[3]}` : "");
     await shot(page, `${size.label}-03-browser-x`);
+    if (win) {
+      await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), win.scrollY + win.boardTop + 35);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const scrolled = await browserX();
+      check("the X stays tappable when the visible board scrolls under the header",
+        !!scrolled?.header && scrolled.scrollY > win.scrollY && scrolled.boardTop < scrolled.header[3] &&
+        scrolled.x[1] >= scrolled.header[3] && scrolled.tap, JSON.stringify(scrolled));
+      if (scrolled?.tap) {
+        const [x, y, width, height] = scrolled.x;
+        await page.mouse.click(x + width / 2, y + height / 2);
+      }
+      check("a tap at the center closes the Browser window", !!scrolled?.tap && !(await page.locator(".wb-nwin-browser").isVisible()));
+      await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), win.scrollY);
+    }
     await page.keyboard.press("Escape");
     await page.waitForTimeout(400);
   } else {
