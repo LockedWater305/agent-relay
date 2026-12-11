@@ -599,11 +599,17 @@ const headCard = await page.evaluate(() => {
 });
 check("Heading (Shift+T) puts a big title on the board", headCard && headCard.size >= 32, JSON.stringify(headCard));
 check("  and the title stands on one line (it was \"Big / titl / e\")", headCard && headCard.h < headCard.lineH * 1.5, JSON.stringify(headCard));
-// The bar for what is selected stays next to it, even on a full board (not nudged far off over
-// other cards, where it is unclear what it belongs to).
+// Saving leaves the heading active, where the board's contextual controls are intentionally
+// folded away. Go back to the board before checking that the visible bar stays by the heading.
+check("  the active heading is visible without the board selection bar",
+  await page.locator(".wb-item-stage .wb-words-heading.wb-on").isVisible() &&
+  !(await page.locator(".wb-selbar").isVisible()));
+await page.getByRole("button", { name: "Back to board", exact: true }).click();
 const barNear = await page.evaluate(() => {
-  const s = document.querySelector(".wb-selbar"), on = [...document.querySelectorAll(".wb-card.wb-on")];
-  if (!s || s.hidden || !on.length) return { shown: false, on: on.length };
+  const s = document.querySelector(".wb-selbar"), on = [...document.querySelectorAll(".wb-world .wb-card.wb-on")];
+  if (!s || s.hidden || !s.getClientRects().length || on.length !== 1 || !on[0].classList.contains("wb-words-heading")) {
+    return { shown: false, on: on.length };
+  }
   const b = s.getBoundingClientRect(), rs = on.map((n) => n.getBoundingClientRect());
   const t = Math.min(...rs.map((r) => r.top)), f = Math.max(...rs.map((r) => r.bottom));
   return { shown: true, on: on.length, gap: Math.round(b.top >= f ? b.top - f : t - b.bottom) };
