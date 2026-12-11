@@ -147,6 +147,9 @@ jobs:
           BZ_PROBE_SECTION: narrow-pointer
         run: node scripts/probe-board-immersive.mjs
 
+      - name: Probe — one-way dictation on Board Note fields
+        run: node scripts/probe-board-note-dictation.mjs
+
       # The Sketch tool fixes (#410) shipped 396 pixel-level checks in
       # scripts/probe-sketch-tools.mjs and wired the file to nothing: it passed or
       # failed only when a person ran it, so a Sketch regression could reach live QA

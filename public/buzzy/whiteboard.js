@@ -3606,6 +3606,12 @@
       }
       if (sx + w > r.width - m - sw) dx = (r.width - m - sw) - (sx + w);
       if (sx + dx < m + bar.offsetWidth) dx = m + bar.offsetWidth - sx;
+      if (n.classList.contains("wb-browser-open")) {
+        // The open rail can use more than the space left beside a wide inline
+        // Browser card. Don't let the left-edge correction hide its exit.
+        var right = Math.min(r.width, (window.innerWidth || r.right) - r.left) - 12 - sw;
+        if (sx + dx + w > right) dx = right - (sx + w);
+      }
       if (sy + h > bottom) dy = bottom - (sy + h);
       if (sy + dy < top) dy = top - sy;
       if (!dx && !dy) return;
@@ -3739,6 +3745,7 @@
     }
     function leaveItem(focus) {
       clearTimeout(itemTimer);
+      cancelEditorDictation();   // includes folding/unmounting the board; don't commit a draft here
       var old = itemView;
       if (!old) return;
       readingIntent++;
@@ -5543,6 +5550,7 @@
       editor = el("form", "wb-editor");
       editor.setAttribute("role", "dialog");
       var words = k === "note" && (c.style === "text" || c.style === "heading") ? c.style : "";
+      var noteFields = k === "note" && !words;
       var label = words === "heading" ? "Heading" : words === "text" ? "Text" : (KIND_LABEL[k] || "card");
       editor.setAttribute("aria-label", "Edit " + label);
       var h = el("div", "wb-ed-head");
@@ -5577,17 +5585,22 @@
       var go = el("button", "wb-selbtn wb-primary", "Save");
       go.type = "submit";
       row.appendChild(go);
-      // Speak: what you say goes into the field you were in (owner, 2026-11-20).
-      var lastField = words === "heading" ? t : words === "text" || c.body || k === "sketch" || k === "skill" || k === "note" || k === "person" || k === "agent" ? b : t;
-      t.addEventListener("focus", function () { lastField = t; });
-      b.addEventListener("focus", function () { lastField = b; });
-      var speak = el("button", "wb-selbtn wb-ed-speak");
-      speak.type = "button";
-      speak.appendChild(icon("mic"));
-      speak.appendChild(el("span", null, "Speak"));
-      speak.title = "Say it instead of typing: your words go into the box you were in";
-      speak.addEventListener("click", function () { dictateInto(lastField, speak); lastField.focus(); });
-      row.appendChild(speak);
+      if (noteFields) {
+        t.setAttribute("data-bz-dictate", "Note title");
+        b.setAttribute("data-bz-dictate", "Note text");
+      } else {
+        // Speak: what you say goes into the field you were in (owner, 2026-11-20).
+        var lastField = words === "heading" ? t : words === "text" || c.body || k === "sketch" || k === "skill" || k === "note" || k === "person" || k === "agent" ? b : t;
+        t.addEventListener("focus", function () { lastField = t; });
+        b.addEventListener("focus", function () { lastField = b; });
+        var speak = el("button", "wb-selbtn wb-ed-speak");
+        speak.type = "button";
+        speak.appendChild(icon("mic"));
+        speak.appendChild(el("span", null, "Speak"));
+        speak.title = "Say it instead of typing: your words go into the box you were in";
+        speak.addEventListener("click", function () { dictateInto(lastField, speak); lastField.focus(); });
+        row.appendChild(speak);
+      }
       row.appendChild(el("span", "wb-ed-note", "BeeZilla follows your edits from your next message."));
       editor.appendChild(row);
       editor._commit = function () {
@@ -5612,15 +5625,23 @@
       x.addEventListener("click", function () { closeEditor(); if (nodes[c.id]) nodes[c.id].focus({ preventScroll: true }); });
       editor.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); closeEditor(); } });
       body.appendChild(editor);
+      if (noteFields && window.BeeZillaFieldDictation) window.BeeZillaFieldDictation.scan(editor);
       var r = nodes[c.id].getBoundingClientRect(), br = body.getBoundingClientRect();
       var minE = railRight() + 10;
       editor.style.left = clamp(r.right - br.left + 12, minE, Math.max(minE, br.width - 340)) + "px";
       editor.style.top = clamp(r.top - br.top, 8, Math.max(8, br.height - 320)) + "px";
       (words === "heading" ? t : words === "text" || c.body ? b : t).focus();
     }
+    function cancelEditorDictation() {
+      if (editor && window.BeeZillaFieldDictation) window.BeeZillaFieldDictation.cancelWithin(editor);
+    }
     function closeEditor(keepId) {
       stopDictation();
-      if (editor) { if (editor._commit) editor._commit(); editor.remove(); editor = null; }
+      if (editor) {
+        cancelEditorDictation();
+        if (editor._commit) editor._commit();
+        editor.remove(); editor = null;
+      }
       // A step made by letting go of a line on empty board, then left blank: gone again
       // (unless it is the card whose editor is opening now).
       if (keepId && keepId === blankStep) return;

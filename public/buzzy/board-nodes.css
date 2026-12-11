@@ -96,6 +96,20 @@
 .wb-world .wb-nwin-inline .wb-nwin-head { padding-left: 36px; }
 .wb-nwin-inline .wb-nwin-head { flex: none; }
 .wb-nwin-inline .wb-nwin-x { display: inline-grid; place-items: center; flex: none; padding: 0; }
+/* A Browser card lives inside a scaled world; its exit still needs a full
+   screen-pixel target and a centered, legible X. Leave unscaled panels alone. */
+.wb-world .wb-nwin-browser .wb-nwin-x {
+  --wb-browser-exit-size: max(var(--wb-browser-exit-base, 40px), calc(41px / var(--wb-z, 1)));
+  width: var(--wb-browser-exit-size); height: var(--wb-browser-exit-size);
+  min-width: var(--wb-browser-exit-size); min-height: var(--wb-browser-exit-size);
+}
+.wb-world .wb-nwin-browser .wb-nwin-x > .wb-ico {
+  width: max(16px, calc(16px / var(--wb-z, 1)));
+  height: max(16px, calc(16px / var(--wb-z, 1)));
+}
+@media (max-width: 760px) {
+  .wb-world .wb-nwin-browser .wb-nwin-x { --wb-browser-exit-base: 48px; }
+}
 .wb-nwin-inline .wb-nwin-body { position: relative; flex: 1 1 0; gap: 8px; overscroll-behavior: contain; }
 .wb-item-stage > .wb-node-open { overflow: hidden; border-radius: 0; }
 
