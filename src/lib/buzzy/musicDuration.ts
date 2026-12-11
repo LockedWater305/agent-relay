@@ -8,27 +8,31 @@ const WORDS: Record<string, number> = {
 const number = "(?:\\d+(?:\\.\\d+)?|half(?:\\s+a)?|a[n]?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
 const minute = `${number}[\\s-]+(?:minutes?|mins?)`;
 const middleHalf = `${number}[\\s-]+and[\\s-]+a[\\s-]+half[\\s-]+(?:minutes?|mins?)`;
-const second = `${number}[\\s-]+(?:seconds?|secs?)`;
+const second = `(?:${number}[\\s-]+(?:seconds?|secs?)|\\d+(?:\\.\\d+)?\\s?s)`;
 const span = `(?:${middleHalf}|${minute}(?:[\\s,-]+(?:and\\s+)?${second}|\\s+and\\s+a\\s+half)?|${second}|[0-9]{1,2}:[0-5][0-9])`;
 const short = "preview|clip|sample|teaser|jingle|loop|sting|sound effect";
-const work = `music (?:preview|clip|sample|loop)|song|track|soundtrack|lullaby|tune|ballad|anthem|hymn|score|music|instrumental|soundscape|${short}`;
+const work = `piece of music|music (?:preview|clip|sample|loop)|song|track|soundtrack|lullaby|tune|ballad|anthem|hymn|score|music|instrumental|soundscape|${short}`;
 const section = /\b(?:intro(?:duction)?|outro|verse|chorus|bridge|section|pause|transition|interlude|silence|fade)(?:'s)?\s*$/i;
-const total = new RegExp(`\\b(?:total(?:\\s+(?:duration|length|runtime))?|overall(?:\\s+(?:duration|length|runtime))?|duration|length|runtime)\\s*(?::|=|is\\s+|of\\s+|should\\s+be\\s+)?\\s*(${span})\\b`, "gi");
+const total = new RegExp(`\\b(?:total(?:\\s+(?:duration|length|runtime))?|overall(?:\\s+(?:duration|length|runtime))?|duration|length|runtime)\\s*(?::|=|is\\s+|of\\s+|should\\s+be\\s+)?\\s*(${span})\\b(?![\\s-]+(?:each|apiece|per|for[\\s-]+each)\\b)`, "gi");
 const adjective = new RegExp(`\\b(${span})\\b[\\s-]+((?:[a-z]+[\\s-]+){0,4}?)(${work})\\b`, "gi");
-const afterWork = new RegExp(`\\b(?:${work}|it)(?:\\s*,\\s*|\\s+)(?:(?:that\\s+)?(?:should\\s+)?(?:lasts?|runs?|be)\\s+)?(?:for\\s+)?(?:about\\s+|around\\s+)?(${span})\\b(?![:0-9]|[\\s-]+(?:of|intro|outro|verse|chorus|bridge|section|into)\\b)`, "gi");
-const lengthSentence = new RegExp(`(?:^|[.!?]\\s+|[\\n;]\\s*)(?:about\\s+|around\\s+)?(${span})(?:\\s+long)?\\s*(?:[.!?]|$)`, "i");
+const afterWork = new RegExp(`\\b(?:${work}|it)(?:['’]s\\s+|(?:\\s*,\\s*|\\s+)(?:(?:(?:that|which)\\s+)?(?:should\\s+)?(?:lasts?|runs?|be|is)\\s+|that['’]s\\s+)?)(?:for\\s+)?(?:about\\s+|around\\s+|exactly\\s+)?(${span})\\b(?![:0-9]|[\\s-]+(?:of|intro|outro|verse|chorus|bridge|section|into|each|apiece|per|for[\\s-]+each)\\b)`, "gi");
+const lengthSentence = new RegExp(`(?:^|[.!?]\\s+|[\\n;]\\s*)(?:about\\s+|around\\s+|exactly\\s+)?(${span})(?:\\s+long)?\\s*(?:[.!?]|$)`, "i");
 const subordinate = new RegExp(`\\b(?:${work})\\b[^.!?\\n]{0,90}\\b(?:with|including|featuring|containing|followed by)\\b[^.!?\\n]{0,145}$`, "i");
 const shortWork = new RegExp(`\\b(?:${short})\\b`, "i");
+// Lengths attached to a reference track describe that example, not the new track.
+const referenceCue = /\b(?:inspired by|based on|similar to|compared (?:with|to)|in the style of|(?:sounds?|feels?|music|song|track|piece) like|(?:the|my|your|our|their|this|that|its)\s+(?:existing|reference|previous|earlier|old|source|uploaded|example))\b[^.!?,;\n]{0,75}$/i;
+const referenceModifier = /\b(?:existing|reference|previous|earlier|old|source|uploaded|example)\b/i;
+const referenceBefore = (text: string, at: number) => referenceCue.test(text.slice(Math.max(0, at - 150), at));
 
 function parseSpan(span: string): number {
   const clock = /^(\d+):([0-5]\d)$/.exec(span);
   if (clock) return Number(clock[1]) * 60 + Number(clock[2]);
   const middle = /^(.+?)[\s-]+and[\s-]+a[\s-]+half[\s-]+(?:minutes?|mins?)$/i.exec(span);
   if (middle) return ((WORDS[middle[1]!.toLowerCase()] ?? Number(middle[1])) + 0.5) * 60;
-  const matches = span.matchAll(new RegExp(`(${number})[\\s-]+(minutes?|mins?|seconds?|secs?)\\b`, "gi"));
+  const matches = span.matchAll(new RegExp(`(${number})(?:[\\s-]+(minutes?|mins?|seconds?|secs?)|\\s?s)\\b`, "gi"));
   let seconds = 0;
   for (const [, count, unit] of matches) {
-    seconds += (WORDS[count!.toLowerCase().split(/\s+/)[0]!] ?? Number(count)) * (unit!.toLowerCase().startsWith("m") ? 60 : 1);
+    seconds += (WORDS[count!.toLowerCase().split(/\s+/)[0]!] ?? Number(count)) * (unit?.toLowerCase().startsWith("m") ? 60 : 1);
   }
   if (/\band a half$/i.test(span)) seconds += 30;
   return seconds;
@@ -40,16 +44,18 @@ export function musicRequestSeconds(prompt: string, setting?: unknown): number {
   if (typeof setting === "number" && Number.isFinite(setting) && setting > 0) return clamp(setting);
   const text = prompt.slice(0, 4100).replace(/[‐‑–—]/g, "-");
   for (const m of text.matchAll(total)) {
-    if (!section.test(text.slice(Math.max(0, m.index! - 28), m.index))) return clamp(parseSpan(m[1]!));
+    if (!referenceBefore(text, m.index!) && !section.test(text.slice(Math.max(0, m.index! - 28), m.index))) return clamp(parseSpan(m[1]!));
   }
   for (const m of text.matchAll(adjective)) {
-    if (subordinate.test(text.slice(Math.max(0, m.index! - 125), m.index))) continue;
+    if (referenceBefore(text, m.index!) || referenceModifier.test(m[2]!) || subordinate.test(text.slice(Math.max(0, m.index! - 125), m.index))) continue;
     // E.g. “the 3-second intro to the song” is not the total; “30 seconds of music” is.
-    if (!/\b(?:intro(?:duction)?|outro|verse|chorus|bridge|section|pause|transition|interlude|silence|fade|of|with|to|into|from|before|after)\b/i.test(m[2]!.replace(/^of[\s-]+/i, ""))) {
+    if (!/\b(?:intro(?:duction)?|outro|verse|chorus|bridge|section|pause|transition|interlude|silence|fade|of|with|to|into|from|before|after|each|apiece|per)\b/i.test(m[2]!.replace(/^of[\s-]+/i, ""))) {
       return clamp(parseSpan(m[1]!));
     }
   }
-  for (const m of text.matchAll(afterWork)) return clamp(parseSpan(m[1]!));
+  for (const m of text.matchAll(afterWork)) {
+    if (!referenceBefore(text, m.index!)) return clamp(parseSpan(m[1]!));
+  }
   const separate = lengthSentence.exec(text);
   if (separate) return clamp(parseSpan(separate[1]!));
   // A full song with a jingle somewhere in it is still a song. A requested
