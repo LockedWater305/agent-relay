@@ -24,7 +24,7 @@
  */
 import { chatCompletionFull, type FullCompletion } from "./llm";
 import { cleanSteps, plain, tidy, type BrowserStep } from "./boardNodes";
-import { siteOf, sitesIn, type ActOutcome, type AgentAction, type BrowserSession, type PageView, type RunBy, type RunResult } from "./remoteBrowser";
+import { personOnly, siteOf, sitesIn, type ActOutcome, type AgentAction, type BrowserSession, type PageView, type RunBy, type RunResult } from "./remoteBrowser";
 import { sizeWords } from "./browserFiles";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
@@ -82,7 +82,7 @@ const SYSTEM = [
   "Never:",
   "- type a password, a card number or a one-time code, or sign in for the person. If the page needs them signed in, call ask with: \"Sign in to <site> in BeeZilla's browser, then ask again.\"",
   "- pay, buy, subscribe, upgrade, start a trial, add a card, or change or delete the account: call ask instead.",
-  "- make a new account or accept the terms of one, unless the JOB says to.",
+  "- start sign-up, create a new account or accept its terms; if the job cannot proceed without this, stop and tell the person why.",
   "If you are stuck after a few tries, call ask and say plainly what is in the way.",
 ].join("\n");
 
@@ -257,12 +257,15 @@ export async function runTask(session: BrowserSession, job: TaskJob): Promise<Ru
       keep(out);
       if (out.ok && !sites.length) { const s0 = siteOf(session.url); if (s0) sites.push(s0); }
       n++;
+      if (out.needs) return session.endRun({ ok: false, kind: "task", by: job.by, note: out.needs, needs: out.needs, ran: steps.length, steps: cleanSteps(steps) }, firstFile);
     }
     while (n < maxActions) {
       if (session.stopRequested()) { stopped = !session.isClosed(); note = stopped ? "You stopped it." : "The browser closed."; break; }
       if (Date.now() > deadline) { note = `It ran out of time (${Math.round(maxSeconds / 60)} minutes) before it finished.`; break; }
       const view = await session.observe();
       if (!view) { note = "The browser stopped answering."; break; }
+      const signUp = personOnly(undefined, view.url);
+      if (signUp) { needs = note = signUp; break; }
       session.noteAct(n, "Looking at the page", "running");
       const text = viewText({ task: job.task, details: job.details, files: job.files }, view, done);
       let content: unknown = text;

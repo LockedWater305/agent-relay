@@ -95,6 +95,7 @@
     var row = el("div", "bzc-row");
     var input = el("input", "bzc-in");
     input.type = "text";
+    input.setAttribute("data-bz-dictate", "Chat message");
     input.placeholder = opts.placeholder || "Ask BeeZilla…";
     var sendBtn = el("button", "bzc-btn", "Send");
     row.appendChild(input);
@@ -104,6 +105,7 @@
     root.appendChild(stage);
     root.appendChild(row);
     host.appendChild(root);
+    if (window.BeeZillaFieldDictation) window.BeeZillaFieldDictation.scan(root);
 
     function bubble(kind, text) {
       var b = el("div", "bzc-b " + kind, text || "");

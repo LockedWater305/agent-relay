@@ -241,8 +241,17 @@ function style() {
 .mp-dialog{position:fixed;inset:0;z-index:1200;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.6)}
 .mp-box{position:relative;display:flex;flex-direction:column;width:min(1100px,100%);height:min(780px,100%);background:#141414;color:#eee;border:1px solid #333;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.6);overflow:hidden;container:mp/inline-size;outline:none}
 .mp-head{display:flex;align-items:center;gap:.6rem;padding:.6rem .9rem;border-bottom:1px solid #2a2a2a}
+.mp-inline{position:relative;display:flex;align-items:stretch;width:100%;min-width:0;min-height:180px}
+.mp-inline .mp-box{width:100%;height:220px;min-width:0;min-height:180px;max-height:none;box-shadow:none;border-radius:8px}
+.mp-inline.mp-editing .mp-box{height:clamp(330px,58vh,640px)}
+.wb-item-stage .mp-inline .mp-box{height:clamp(210px,64dvh,680px)}
+.mp-inline:not(.mp-editing) :is(.mp-tools,.mp-side,.mp-foot){display:none}
+.mp-inline .mp-head{padding:4px 7px;gap:4px;flex-wrap:wrap}
+.mp-inline .mp-head h2{font-size:.78rem}
+.mp-angles{display:flex;gap:3px;align-items:center}
+.mp-angles button{padding:3px 5px;font-size:.72rem;border:1px solid #484848;background:#222;color:#eee;border-radius:5px}
 .mp-head h2{flex:1;margin:0;font-size:1rem;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mp-x{background:none;border:1px solid #444;color:#ddd;border-radius:8px;width:36px;height:36px;cursor:pointer;font-size:15px}
+.mp-x{box-sizing:border-box;display:inline-grid;place-items:center;flex:0 0 auto;padding:0;background:none;border:1px solid #444;color:#ddd;border-radius:8px;width:36px;height:36px;cursor:pointer}.mp-x svg{display:block;width:18px;height:18px;pointer-events:none}
 .mp-tools{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.5rem .9rem;border-bottom:1px solid #2a2a2a}
 .mp-tools button{background:#1e1e1e;color:#eee;border:1px solid #3a3a3a;border-radius:9px;padding:.35rem .7rem;cursor:pointer;font-size:.86rem}
 .mp-tools button.on{border-color:var(--bz-accent);background:#2a2610}
@@ -311,6 +320,8 @@ class Stopped extends Error {}
  */
 export async function open(opts) {
   opts = opts || {};
+  const inline = !!opts.host;
+  if (opts.signal && opts.signal.aborted) return null;
   style();
   const opener = document.activeElement;
   const ctl = new AbortController();
@@ -326,14 +337,14 @@ export async function open(opts) {
   let usedRepaints = 0;
 
   // ── The dialog: its exits are in place before anything slow starts ──
-  const dlg = el("div", "mp-dialog");
+  const dlg = el("div", inline ? "mp-inline" : "mp-dialog");
   const box = el("div", "mp-box");
-  box.setAttribute("role", "dialog");
-  box.setAttribute("aria-modal", "true");
-  box.setAttribute("aria-labelledby", "mpTitle");
+  box.setAttribute("role", inline ? "group" : "dialog");
+  if (!inline) box.setAttribute("aria-modal", "true");
+  const titleId = inline ? "mpTitle-" + String(opts.cardId || "model").replace(/[^a-z0-9_-]/gi, "") : "mpTitle";
+  box.setAttribute("aria-labelledby", titleId);
   box.tabIndex = -1;
-  box.setAttribute("data-bz-resize", "all");
-  box.setAttribute("data-bz-resize-anchor", "center");
+  if (!inline) { box.setAttribute("data-bz-resize", "all"); box.setAttribute("data-bz-resize-anchor", "center"); }
   // Never smaller than the canvas, the tools and the button need, nor bigger than the window has room for.
   const minNow = () => [Math.min(480, Math.max(300, window.innerWidth - 32)), Math.min(480, Math.max(320, window.innerHeight - 32))];
   box.setAttribute("data-bz-resize-min", minNow().join(" "));
@@ -341,11 +352,35 @@ export async function open(opts) {
   box.setAttribute("data-bz-resize-name", "the painter");
   const head = el("div", "mp-head");
   const h = el("h2", "", "Paint what to change — " + String(opts.title || "3D model").slice(0, 80));
-  h.id = "mpTitle";
-  const x = el("button", "mp-x", "✕");
+  h.id = titleId;
+  if (inline) h.textContent = "3D preview";
+  const x = el("button", "mp-x");
+  const closeIcon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  closeIcon.setAttribute("viewBox", "0 0 24 24");
+  closeIcon.setAttribute("aria-hidden", "true");
+  const cross = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  cross.setAttribute("d", "M6 6l12 12M18 6L6 18");
+  cross.setAttribute("stroke", "currentColor"); cross.setAttribute("stroke-width", "2");
+  cross.setAttribute("stroke-linecap", "round"); closeIcon.appendChild(cross); x.appendChild(closeIcon);
   x.type = "button";
   x.setAttribute("aria-label", "Close");
-  head.append(h, x);
+  head.appendChild(h);
+  if (inline) {
+    const angles = el("div", "mp-angles");
+    angles.setAttribute("aria-label", "Model direction");
+    [["Front", 0, 0, 1], ["Side", 1, 0, 0], ["Top", 0, 1, .001]].forEach(([label, x, y, z]) => {
+      const b = el("button", "", label); b.type = "button";
+      b.onclick = () => {
+        if (!controls || !model) return;
+        const distance = Math.max(.01, camera.position.distanceTo(controls.target));
+        camera.position.copy(controls.target).add(new THREE.Vector3(x, y, z).normalize().multiplyScalar(distance));
+        controls.update(); pickFresh = false;
+      };
+      angles.appendChild(b);
+    });
+    head.appendChild(angles);
+  }
+  head.appendChild(x);
   const tools = el("div", "mp-tools");
   const btnTurn = el("button", "on", "Turn");
   btnTurn.type = "button";
@@ -387,16 +422,16 @@ export async function open(opts) {
   foot.append(status, apply);
   box.append(head, tools, main, foot);
   dlg.appendChild(box);
-  document.body.appendChild(dlg);
+  (inline ? opts.host : document.body).appendChild(dlg);
   // Nothing behind the window can be reached by key or by screen reader while it is open.
   const inerted = [];
-  Array.prototype.forEach.call(document.body.children, (n) => {
+  if (!inline) Array.prototype.forEach.call(document.body.children, (n) => {
     if (n === dlg || /^(?:SCRIPT|STYLE|LINK)$/.test(n.tagName) || n.inert) return;
     n.inert = true;
     inerted.push(n);
   });
-  try { box.focus({ preventScroll: true }); } catch { /* focus is a convenience */ }
-  if (window.BeeZillaResize && window.BeeZillaResize.attach) {
+  if (!inline) try { box.focus({ preventScroll: true }); } catch { /* focus is a convenience */ }
+  if (!inline && window.BeeZillaResize && window.BeeZillaResize.attach) {
     try { window.BeeZillaResize.attach(box, { edges: "all", ax: "center", ay: "center", min: minNow(), bound: "window", key: "model-paint", name: "the painter" }); } catch { /* the attributes find it too */ }
   }
   // The window changed size (a phone turned, a window dragged smaller): the smallest this may be follows, and so does a size remembered from before.
@@ -406,7 +441,7 @@ export async function open(opts) {
     if (box._bzrs && box._bzrs.cfg) box._bzrs.cfg.min = m;
     if (window.BeeZillaResize && window.BeeZillaResize.fit) window.BeeZillaResize.fit(box);
   }
-  window.addEventListener("resize", onWindowResize);
+  if (!inline) window.addEventListener("resize", onWindowResize);
 
   const say = (text) => { if (!closed) status.textContent = text; };
   function setHint(text, isError) {
@@ -430,7 +465,8 @@ export async function open(opts) {
     if (busy) { cancelled = true; }
     closed = true;
     ctl.abort();
-    document.removeEventListener("keydown", onKey, true);
+    (inline ? dlg : document).removeEventListener("keydown", onKey, true);
+    if (opts.signal) opts.signal.removeEventListener("abort", abortMounted);
     window.removeEventListener("resize", onWindowResize);
     cancelAnimationFrame(raf);
     if (ro) ro.disconnect();
@@ -447,7 +483,7 @@ export async function open(opts) {
     box.textContent = "";
     parts.length = 0;
     source = null; model = null;
-    try { if (opener && opener.isConnected && typeof opener.focus === "function") opener.focus({ preventScroll: true }); } catch { /* focus is a convenience */ }
+    try { if (!inline && opener && opener.isConnected && typeof opener.focus === "function") opener.focus({ preventScroll: true }); } catch { /* focus is a convenience */ }
     if (opts.onClose) { try { opts.onClose(); } catch { /* the page's own */ } }
   }
   const resizing = () => document.documentElement.hasAttribute("data-bz-rs");
@@ -468,7 +504,17 @@ export async function open(opts) {
     else if (k === "b") setTool("blue");
     else if (k === "e") setTool("erase");
   }
-  document.addEventListener("keydown", onKey, true);
+  const abortMounted = () => close(true);
+  (inline ? dlg : document).addEventListener("keydown", onKey, true);
+  if (opts.signal) opts.signal.addEventListener("abort", abortMounted, { once: true });
+  if (inline) {
+    canvas.tabIndex = 0;
+    canvas.setAttribute("aria-label", "3D model. Drag to rotate or use the direction buttons.");
+    // Orbits, pinch and tool controls belong to the preview, not the board's drag handlers.
+    dlg.addEventListener("pointerdown", (e) => e.stopPropagation());
+    dlg.addEventListener("dblclick", (e) => e.stopPropagation());
+    dlg.addEventListener("wheel", (e) => { if (e.target === canvas) e.stopPropagation(); });
+  }
   x.onclick = () => close(false);
 
   // ── three.js ──
@@ -504,7 +550,7 @@ export async function open(opts) {
   function resize() {
     if (!renderer || closed) return;
     const r = stage.getBoundingClientRect();
-    const w = Math.max(1, r.width), hh = Math.max(1, r.height);
+    const w = Math.max(1, Math.round(Math.min(r.width, 1600))), hh = Math.max(1, Math.round(Math.min(r.height, 1200)));
     renderer.setSize(w, hh, false);
     camera.aspect = w / hh;
     camera.updateProjectionMatrix();
@@ -598,6 +644,7 @@ export async function open(opts) {
   }
   // Everything above is only declared; this runs once all of it is in place (Esc and ✕ already work).
   async function init() {
+    if (closed) return;
     startRenderer();
     if (renderer) {
       startLoop();
@@ -1020,6 +1067,7 @@ export async function open(opts) {
       ta.disabled = busy;
       ta.setAttribute("aria-label", `How should the ${r.name.toLowerCase()} area change?`);
       ta.dataset.region = r.key;
+      ta.setAttribute("data-bz-dictate", "How should the " + r.name.toLowerCase() + " area change?");
       ta.addEventListener("input", () => { asks[r.id] = ta.value; syncApply(); });
       const note = el("p", "mp-note");
       note.setAttribute("aria-live", "polite");
@@ -1034,6 +1082,7 @@ export async function open(opts) {
       area.append(t, ta, note, picks);
       side.appendChild(area);
       areaEls[r.id] = { ta, note };
+      if (window.BeeZillaFieldDictation) window.BeeZillaFieldDictation.scan(area);
     });
     syncApply();
   }
@@ -1600,6 +1649,12 @@ export async function open(opts) {
   function makeHandle() {
     return {
       close,
+      setPainting(value) {
+        if (!inline || closed || busy) return false;
+        dlg.classList.toggle("mp-editing", !!value);
+        if (!value) setTool("turn");
+        return true;
+      },
       apply: doApply,
       state: () => ({ loaded: !!model, failed, busy, closed, parts: parts.length, faces: parts.reduce((s, p) => s + p.triCount, 0), counts: closed ? {} : counts(), dirty, tool, repaints: usedRepaints }),
       /** Paint at a point of the screen (the brush's own path): what shows there is painted. Returns the faces changed. */

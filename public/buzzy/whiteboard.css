@@ -410,6 +410,11 @@
 @media (prefers-reduced-motion: reduce) { .wb-s-running { animation: none; } }
 .wb-wave { margin-top: 10px; }
 .wb-model { margin-top: 8px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.wb-model-view,.wb-model-canvas { width:100%; min-width:0; }
+.wb-model-canvas:not(:empty) { margin-bottom:6px; }
+.wb-model-status { display:block; padding:7px 0; font-size:.8rem; }
+.wb-model-view [hidden] { display:none !important; }
+
 .wb-cube { width: 54px; height: 54px; color: var(--bzag-text, var(--bz-accent)); }
 .wb-cube.wb-spin { animation: wbSpin 2.4s linear infinite; }
 @keyframes wbSpin { to { transform: rotate(360deg); } }
@@ -822,6 +827,13 @@
 .wb-card.wb-drawing { border-color: var(--ob-yellow); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bz-accent) 55.0%, transparent), 0 10px 26px rgba(0, 0, 0, 0.45); }
 .wb-card.wb-drawing .wb-sk-canvas { cursor: crosshair; }
 .wb-sk-what { margin: 6px 10px 0; font-size: 0.78rem; line-height: 1.35; color: #5a5a5f; }
+.wb-sk-text-edit { display: grid; gap: 6px; padding: 8px 10px; background: #fbfbf8; color: #1d1d1f; }
+.wb-sk-text-label { display: grid; gap: 4px; font-size: .8rem; font-weight: 650; }
+.wb-sk-text-input { box-sizing: border-box; width: 100%; min-width: 0; max-height: 150px; resize: vertical; border: 1px solid #a8a497; border-radius: 8px; padding: 6px 8px; background: #fff; color: #1d1d1f; font: inherit; }
+.wb-sk-text-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.wb-sk-text-count { margin-right: auto; font-size: .76rem; color: #555359; }
+.wb-sk-text-problem { margin: 0; color: #873725; font-size: .76rem; }
+.wb-sk-text-problem:empty { display: none; }
 .wb-sketchbar {
   position: absolute; z-index: 47; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
   max-width: min(720px, calc(100% - 90px)); padding: 6px; border-radius: 12px;
@@ -915,8 +927,8 @@
   line-height: 1.4;
 }
 .wb-buildbar[hidden] { display: none; }
-.wb-build-dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--ob-yellow); animation: wbPulse 1s ease-in-out infinite; }
-@keyframes wbPulse { 50% { opacity: 0.35; transform: scale(0.8); } }
+.wb-build-dot { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--ob-yellow); animation: wbBuildPulse 1s ease-in-out infinite; }
+@keyframes wbBuildPulse { 50% { opacity: 0.35; transform: scale(0.8); } }
 @media (prefers-reduced-motion: reduce) { .wb-build-dot { animation: none; } }
 .wb-build-text { flex: 1 1 auto; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .wb-build-stop {

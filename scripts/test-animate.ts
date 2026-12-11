@@ -9,6 +9,7 @@
 // usage: npx tsx scripts/test-animate.ts   (BZ_TEST_HEAD=<blank head PNG> also measures the real head)
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { Script } from "node:vm";
 import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
 import { PGlite } from "@electric-sql/pglite";
@@ -692,7 +693,25 @@ await ok("remaking a GIF BeeZilla made animates its still again with the new wor
 // ── The page and the turn keep their side of it ──────────────────────
 await ok("the page gives an animating turn time, and puts the GIFs on the board beside their pictures", () => {
   const talk = readFileSync("public/buzzy/talk.html", "utf8");
-  eq((talk.match(/\/\^\(\?:browser\|animate\):\//g) ?? []).length, 2, "both turn lanes stretch for the animator:");
+  const handlers = [...talk.matchAll(/^\s*(if \([^\n]+\) turnClock\.stretch\(\);)\s*$/gm)].map((match) => new Script(match[1]!));
+  eq(handlers.length, 2, "typed and spoken lanes each have an extension handler:");
+  for (const handler of handlers) {
+    for (const [ev, payload, expected] of [
+      ["tool", { name: "use_browser" }, 1],
+      ["flow", { id: "browser:12" }, 1],
+      ["flow", { id: "animate:ready" }, 1],
+      ["flow", { id: "out:music:fixture" }, 1],
+      ["flow", { id: "out:picture:fixture" }, 0],
+      ["flow", { id: "out:musical:fixture" }, 0],
+      ["flow", { id: "animate-later:fixture" }, 0],
+      ["tool", { id: "animate:ready", name: "other" }, 0],
+      ["flow", null, 0],
+    ] as const) {
+      let stretched = 0;
+      handler.runInNewContext({ ev, payload, turnClock: { stretch: () => { stretched++; } } }, { timeout: 1000 });
+      eq(stretched, expected, `${ev} ${JSON.stringify(payload)} clock extensions:`);
+    }
+  }
   const wb = readFileSync("public/buzzy/whiteboard.js", "utf8");
   truthy(/case "animations":/.test(wb) && /it\.near/.test(wb), "the board's animations step");
   truthy(/pictures: pictures,/.test(wb) && /picturesFor: function/.test(wb), "the board lists every picture on it");

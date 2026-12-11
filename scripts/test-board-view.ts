@@ -262,7 +262,7 @@ ok("the Talk page sends the view with each turn, frozen as speech starts", () =>
   truthy(/if \(rms > 0\.02\) \{ if \(!speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recorder lane marks the first loud frame");
   truthy(/if \(rms > 0\.02\) \{ if \(!capState\.speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recogniser lane's clip too");
   truthy(/voice\.firstInterimAt = performance\.now\(\);\s*bzSpeechHeard\(\);/.test(talk), "and the recogniser's first words");
-  truthy(/if \(t\) bzFreezeView\(\);/.test(talk) && /if \(String\(text \|\| ""\)\.trim\(\)\) bzFreezeView\(\);/.test(talk), "kept once words reach the box");
+  truthy(/if \(t\) bzFreezeView\(\);/.test(talk) && /if \(String\(text \|\| ""\)\.trim\(\) && !seg\.edited\) bzFreezeView\(\);/.test(talk), "kept once words reach the box, without replacing the view after a manual draft edit");
   truthy(/W\.dropView && !String\(e\.target\.value \|\| ""\)\.trim\(\)\) W\.dropView\(\);/.test(talk), "dropped when they empty the box");
 });
 

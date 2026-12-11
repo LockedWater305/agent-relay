@@ -5,7 +5,7 @@
  * page, in their own words ("open the whiteboard", "show me only music"), built on
  * the server from a closed list (src/lib/buzzy/pilot.ts). BeeZillaPilot.run(actions)
  * carries them out one at a time where the owner can watch:
- *   - a card lists the steps, and each control lights up before it is pressed;
+ *   - progress stays in Talk; each control lights up before it is pressed;
  *   - Stop ends the run at any step; the card can be minimised or closed;
  *   - a step whose control is not on the page stops the run and says which;
  *   - a step marked `ask` (less privacy, the microphone) waits for Allow or Skip.
@@ -94,27 +94,28 @@
 
   // ── The card ─────────────────────────────────────────────────────────
   var STYLE =
-    ".bz-pilot{position:fixed;right:16px;bottom:96px;z-index:2147483000;width:min(360px,calc(100vw - 32px));" +
-    "background:var(--bz-col,#1a1a1a);color:#f2f2f2;border:1px solid rgba(255,255,255,.14);border-radius:14px;" +
-    "box-shadow:0 12px 32px rgba(0,0,0,.45);font:15px/1.4 var(--bz-font,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif)}" +
-    ".bz-pilot-head{display:flex;align-items:center;gap:6px;padding:10px 10px 6px 14px}" +
-    ".bz-pilot-title{flex:1;font-weight:650}" +
-    ".bz-pilot-head button{border:0;background:transparent;color:inherit;font-size:16px;width:30px;height:30px;border-radius:8px;cursor:pointer}" +
+    ".bz-pilot{position:static;margin-top:6px;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;" +
+    "background:var(--bz-col,#1a1a1a);color:#f2f2f2;border:1px solid rgba(255,255,255,.14);border-radius:10px;" +
+    "font:14px/1.4 var(--bz-font,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif)}" +
+    ".bz-pilot-head{display:flex;align-items:center;min-width:0;gap:4px;padding:2px 4px 2px 10px}" +
+    ".bz-pilot-title{flex:1;font-weight:650;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+    ".bz-pilot-head button{border:0;background:transparent;color:inherit;width:36px;height:36px;padding:0;display:grid;place-items:center;flex:none;border-radius:8px;cursor:pointer}" +
+    ".bz-pilot-head svg{display:block;width:16px;height:16px}" +
     ".bz-pilot-head button:hover,.bz-pilot-head button:focus-visible{background:rgba(127,127,127,.18)}" +
-    ".bz-pilot ol{list-style:none;margin:0;padding:0 14px 4px}" +
+    ".bz-pilot ol{grid-column:1/-1;list-style:none;margin:0;padding:0 10px 4px;max-height:min(27dvh,156px);overflow:auto;overscroll-behavior:contain}" +
     ".bz-pilot li{display:flex;gap:10px;align-items:baseline;padding:5px 0}" +
     ".bz-pilot-mark{flex:0 0 18px;text-align:center;font-weight:700}" +
     ".bz-pilot li[data-state=done] .bz-pilot-mark{color:var(--bz-status-green,#5baf6b)}" +
     ".bz-pilot li[data-state=failed] .bz-pilot-mark,.bz-pilot li[data-state=failed] .bz-pilot-note{color:#e07a7a}" +
     ".bz-pilot li[data-state=waiting],.bz-pilot li[data-state=stopped],.bz-pilot li[data-state=skipped]{opacity:.6}" +
     ".bz-pilot-note{display:block;font-size:13px;opacity:.85}" +
-    ".bz-pilot-ask{display:flex;gap:8px;margin-top:6px}" +
-    ".bz-pilot-ask button,.bz-pilot-foot button{border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;border-radius:999px;padding:4px 14px;font:inherit;cursor:pointer}" +
+    ".bz-pilot-ask{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}" +
+    ".bz-pilot-ask button,.bz-pilot-foot button{border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;border-radius:999px;min-height:36px;padding:4px 12px;font:inherit;cursor:pointer}" +
     ".bz-pilot-ask .bz-pilot-allow{background:var(--bz-yellow,var(--bz-accent));border-color:var(--bz-yellow,var(--bz-accent));color:#0a0a0a;font-weight:650}" +
-    ".bz-pilot-foot{display:flex;justify-content:space-between;align-items:center;padding:6px 14px 12px;font-size:13px}" +
-    ".bz-pilot.min ol,.bz-pilot.min .bz-pilot-foot{display:none}" +
-    ".bz-pilot-overlay{position:fixed;z-index:2147483100;pointer-events:none;box-sizing:border-box;border:3px solid var(--bzag-text,var(--bz-accent));box-shadow:0 0 0 5px #111,0 0 0 8px var(--bzag-text,var(--bz-accent));border-radius:8px}" +
-    "@media (max-width:600px){.bz-pilot{right:16px;left:16px;width:auto;bottom:88px}}";
+    ".bz-pilot-foot{grid-column:2;grid-row:1;display:flex;gap:6px;align-items:center;padding:2px 6px 2px 0;font-size:13px}" +
+    ".bz-pilot-status{max-width:min(20ch,27vw)}" +
+    ".bz-pilot [hidden]{display:none}" +
+    ".bz-pilot-target{outline:3px solid var(--bzag-text,var(--bz-accent));outline-offset:-3px;filter:brightness(1.35)}";
 
   function injectStyle() {
     if (document.getElementById("bz-pilot-style")) return;
@@ -131,38 +132,34 @@
     return n;
   }
 
-  // A separate overlay is not clipped by the target's hexagonal clip-path.
+  // Light the actual control instead of putting an overlay over the board.
   function unlight(run) {
     if (run.lit) run.lit.classList.remove("bz-pilot-target");
     run.lit = null;
-    if (run.lightFrame) window.cancelAnimationFrame(run.lightFrame);
-    run.lightFrame = null;
-    if (run.lightOverlay) run.lightOverlay.remove();
-    run.lightOverlay = null;
   }
   function light(run, target) {
     unlight(run);
     run.lit = target;
     target.classList.add("bz-pilot-target");
-    var overlay = el("div", "bz-pilot-overlay");
-    overlay.setAttribute("aria-hidden", "true");
-    document.body.appendChild(overlay);
-    run.lightOverlay = overlay;
-    function follow() {
-      if (run.lit !== target || !target.isConnected) { unlight(run); return; }
-      var r = target.getBoundingClientRect();
-      overlay.style.left = (r.left - 3) + "px";
-      overlay.style.top = (r.top - 3) + "px";
-      overlay.style.width = (r.width + 6) + "px";
-      overlay.style.height = (r.height + 6) + "px";
-      run.lightFrame = window.requestAnimationFrame(follow);
-    }
-    follow();
   }
 
   var MARK = { waiting: "○", doing: "…", done: "✓", failed: "✕", stopped: "–", skipped: "–", asking: "?" };
+  var ICON = { more: "M5 12h14M12 5v14", less: "M5 12h14", close: "M6 6l12 12M18 6L6 18" };
+  function buttonIcon(kind) {
+    var ns = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    p.setAttribute("d", ICON[kind]);
+    p.setAttribute("fill", "none");
+    p.setAttribute("stroke", "currentColor");
+    p.setAttribute("stroke-width", "2");
+    p.setAttribute("stroke-linecap", "round");
+    svg.appendChild(p);
+    return svg;
+  }
 
-  function Run(actions) {
+  function Run(actions, host) {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- ES5 self-alias kept on purpose: callbacks below need the instance, and rewriting the flow to arrows is not a lint change
     var self = this;
     this.actions = actions;
@@ -176,14 +173,14 @@
     this.card.setAttribute("aria-label", who + " is doing this");
     var head = el("div", "bz-pilot-head");
     this.title = el("span", "bz-pilot-title", who + " is doing this");
-    var min = el("button", "bz-pilot-min", "–");
+    var min = el("button", "bz-pilot-min");
     min.type = "button";
-    min.setAttribute("aria-label", "Minimise");
-    min.title = "Minimise";
-    var close = el("button", "bz-pilot-close", "✕");
+    this.minBtn = min;
+    var close = el("button", "bz-pilot-close");
     close.type = "button";
     close.setAttribute("aria-label", "Stop and close");
     close.title = "Stop and close";
+    close.appendChild(buttonIcon("close"));
     head.appendChild(this.title);
     head.appendChild(min);
     head.appendChild(close);
@@ -215,16 +212,24 @@
     this.card.appendChild(foot);
     this.stopBtn.addEventListener("click", function () { self.stop(); });
     close.addEventListener("click", function () { self.stop(); self.remove(); });
-    min.addEventListener("click", function () {
-      var on = !self.card.classList.contains("min");
-      self.card.classList.toggle("min", on);
-      min.textContent = on ? "+" : "–";
-      min.setAttribute("aria-label", on ? "Show the steps" : "Minimise");
-      min.title = on ? "Show the steps" : "Minimise";
+    min.addEventListener("click", function () { self.showSteps(self.list.hidden); });
+    this.card.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault(); e.stopPropagation();
+      self.stop(); self.remove();
     });
+    this.showSteps(false);
     injectStyle();
-    document.body.appendChild(this.card);
+    host.appendChild(this.card);
   }
+
+  Run.prototype.showSteps = function (shown) {
+    this.list.hidden = !shown;
+    this.minBtn.title = shown ? "Hide the steps" : "Show the steps";
+    this.minBtn.setAttribute("aria-label", this.minBtn.title);
+    this.minBtn.setAttribute("aria-expanded", String(shown));
+    this.minBtn.replaceChildren(buttonIcon(shown ? "less" : "more"));
+  };
 
   Run.prototype.set = function (i, state, note) {
     var r = this.rows[i];
@@ -279,6 +284,8 @@
     var self = this;
     var r = this.rows[i];
     this.set(i, "asking", "Waiting for you");
+    this.showSteps(true);
+    this.minBtn.disabled = true;
     var box = el("span", "bz-pilot-ask");
     var allow = el("button", "bz-pilot-allow", "Allow");
     var skip = el("button", "bz-pilot-skip", "Skip");
@@ -286,10 +293,12 @@
     box.appendChild(allow);
     box.appendChild(skip);
     r.body.appendChild(box);
+    this.list.scrollTop = r.li.offsetTop - this.list.offsetTop;
     this.status.textContent = "Waiting for you to allow step " + (i + 1) + ".";
     return new Promise(function (resolve) {
       self.resolveAsk = function (yes) {
         self.resolveAsk = null;
+        self.minBtn.disabled = false;
         if (box.parentNode) box.parentNode.removeChild(box);
         resolve(yes);
       };
@@ -417,10 +426,14 @@
   window.BeeZillaPilot = {
     run: function (actions) {
       if (!Array.isArray(actions) || !actions.length) return null;
+      // The same composer is moved into or out of the Idea Board, and lives
+      // across navigation. No run starts without a visible place for its Stop.
+      var host = document.getElementById("composerCard");
+      if (!host || !host.isConnected) return null;
       // A build still going on the board keeps going when a new command comes in ("zoom
       // out" while it builds); only its card makes way. Any other run stops as before.
       if (current) { if (!current.building) current.stop(); current.remove(); }
-      current = new Run(actions.slice(0, 4));
+      current = new Run(actions.slice(0, 4), host);
       current.play();
       return current;
     },

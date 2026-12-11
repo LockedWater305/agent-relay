@@ -15,7 +15,7 @@ function element(tag, cls) {
     remove(){if(this.parentNode){const a=this.parentNode.children;a.splice(a.indexOf(this),1);this.parentNode=null;}},
     replaceChildren(...ns){for(const n of [...this.children])n.remove();for(const n of ns)this.appendChild(n);},
     get firstChild(){return this.children[0]||null;},
-    classList:{add(){},remove(){},toggle(){}},setAttribute(){},addEventListener(){},focus(){},querySelector(){return null;},
+    classList:{add(){},remove(){},toggle(){},contains(){return false;}},setAttribute(){},addEventListener(){},focus(){},querySelector(){return null;},
     getBoundingClientRect(){return {right:20,left:0,top:10,width:900,height:700};},
   };
   elements.push(e);return e;
@@ -26,7 +26,7 @@ const body=element('div'), world=element('div'), itemStage=element('section'), r
 world.appendChild(nodes.a);world.appendChild(nodes.b);
 const ctx=vm.createContext({
   el:element,kindOf(){return 'note';},NODE_KINDS:{},KIND_LABEL:{note:'Note'},roleOf(){return '';},icon(){return element('icon');},
-  nodes,body,world,itemStage,root,bar:{offsetLeft:0,offsetWidth:50},itemView:null,itemTimer:0,autoChat:true,gone:false,
+  nodes,body,world,itemStage,root,bar:{offsetLeft:0,offsetWidth:50},itemView:null,itemTimer:0,autoChat:true,gone:false,readingIntent:0,
   selected:{a:true,b:true},selectedLink:'ab',look:{},CHAT_ID:'chat',maxItem:element('button'),backItem:element('button'),
   clearTimeout,CustomEvent,canvas:{dispatchEvent(){}},document:{addEventListener(){}},screenItem(){},holdWheel(){},
   fitItemStage(){},paintSelection(){},clamp:(x,min,max)=>Math.max(min,Math.min(max,x)),snapshot(){},fillCard(){},

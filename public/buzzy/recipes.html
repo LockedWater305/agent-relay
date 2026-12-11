@@ -349,6 +349,7 @@
         box.appendChild(el("p", "sub", r.title || r.id));
 
         var brief = document.createElement("textarea");
+        brief.setAttribute("data-bz-dictate", "Recipe brief");
         brief.placeholder = "Tell it what this job is. The more specific, the better.";
         brief.style.cssText = "width:100%;min-height:110px;background:#101010;border:1px solid #2A2A2A;border-radius:6px;color:#E8E8E8;font:inherit;font-size:0.9rem;padding:0.6rem 0.7rem;margin-top:0.4rem;";
         box.appendChild(brief);
@@ -364,6 +365,7 @@
         box.appendChild(actions);
         backdrop.appendChild(box);
         document.body.appendChild(backdrop);
+        if (window.BeeZillaFieldDictation) window.BeeZillaFieldDictation.scan(box);
 
         function dismiss() { backdrop.remove(); document.removeEventListener("keydown", onKey); }
         function onKey(e) { if (e.key === "Escape") dismiss(); }

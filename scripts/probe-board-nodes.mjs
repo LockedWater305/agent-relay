@@ -11,8 +11,8 @@
 //      group button again, or a choice; B takes up the browser tool without opening it
 //   C. API skill: set up, Try it (the answer, a key kept out), joined to a step, saved to the
 //      account without the key
-//   D. Browser skill: Record in a server browser, steps in words, a password never written down,
-//      Watch it run, closing closes the browser, the time is counted
+//   D. Browser skill: in its board card, record a browser job, never record a password,
+//      watch it run, verify collapse closes a browser you opened and counts time
 //   E. refusals: not signed in, from another site, in Lockdown
 //
 // usage: node scripts/probe-board-nodes.mjs [origin]      (BZ_PROBE_CDP=<DevTools URL> to reuse a browser)
@@ -185,7 +185,9 @@ await page.locator('.wb-tool[data-group="agent"]').click();
 await page.locator('.wb-fly-item[data-tool="api"]').click();
 await page.mouse.click(canvasBox.x + 500, canvasBox.y + 440);         // the next click on empty board puts the card there
 await page.waitForSelector(".wb-nwin-api");
-check("choosing API skill adds a card and opens its window", await page.locator('.wb-card.wb-k-api').count() === 1 && await page.locator(".wb-nwin-api").isVisible());
+check("choosing API skill opens its own card in place", await page.locator('.wb-card.wb-k-api').count() === 1 &&
+  await page.locator(".wb-card.wb-k-api > .wb-nwin-api.wb-nwin-inline").evaluate(w =>
+    w.getAttribute("role") === "region" && getComputedStyle(w).position === "static" && !!w.closest(".wb-world")));
 check("the Agent panel closes on a choice", !(await page.locator(".wb-fly").isVisible()));
 await page.locator(".wb-nwin-api .wb-nf-input").first().fill("Weather lookup");
 await page.locator(".wb-nwin-api .wb-nf-url").fill(`${apiBase}/weather?city=Paris&api_key=${SECRET}`);
@@ -200,8 +202,18 @@ check("…and the key was used for the call", /"keySeen": true/.test(answer), an
 await page.waitForTimeout(700);
 const apiCard = await page.locator(".wb-card.wb-k-api").innerText();
 check("the card says it was answered", /Answered 200/.test(apiCard) && /Needs a key: api_key/.test(apiCard), apiCard);
-await page.mouse.click(canvasBox.x + 400, canvasBox.y + 430);         // outside the window
-check("the window stays open on a click outside it", await page.locator(".wb-nwin-api").isVisible());
+const elsewhere = await page.locator(".wb-canvas").evaluate(c => {
+  const r = c.getBoundingClientRect();
+  for (let y = r.top + 16; y < Math.min(r.bottom, innerHeight) - 16; y += 24) {
+    for (let x = r.left + 16; x < r.right - 16; x += 24) {
+      const e = document.elementFromPoint(x, y);
+      if (e?.closest(".wb-canvas") && !e.closest(".wb-k-api")) return [x,y];
+    }
+  }
+  return null;
+});
+if (elsewhere) await page.mouse.click(...elsewhere);
+check("the API card stays open on a click outside it", !!elsewhere && await page.locator(".wb-nwin-api").isVisible());
 await page.locator(".wb-nwin-api .wb-nwin-x").click();
 check("its Close closes it", await page.locator(".wb-nwin").count() === 0);
 await connect(".wb-card.wb-k-api", '.wb-card[aria-label^="Skill"]');
@@ -222,11 +234,17 @@ if (browserOn) {
   await page.locator('.wb-fly-item[data-tool="browser"]').click();
   await page.mouse.click(canvasBox.x + 700, canvasBox.y + 440);       // the next click on empty board puts the card there
   await page.waitForSelector(".wb-nwin-browser");
-  check("choosing Browser skill adds a card and opens its window", await page.locator(".wb-card.wb-k-browser").count() === 1);
+  const globe = page.locator(".wb-card.wb-k-browser");
+  const browserPanel = globe.locator(".wb-nwin-browser");
+  check("choosing Browser skill opens controls inside its card", await globe.count() === 1 && await browserPanel.isVisible());
+  check("opening doesn't cover the board", await browserPanel.evaluate((w) => w.getAttribute("role") === "region" &&
+    getComputedStyle(w).position === "static" && !!w.closest(".wb-world") && !w.closest(".wb-item-screen")));
   const intro = await page.locator(".wb-nw-where").innerText();
   check("before anything starts it says the browser is on a server, not this computer", /on a server, not on this computer/.test(intro), intro);
-  const win0 = await page.locator(".wb-nwin-browser").boundingBox();
-  check("the window is big enough to use a page in (picture at least 600 px wide)", win0.width >= 760, String(win0.width));
+  const nativePanel = await browserPanel.elementHandle();
+  await globe.locator(".wb-item-max").click();
+  await page.waitForSelector(".wb-item-stage .wb-nwin-browser");
+  check("Maximize gives the same browser a bigger space when asked", await nativePanel.evaluate((w) => w.isConnected && !!w.closest(".wb-item-stage")));
   // A new browser node starts on "Do this" (the globe, 2026-11-23); recording is the other tab.
   await page.locator(".wb-nw-tab", { hasText: "Follow a recording" }).click();
   await page.locator(".wb-nw-rec").click();
@@ -237,6 +255,7 @@ if (browserOn) {
   await page.locator(".wb-nw-go").click();
   await page.waitForFunction(() => /127\.0\.0\.1/.test(document.querySelector(".wb-nw-addr").value), null, { timeout: 15000 });
   await page.waitForTimeout(1200);
+  await page.locator(".wb-nw-canvas").scrollIntoViewIfNeeded();
   const box = await page.locator(".wb-nw-canvas").boundingBox();
   const at = (x, y) => [box.x + x * box.width / 1280, box.y + y * box.height / 800];
   const picture = await page.evaluate(() => { const c = document.querySelector(".wb-nw-canvas"); const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let lit = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] > 200 && d[i + 1] > 200) lit++; return lit; });
@@ -253,26 +272,20 @@ if (browserOn) {
   check("a password is a step, passed on, never written down", /Type your own password or code into “Password” \(not recorded\)/.test(flat) && !flat.includes("hunter22"), flat);
   await page.locator(".wb-nw-rec").click();                           // Stop recording
   await page.waitForTimeout(700);
-  const bCard = await page.locator(".wb-card.wb-k-browser").innerText();
-  check("the card shows what was recorded", /4 steps recorded/.test(bCard), bCard);
+  const bCard = await globe.innerText();
+  check("the open card shows what was recorded", /4 steps/.test(bCard), bCard);
   await page.locator(".wb-nw-runbtn").click();                        // Run the recording
   await page.waitForSelector(".wb-nw-runok, .wb-nw-runbad", { timeout: 45000 });
   const run = await page.locator(".wb-nw-run").innerText();
   check("Watch it run plays the steps and lands where it did, with the typed name", /It worked/.test(run) && /Hello Ada/.test(run), run);
   check("…and says a password was left for the person", /left for you|enter this yourself/.test(run + (await page.locator(".wb-nw-steps:not(.wb-nw-acts)").innerText())), run);
-  const win1 = await page.locator(".wb-nwin-browser").boundingBox();
-  // Resize by the left edge.
-  const edge = await page.locator(".wb-nwin-browser .wb-rs-l").boundingBox();
-  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(edge.x + edge.width / 2 + 120, edge.y + edge.height / 2, { steps: 6 });
-  await page.mouse.up();
-  const win2 = await page.locator(".wb-nwin-browser").boundingBox();
-  check("the window resizes by its left edge", win2.width < win1.width - 80, `${win1.width} → ${win2.width}`);
+  await page.locator(".wb-item-bar .wb-item-max").click();
+  check("Restore returns the same live browser to the board", await nativePanel.evaluate((w) => w.isConnected && !!w.closest(".wb-world")));
   await page.locator(".wb-nwin-browser .wb-nwin-x").click();
+  check("the collapsed card summarizes the recording", /4 steps recorded/.test(await globe.innerText()));
   await page.waitForTimeout(900);
   const after = await (await fetch(`${ORIGIN}/api/buzzy/nodes/browser`, { headers: authHeaders })).json();
-  check("closing the window closes the server browser", after.open === null, JSON.stringify(after));
+  check("collapsing closes the server browser opened from the card", after.open === null, JSON.stringify(after));
   check("the seconds it was open are counted against the plan", after.secondsLeft < info.secondsLeft, `${info.secondsLeft} → ${after.secondsLeft}`);
   await connect(".wb-card.wb-k-browser", '.wb-card[aria-label^="Skill"]');
   const told2 = await instructions();
@@ -289,8 +302,6 @@ if (browserOn) {
   await page.locator(".wb-nw-runbtn").click();
   await page.waitForSelector(".wb-nw-runok, .wb-nw-runbad", { timeout: 60000 });
   check("Watch it run works from a closed browser too", /It worked/.test(await page.locator(".wb-nw-run").innerText()));
-  await page.keyboard.press("Escape");                                // focus is in the window, not the page
-  await page.waitForTimeout(300);
   await page.locator(".wb-nwin-browser .wb-nwin-name").focus();
   await page.keyboard.press("Escape");
   check("Esc closes it", await page.locator(".wb-nwin").count() === 0);

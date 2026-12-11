@@ -26,7 +26,7 @@ export type { TokenScope } from "./inferenceToken";
 export { checkQuota, getEntitlement, recordUsage } from "./entitlements";
 
 // Music generation behind that entitlements gate.
-export { gatedMusic, musicConfigured } from "./music";
+export { gatedMusic, musicConfigured, directMusicConfigured } from "./music";
 
 // The operator's saved model controls, validated before the console stores them.
 export { validateModelPrefsPatch } from "./modelPrefs";

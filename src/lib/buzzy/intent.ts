@@ -63,26 +63,62 @@ export function isExecuteCommand(message: string): boolean {
  * asks for a file. The model cannot be trusted to notice the difference often
  * enough: it answered "the player is attached below" twice with nothing generated.
  */
-export function isMusicRequest(message: string): boolean {
-  const m = String(message || "");
+function musicIntent(message: string): "make" | "declined" | "none" {
+  // Desktop transcription often writes "2.5-minute" rather than "two and a
+  // half minutes". A decimal point does not break the command into two clauses.
+  const m = String(message || "").replace(/(\d)\.(?=\d)/g, "$1·");
   // The noun list is deliberately wide: "just make me a lullaby about ducks"
   // matched nothing, so the music pre-pass never ran and the model answered
   // "I can't save audio files directly here" — a denial of a capability we sell.
-  const NOUN = "(song|track|music|jingle|score|beat|soundtrack|instrumental|pad|loop|soundscape|melody|lullaby|tune|ballad|hymn|anthem|serenade|ditty|sting|underscore|theme|ambient|drone|remix|rap|chorus|riff)";
-  if (new RegExp(`\\b(make|create|generate|produce|compose|write|build|give me|sing)\\b[^.\\n]{0,60}\\b${NOUN}\\b`, "i").test(m)) return true;
-  // "let's start now the lyrics should be about a sad little duck" — the request was
-  // in the previous turn; this one only says "begin". A start verb plus a music noun
-  // in the same sentence is the same instruction in fewer words.
-  if (new RegExp(`\\b(let'?s (start|begin|do it|go)|start now|go ahead|do it now|make it now)\\b[^.\\n]{0,80}\\b${NOUN}\\b`, "i").test(m)) return true;
+  const NOUN = "(song|track|music|jingle|score|beat|soundtrack|instrumental|pad|loop|soundscape|melody|lullaby|tune|ballad|hymn|anthem|serenade|ditty|sting|underscore|theme|ambient|drone|remix|rap|chorus|riff|audio (?:clip|track|file)|sound effects?)";
+  const action = "make|create|generate|produce|compose|write|build|give me|sing|render|record|let'?s (?:start|begin|do it|go)|start now|go ahead|do it now|make it now";
+  // Consider an explicit second command after a text-only one in the same sentence.
+  const create = new RegExp(`(?=(\\b(?:${action})\\b([^.!?\\n]{0,80}?)\\b${NOUN}\\b))`, "gi");
+  const lines = orders(m);
+  let declined = lines.some(line => /\b(?:write|draft|compose|edit|provide|show|format)\b[^.!?\n]{0,30}\b(?:lyrics|(?:song|music) prompts?)\b/i.test(line));
+  for (const line of lines) {
+    for (const match of line.matchAll(create)) {
+      // Writing a prompt or a lyric, or making a video about music, is not a request to spend on a track.
+      const writing = match[2] ?? "";
+      const next = line.slice(match.index! + match[1]!.length);
+      if (refused(line, match.index!) || /\b(?:no|not|without)(?:\s+(?:any|another|more|a|an))?\s*$/i.test(writing) ||
+        /\b(?:how to|whether to)\s*$/i.test(line.slice(0, match.index!)) ||
+        /\b(?:lyrics|prompts?|playlists?|guides?|notes?|documents?|videos?|clips?|reels?|animations?|tutorials?|code|essays?|articles?|recommendations?|suggestions?)\b/i.test(writing) ||
+        /^(?:['’]s)?[-\s]+(?:prompts?|ideas?|recommendations?|suggestions?|descriptions?|lyrics|lessons?|playlists?|videos?|reels?|animations?|documentaries?)\b/i.test(next) ||
+        /^[-\s]+(?:themed|style|lyric|promotion(?:al)?|promo)\b[-\s]+(?:videos?|reels?|animations?)\b/i.test(next)) {
+        declined = true;
+        continue;
+      }
+      return "make";
+    }
+  }
   // "I want a song about my dog", "I need some background music for the shop".
   // Talk has no Music button any more, so wanting the thing is asking for it. Only
   // the plainly musical nouns, and only a few plain words between — "I need a theme
   // for my site" is not a song, and "I want to learn music" is not an order.
   const PLAIN = "(song|songs|music|jingle|soundtrack|instrumental|melody|lullaby|tune|ballad|anthem|beat)";
   const FILLER = "((a|an|some|the|me|my|our|new|short|little|quick|original|custom|catchy|happy|sad|fun|calm|upbeat|relaxing|background|theme|birthday|wedding|holiday|christmas)\\s+){0,3}";
-  const NOT_AN_ORDER = "(?!\\s+(recommendations?|suggestions?|ideas?|names?|titles?|lyrics|list|playlists?|lessons?|teachers?|licen[cs]es?|licensing|rights))";
-  const WANT = new RegExp(`\\b(want|need|would like|[’']d like|can i (get|have)|could i (get|have)|play me|let me hear)\\s+${FILLER}${PLAIN}\\b${NOT_AN_ORDER}`, "i");
-  return orders(m).some((s) => WANT.test(s));
+  const WANT = new RegExp(`\\b(want|need|would like|[’']d like|can i (get|have)|could i (get|have)|play me|let me hear)\\s+${FILLER}${PLAIN}\\b`, "gi");
+  for (const line of lines) {
+    for (const match of line.matchAll(WANT)) {
+      const next = line.slice(match.index! + match[0].length);
+      if (refused(line, match.index!) || /^(?:['’]s)?\s+(?:recommendations?|suggestions?|ideas?|names?|titles?|lyrics|list|playlists?|lessons?|teachers?|licen[cs]es?|licensing|rights|videos?)\b/i.test(next)) {
+        declined = true;
+        continue;
+      }
+      return "make";
+    }
+  }
+  return declined ? "declined" : "none";
+}
+
+export function isMusicRequest(message: string): boolean {
+  return musicIntent(message) === "make";
+}
+
+/** An optional tool call may not override a refusal or a text-only request. */
+export function declinesGeneratedMusic(message: string): boolean {
+  return musicIntent(message) === "declined";
 }
 
 /** A question about a thing is not an order for it. "Can you make…" is an order. */
@@ -392,8 +428,87 @@ export interface VideoAskResult {
   fromPicture?: boolean;
 }
 
+// A written deliverable about a video is not permission to spend on a render.
+const VIDEO_TEXT_OBJECT =
+  /^(?:(?:a|an|the|some|my|your|just|only|written|text[- ]only|short|quick|rough|simple)\s+)*(?:(?:video|film|clip|reel|explainer|production)\s+)?(?:storyboards?|shot[- ]lists?|plans?|scripts?|briefs?|prompts?|ideas?|concepts?|outlines?|treatments?)\b/i;
+const VIDEO_TEXT_IMPERATIVE = /^(?:plan|storyboard|outline|brainstorm)\b/i;
+const VIDEO_TEXT_VERB =
+  /^(?:write|draft|describe|sketch|prepare|design|outline|plan|storyboard|brainstorm|make|build|create|produce|generate|provide|show|give|suggest|put together)\s+(?:(?:me|us)\s+)?/i;
+const VIDEO_JOB_NOUN = String.raw`(?:videos?|clips?|reels?|movies?|films?|animations?|infographics?|explainers?|slideshows?|(?:bar\s+)?chart[-\s]races?)\b(?!\s+(?:games?|storyboards?|plans?|scripts?|briefs?|prompts?|ideas?|outlines?|treatments?)\b)`;
+const VIDEO_JOB_MENTION = new RegExp(VIDEO_JOB_NOUN, "i");
+const VIDEO_JOB_ORDER = new RegExp(
+  String.raw`^(?:make|create|generate|produce|render|film|shoot|start|queue)\s+(?:(?:me|us)\s+)?(?:(?:a|an|the|this|that|another)\s+)?(?:[\w'-]+\s+){0,4}` + VIDEO_JOB_NOUN,
+  "i",
+);
+const VIDEO_NAMED_HOLD = new RegExp(
+  String.raw`^no\s+(?:(?:actual|real|final)\s+)?` + VIDEO_JOB_NOUN +
+    String.raw`(?:$|[,.;!?]|\s+(?:yet|now|please|for now|just|only|until|before)\b)`,
+  "i",
+);
+const VIDEO_STOP_ACTION =
+  /^(?:do not|don't|not|never|no need to|wait to|hold off on|(?:i\s+)?(?:don't|do not)\s+want\s+(?:you\s+)?to)\s+(?:actually\s+)?(?:start\s+(?:to\s+)?(?:render(?:ing)?|generat(?:e|ing)|mak(?:e|ing)|creat(?:e|ing))|make|create|generate|produce|render(?:ing)?|film|shoot|start|queue)\b\s*/i;
+const VIDEO_STOP_TARGET = new RegExp(
+  String.raw`^(?:(?:me|us)\s+)?(?:(?:a|an|the|this|that|any|another)\s+)?(?:(?:actual|real|final|new|short|test|full|second|additional|narrated|chalkboard|vertical|\d{1,3}[-\s]?(?:s|secs?|seconds?|mins?|minutes?))\s+){0,3}` + VIDEO_JOB_NOUN,
+  "i",
+);
+const VIDEO_WAIT_FOR_APPROVAL =
+  /\b(?:before|until|unless|if|only\s+after|once|after)\s+(?:(?:my|our)\s+(?:approval|confirmation|permission|go-ahead)|(?:i|we)\s+(?:approve|confirm|like\s+(?:it|the plan)|say\s+go|give\s+(?:you\s+)?(?:the\s+)?go-ahead))\b/i;
+const VIDEO_CLAUSE_BREAK =
+  /[.!?;](?=\s|$)|\n+|(?:,\s*|\s+)(?:and\s+then|and|then|but|also)\s+|,\s*(?=(?:please\s+)?(?:do not|don't|never|no\s+(?:actual|real|video|render))\b)/i;
+
+function videoClauseLead(clause: string): string {
+  return clause.trim()
+    .replace(/^(?:(?:hey|okay|ok|please|first|next|now|also|for now)[,:\s]+)*/i, "")
+    .replace(/^(?:(?:can|could|would|will)\s+you(?:\s+please)?|i\s+(?:want|need|would like)(?:\s+you)?(?:\s+to)?|i'd like(?:\s+you)?(?:\s+to)?|let's)\s+/i, "")
+    .replace(/^(?:(?:just|only)\s+)*/i, "")
+    .replace(/^help(?:\s+(?:me|us))?\s+(?:with\s+)?/i, "");
+}
+
+function holdsVideo(clause: string): boolean {
+  if (VIDEO_NAMED_HOLD.test(clause) || /^(?:no|stop(?: the)?)\s+render(?:ing)?\b/i.test(clause)) return true;
+  const stop = VIDEO_STOP_ACTION.exec(clause);
+  if (!stop) return false;
+  const target = clause.slice(stop[0].length);
+  return VIDEO_STOP_TARGET.test(target) ||
+    /^(?:(?:it|anything|(?:another\s+)?one|that|yet|now|(?:the\s+)?(?:render|rendering|generation))\b\s*)?(?:$|[,.;!?]|(?:yet|now|please|for now|until|before|at all)\b)/i.test(target);
+}
+
+function videoRenderOrder(message: string): string | null {
+  const clauses = message.replace(/[’‘]/g, "'").split(VIDEO_CLAUSE_BREAK);
+  const leads = clauses.map(videoClauseLead);
+  if (leads.some(holdsVideo)) return null;
+  const waiting = VIDEO_WAIT_FOR_APPROVAL.test(message);
+  if (waiting && leads.some((clause) => VIDEO_JOB_ORDER.test(clause))) return null;
+  const plans = leads.map((clause) => {
+    const ownWords = clause.replace(/^(?:do not|don't|not|never)\s+/i, "");
+    return VIDEO_TEXT_IMPERATIVE.test(ownWords) || VIDEO_TEXT_OBJECT.test(ownWords.replace(VIDEO_TEXT_VERB, "")) ||
+      /^(?:how|what|why|where|when|which|should)\b[^.!?]{0,100}\b(?:storyboard|shot list|video (?:plan|script|prompt))\b/i.test(clause);
+  });
+  if (!plans.some(Boolean)) return message;
+
+  // Planning plus an independent, affirmative order still authorizes that video.
+  // Give the existing router that order, not the storyboard heading or its draft.
+  if (waiting) return null;
+  const renderAt = leads.findIndex((clause, i) => !plans[i] && VIDEO_JOB_ORDER.test(clause));
+  if (renderAt < 0) {
+    const referAt = leads.findIndex((clause, i) => !plans[i] && /^(?:render|generate|film|shoot)\s+it(?:\s+(?:now|please))?[,\s]*$/i.test(clause));
+    if (referAt < 0) return null;
+    const context = leads.slice(0, referAt).reverse().find((clause) => VIDEO_TEXT_OBJECT.test(clause.replace(VIDEO_TEXT_VERB, "")) && VIDEO_JOB_MENTION.test(clause));
+    const video = context && VIDEO_JOB_MENTION.exec(context);
+    return video && context ? "Make a " + context.slice(video.index).trim() : null;
+  }
+  const nextPlan = plans.indexOf(true, renderAt + 1);
+  return [leads[renderAt], ...clauses.slice(renderAt + 1, nextPlan < 0 ? undefined : nextPlan)]
+    .map((clause) => clause.trim()).filter(Boolean).join(". ");
+}
+
+/** Use the owner's actual words again before the optional model tool can spend. */
+export function declinesGeneratedVideo(message: string): boolean {
+  return videoRenderOrder(String(message || "").trim()) === null;
+}
+
 export function videoAsk(message: string): VideoAskResult | null {
-  const m = String(message || "").trim();
+  const m = videoRenderOrder(String(message || "").trim());
   if (!m) return null;
 
   const hint = VIDEO_RECIPE_HINTS.find((h) => h.re.test(m));
@@ -410,6 +525,11 @@ export function videoAsk(message: string): VideoAskResult | null {
   // A 3D model that happens to be OF a chalkboard is a 3D model. "make a 3D model
   // of a chalkboard" must not start a video render.
   if (is3dRequest(m)) return null;
+
+  // "Compose a soundtrack for my video" and "make an audio clip" request music.
+  // The mention of a video or a clip is not itself a second deliverable. The music
+  // detector excludes "make a music video" and "make a video with music".
+  if (isMusicRequest(m)) return null;
 
   // Naming a recipe is an order on its own when the message is short: someone
   // typing "chalkboard video: photosynthesis" has already said everything.
