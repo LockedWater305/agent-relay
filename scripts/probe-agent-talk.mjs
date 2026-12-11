@@ -97,7 +97,15 @@ const waitForReply = async (before) => {
   await page.waitForTimeout(500);
 };
 const talkAs = async (id) => {
-  await page.click(`#bzAgents .bzag-item[data-agent="${id}"]`);
+  const face = page.locator(`#bzAgents .bzag-item[data-agent="${id}"]`);
+  // A restored conversation is the active board item. Reach the same strip as a
+  // person does there: reveal it with the Agents tab before pressing the face.
+  if (!(await face.isVisible())) {
+    const tab = page.getByRole("button", { name: "Agents", exact: true });
+    await tab.click();
+    check("the Agents tab reveals the strip while a board item is active", await tab.getAttribute("aria-expanded") === "true");
+  }
+  await face.click();
   if (id === "bzilla") await page.waitForFunction(() => !document.documentElement.getAttribute("data-bz-agent"), null, { timeout: 8000 });
   else await page.waitForFunction((x) => document.documentElement.getAttribute("data-bz-agent") === x, id, { timeout: 8000 }).catch(() => {});
   await page.waitForTimeout(700);
