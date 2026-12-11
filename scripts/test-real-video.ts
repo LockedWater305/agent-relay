@@ -240,7 +240,7 @@ const seen: Seen[] = [];
 let polls = 0;
 let made = 0;
 let started42 = false;
-let mode: "ok" | "402" | "403" | "429" | "400" = "ok";
+let mode: "ok" | "402" | "403" | "429" | "400" | "404" | "501" = "ok";
 const VIDEO = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypmp42"), Buffer.alloc(4096, 7)]);
 const server = createServer((req, res) => {
   let raw = "";
@@ -259,6 +259,8 @@ const server = createServer((req, res) => {
       if (mode === "403") return send(403, { error: { message: "Prompt flagged by moderation: violence. No credits were charged." } });
       if (mode === "429") return send(429, { error: { message: "Rate limited" } });
       if (mode === "400") return send(400, { error: { message: "duration 9 is not supported; use 4, 6, 8" } });
+      if (mode === "404") return send(404, { error: { code: "model_not_found", message: "private fixture model and account identifiers" } });
+      if (mode === "501") return send(501, { error: { message: "This model does not support video generation. Private fixture account details." } });
       // The first job walks pending → in_progress → completed; later ones finish at once; a
       // prompt that says GONE finishes with a file the provider no longer has.
       const id = !started42 ? "job_42" : /GONE/.test(String(body?.prompt || "")) ? `gone_${++made}` : `job_${++made}`;
@@ -332,6 +334,13 @@ for (const [m, code, words] of [
   mode = m;
   const r = await startClip({ scene: "a squirrel running up a tree" });
   ok(`${m}: ${code}, said plainly`, !r.ok && r.code === code && words.test(r.error), r);
+}
+for (const m of ["404", "501"] as const) {
+  mode = m;
+  const r = await startClip({ scene: "a squirrel running up a tree" });
+  ok(`${m}: unsupported provider start is actionable, not a blind retry or a raw provider error`,
+    !r.ok && r.code === "unsupported_video" && /Check the video-provider settings/.test(r.error) &&
+      !/private|fixture|account|model_not_found/i.test(r.error) && !r.retryable, r);
 }
 mode = "ok";
 

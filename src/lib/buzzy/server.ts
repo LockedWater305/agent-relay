@@ -3109,7 +3109,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         model: spoken.model,
         finishReason: spoken.finishReason,
       };
-    } else if (typeof req.onText === "function" && !(loopTools && loopTools.length)) {
+    } else if (typeof req.onText === "function" && !videoJob && !videoRefusal && !(loopTools && loopTools.length)) {
       // Typed turns stream too. Buffered, a 489-char answer arrived 12.6s after
       // the question with nothing on screen; the same answer streams its first
       // words at ~1s. Tool turns stay buffered — a tool call needs the whole
@@ -3129,7 +3129,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
       // (a tool surface is what disables streaming). Emit ONE stage at the
       // start — a document and a chat reply are different waits, and the page
       // used to show only a seconds counter for both. The streaming branch
-      // above deliberately emits nothing before its first token.
+      // above deliberately emits nothing before its first token. Video status
+      // stays buffered so it cannot contradict the result while it is being checked.
       const bufferedStage = turnStageFor("buffered", {
         // A file is expected only when the person asked for one (or pressed
         // Do it / said go). A gate that merely allows a draft — one already
@@ -3852,6 +3853,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                 // Real footage of what they describe (clip.ts): the same limits and record
                 // as the pre-pass, for a follow-up the model decides ("now one at night").
                 if (!clipConfigured()) {
+                  videoRefusal = { code: "not_configured", error: "Real video isn't switched on here yet, so no video was made." };
                   return {
                     message:
                       "generate_video failed: the real-video maker is not switched on in this deployment. " +
@@ -3859,10 +3861,13 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                     errorCode: "not_configured",
                   };
                 }
-                if ((await videoJobsToday(userId)) >= videoDailyLimit()) {
+                const limit = videoDailyLimit();
+                if ((await videoJobsToday(userId)) >= limit) {
+                  videoRefusal = { code: "daily_limit", error: `Today's ${limit}-video limit is used up — it resets tomorrow.` };
                   return { message: "generate_video failed: today's video limit is used up. Nothing was charged.", errorCode: "daily_limit" };
                 }
                 if (!topic) {
+                  videoRefusal = { code: "needs_words", error: "Say what the video should show." };
                   return { message: "generate_video failed: say what the video shows in `topic`.", errorCode: "needs_words" };
                 }
                 const shape = String(content.shape ?? "");
@@ -3871,6 +3876,8 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
                   aspect: shape === "tall" ? "9:16" : shape === "square" ? "1:1" : "16:9",
                 });
                 if (!clipStarted.ok) {
+                  // Optional and direct real-video attempts share one truthful receipt.
+                  videoRefusal = { code: clipStarted.code, error: clipStarted.error };
                   return {
                     message:
                       `generate_video failed (${clipStarted.code}): ${clipStarted.error} ` +
@@ -4502,21 +4509,23 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
         : `I couldn't make that 3D model: ${threeDRefusal?.error ?? "the 3D service did not start it"}.`;
   }
 
-  // A video turn's reply went through checks written for audio, pictures and 3D,
-  // and "the video" is none of those. A video is minutes away, so there is exactly
-  // one true sentence for the turn: it is being made, and it will appear here. Say
-  // that one instead of whatever the model wrote.
-  if (wantsVideo && !renderedAudio && !renderedImage && !renderedDocText) {
-    const lie =
-      /\b(your|the)\s+(video|infographic|reel|explainer|chalkboard)\b[^.\n]{0,100}\b(is ready|has been (made|saved|created|rendered|generated)|is in your library|here it is|attached|is done)\b/i.test(
-        finalReply,
-      );
+  // The video receipt, not the model's prose, says whether a render started.
+  if ((wantsVideo || videoJob || videoRefusal) && !renderedAudio && !renderedImage && !renderedDocText) {
     if (videoJob) {
-      const label = recipeById(videoJob.recipe)?.label ?? "video";
-      if (lie || finalReply !== guardedReply) {
-        finalReply =
-          `I'm making that ${label.toLowerCase()} now — about ${videoJob.etaMinutes} minutes. ` +
-          "It will play right here the moment it is finished, and a copy goes to your Library.";
+      const readyClaim =
+        /\b(your|the)\s+(video|infographic|reel|explainer|chalkboard)\b[^.\n]{0,100}\b(is ready|has been (made|saved|created|rendered|generated)|is in your library|here it is|attached|is done)\b/i;
+      const denied =
+        /\b(?:real[- ]video|(?:the |your |this )?video(?: (?:generation|rendering|service))?)\b[^.!?\n]{0,80}\b(?:unavailable|(?:not|isn['’]t|wasn['’]t) (?:available|switched on|configured|enabled|started|made|generated|rendered))\b|\b(?:can['’]t|couldn['’]t|cannot|could not|didn['’]t|did not|unable to)\s+(?:make|create|generate|start|render)\b[^.!?\n]{0,42}\b(?:a video|the video|that video|videos|a clip|the clip)\b/i;
+      const retry = /^\s*(?:please\s+)?(?:ask(?: me)? again|try again|retry the (?:render|video))\b/i;
+      const parts = finalReply.split(/(?<=[.!?])\s+|\n+/);
+      const wrong = (sentence: string) => readyClaim.test(sentence) || denied.test(sentence) || retry.test(sentence);
+      if (parts.some(wrong) || finalReply !== guardedReply) {
+        const label = recipeById(videoJob.recipe)?.label ?? "video";
+        const status = 'I started that ' + label.toLowerCase() + '. Estimated wait: about ' + videoJob.etaMinutes +
+          ' minutes. The finished video will appear here and in your Library.';
+        // A written plan can be useful even when the model got the render status wrong.
+        const written = finalReply === guardedReply ? parts.filter((sentence) => !wrong(sentence)).join("\n").trim() : "";
+        finalReply = written ? status + "\n\n" + written : status;
       }
     } else if (videoRefusal) {
       finalReply = `I couldn't start that video: ${videoRefusal.error}`;
@@ -5230,7 +5239,7 @@ export async function chatLoop(req: ChatRequest): Promise<ChatResponse> {
   // the card can say what is being made and how long it has left.
   if (videoJob) response.video = videoJob;
   // A refusal is never silent: the widget shows the reason it could not start.
-  if (videoRefusal) response.warning = response.warning || videoRefusal.error;
+  if (!videoJob && videoRefusal) response.warning = response.warning || videoRefusal.error;
 
   // ── The artifact envelope ──────────────────────────────────────────
   // One list of what this turn actually produced. The client renders these and

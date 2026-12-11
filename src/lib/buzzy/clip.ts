@@ -303,15 +303,29 @@ export function sameProvider(url: string, base = clipBase()): boolean {
 }
 
 /** A sentence for the person; the provider's own words stay out of logs. */
-function explain(status: number, text: string): ClipFailure {
+function explain(status: number, text: string, starting = false): ClipFailure {
   let said = "";
+  let providerCode = "";
   try {
-    const j = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+    const j = JSON.parse(text) as { error?: { message?: string; code?: string } | string; message?: string; code?: string };
     said = typeof j.error === "string" ? j.error : j.error?.message || j.message || "";
+    providerCode = String((typeof j.error === "object" && j.error?.code) || j.code || "").toLowerCase();
   } catch {
     said = "";
   }
   said = String(said).replace(/\s+/g, " ").trim().slice(0, 200);
+  // Use provider details only to recognize a setup/model mismatch. They may
+  // contain account or routing data and must not be copied into this message.
+  if (starting && [400, 403, 404, 405, 422, 501].includes(status) && (
+    /^(?:unsupported_model|model_not_supported|model_not_found|unknown_model|video_not_supported|unsupported_operation|not_implemented)$/.test(providerCode) ||
+    /\b(?:does not|doesn['’]t|cannot|can['’]t) support (?:real )?video(?: generation)?\b|\bvideo(?: generation)? (?:is )?(?:unsupported|not supported|not implemented)\b|\b(?:unsupported|unknown) model\b|\bmodel\b[^.\n]{0,60}\b(?:not found|does not exist|not supported)\b/i.test(said)
+  )) {
+    return {
+      ok: false,
+      code: "unsupported_video",
+      error: "The connected video provider doesn't support this model or video request. Check the video-provider settings.",
+    };
+  }
   if (status === 401) return { ok: false, code: "bad_key", error: "The video maker turned down BeeZilla's key." };
   if (status === 402) {
     return { ok: false, code: "no_credit", error: "The video maker's account is out of credit, so no video was started. Nothing was charged." };
@@ -369,7 +383,7 @@ export async function startClip(ask: ClipAsk): Promise<ClipStarted | ClipFailure
     return { ok: false, code: "unreachable", retryable: true, error: `Could not reach the video maker: ${(e as Error).message.slice(0, 120)}` };
   }
   const text = await res.text().catch(() => "");
-  if (!res.ok) return explain(res.status, text);
+  if (!res.ok) return explain(res.status, text, true);
   let j: { id?: unknown; status?: unknown };
   try {
     j = JSON.parse(text) as typeof j;
