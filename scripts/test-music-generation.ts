@@ -27,6 +27,24 @@ const requests = [
   ["Make a short folk song.", 20],
   ["Make a preview of a full song.", 20],
   ["Make a twenty minute song. Duration 25 minutes.", 300],
+  ["Make a 30 second piece of music.",30],
+  ["Compose a three-minute piece of music.",180],
+  ["Make me a piece of music that's 30 seconds long.",30],
+  ["Make me a track that is three minutes long.",180],
+  ["Make a 30s song.",30],
+  ["Make a score that lasts two minutes and 30s.",150],
+  ["Compose a 3-minute piece of music with a 15-second intro.",180],
+  ["Make a track based on my old song, make it exactly 30 seconds long.",30],
+  ["Make a song at 130 BPM with 30 lines of lyrics and a 15-second intro.",120],
+  ["Make a full piece of music for 15 seconds each.",120],
+  ["Make a full piece of music 15 seconds per verse.",120],
+  ["Make a piece of music that is 15 seconds for each verse.",120],
+  ["Make a full song inspired by a three-minute reference track.",120],
+  ["My previous track is three minutes long. Make a new song.",120],
+  ["Use the reference track's length of 15 seconds as context. Compose a full song.",120],
+  ["Make a 30-second piece of music inspired by the previous track that is three minutes long.",30],
+  ["Make me a song. The uploaded track runtime is 3 minutes.",120],
+  ["The 15-second reference track is attached. Make a new song.",120],
 ] as const;
 for (const [brief, seconds] of requests) {
   assert.equal(musicRequestSeconds(brief), seconds, brief);
@@ -111,6 +129,10 @@ try {
   for (const [brief, seconds] of [
     ["Make a 30-second soundtrack for my video.", 30],
     ["Make a three-minute song.", 180],
+    ["Make a 30 second piece of music.", 30],
+    ["Compose a three-minute piece of music.", 180],
+    ["Make me a piece of music that's 30 seconds long.", 30],
+    ["Make me a track that is three minutes long.", 180],
   ] as const) {
     fixture = new Response(new Uint8Array(fixtureMp3(15)));
     const before = calls.length;
@@ -150,7 +172,12 @@ try {
   const managed = await generateMusic("Make me a full song");
   assert.ok(!managed.ok && managed.code === "music_too_short", "do not trust the proxy's advertised duration");
   assert.equal(calls.at(-1)!.body.seconds, 120);
-  for (const [brief, seconds] of [["Make a 30-second soundtrack.", 30], ["Make a three-minute song.", 180]] as const) {
+  for (const [brief, seconds] of [
+    ["Make a 30-second soundtrack.", 30],
+    ["Make a three-minute song.", 180],
+    ["Make a 30 second piece of music.", 30],
+    ["Compose a three-minute piece of music.", 180],
+  ] as const) {
     fixture = new Response(new Uint8Array(fixtureMp3(15)), { headers: { "x-bz-seconds": String(seconds) } });
     const before = calls.length;
     const truncated = await generateMusic(brief);
