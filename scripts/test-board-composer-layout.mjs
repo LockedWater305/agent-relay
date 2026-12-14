@@ -64,12 +64,16 @@ async function run(base) {
   const input = page.locator("#chatInput");
   assert.deepEqual(errors, []);
   await page.locator(".ob-see-board").click();
+  assert.deepEqual(errors, []);
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const measurements = [];
   for (const [width, agents] of cases) {
     await page.setViewportSize({ width, height: 800 });
     await page.evaluate(on => document.documentElement.classList.toggle("bz-has-agents", on), agents);
-    await input.fill("A message");
+    // On the old layout the box can collapse to zero pixels. Measure that
+    // failure even when browser-visible input would be impossible.
+    if (base) await input.evaluate(el => { el.value = "A message"; });
+    else await input.fill("A message");
     await settle();
     const metrics = await page.evaluate(selectors => {
       const rect = s => document.querySelector(s).getBoundingClientRect();
