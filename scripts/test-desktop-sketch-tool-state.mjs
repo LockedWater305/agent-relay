@@ -31,7 +31,7 @@ try {
   await page.route("**/*", route => {
     const req = route.request(), u = new URL(req.url()), path = u.pathname;
     if (u.origin !== origin || req.method() !== "GET") {
-      badRequests.push([u.origin, req.method()]);
+      badRequests.push([u.origin, path, req.method()]);
       return route.abort();
     }
     if (path === "/buzzy/sketch") return route.fulfill({ contentType: "text/html", body: html });
@@ -54,10 +54,11 @@ try {
   const names = ["Select", "Brush", "Line", "Arrow", "Box", "Note"];
   const tools = page.locator(".bz-toolbar [data-tool]");
   const problems = [];
+  // Resize the existing board. Reloading a board would trigger its pagehide autosave.
+  await page.goto(origin + "/buzzy/sketch?job=fixture");
+  await page.getByText("Fixture board", { exact: true }).waitFor();
   for (const [width, height] of [[1200, 840], [960, 640]]) {
     await page.setViewportSize({ width, height });
-    await page.goto(origin + "/buzzy/sketch?job=fixture");
-    await page.getByText("Fixture board", { exact: true }).waitFor();
     assert.deepEqual(await tools.allTextContents(), names);
     async function verify(index, event) {
       const selected = names[index];
