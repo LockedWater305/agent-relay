@@ -145,6 +145,15 @@ try {
       await page.keyboard.press("Enter");
       assert.ok(await page.locator("#paperDrop").isHidden());
       assert.equal(await box.inputValue(), "A message\nMore");
+      if (voice) {
+        const end = page.locator("#voiceStageEnd");
+        await end.focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await page.locator("#voiceStage").isHidden(), true);
+        assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+        assert.equal(await page.evaluate(() => document.activeElement.id), "voiceToggle");
+        assert.equal(await box.inputValue(), "A message\nMore");
+      }
       await box.fill("");
       await page.locator("#chatSend").click();
       await box.focus();
