@@ -280,6 +280,33 @@ try {
   async function talkState(expression) {
     return (await cdp("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true})).result.value;
   }
+  // A narrow CSS viewport equivalent to a 960x640 window at 200% zoom.
+  // This checks the packaged renderer, not the native menu accelerator.
+  await cdp("Emulation.setDeviceMetricsOverride",{width:480,height:320,deviceScaleFactor:1,mobile:false});
+  try {
+    const narrow = await talkState(`(async () => {
+      const viewport = {width:window.innerWidth,height:window.innerHeight};
+      const controls = {};
+      for (const id of ["chatInput","micBtn","chatSend"]) {
+        const el = document.getElementById(id);
+        if (!el) { controls[id] = {visible:false,focused:false,uncovered:false}; continue; }
+        el.scrollIntoView({block:"nearest",inline:"nearest"});
+        el.focus();
+        await new Promise(requestAnimationFrame);
+        const b=el.getBoundingClientRect();
+        const visible=b.width>0&&b.height>0&&b.left>=-1&&b.right<=innerWidth+1&&b.top>=-1&&b.bottom<=innerHeight+1;
+        const hit=document.elementFromPoint(b.left+b.width/2,b.top+b.height/2);
+        controls[id]={visible,focused:document.activeElement===el,uncovered:!!hit&&el.contains(hit)};
+      }
+      return {viewport,nav:!!document.querySelector("#bzNav"),controls};
+    })()`);
+    console.log("WINDOWS_TALK_NARROW_REFLOW_FIXTURE:" + JSON.stringify(narrow));
+    assert.deepEqual(narrow.viewport,{width:480,height:320});
+    assert.equal(narrow.nav,true);
+    for (const id of ["chatInput","micBtn","chatSend"]) assert.deepEqual(narrow.controls[id],{visible:true,focused:true,uncovered:true},id);
+  } finally {
+    await cdp("Emulation.clearDeviceMetricsOverride");
+  }
   const history = await talkState(`(async () => {
     const toggle=document.getElementById("sessionsToggle"), drawer=document.getElementById("sessionsDrawer");
     const close=document.getElementById("sessionsClose"), start=document.getElementById("drawerNewChat");
