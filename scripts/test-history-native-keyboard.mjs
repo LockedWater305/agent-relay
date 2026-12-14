@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const p=mkdtempSync(join(tmpdir(),'bz-history-qa-'));
+const child=spawn(process.env.CHROME_BIN || 'google-chrome',['--headless=new','--no-sandbox','--disable-background-networking','--disable-component-update','--disable-sync','--no-first-run','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost','--remote-debugging-port=0','--user-data-dir='+p,'about:blank'],{stdio:'ignore'});
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+let socket;
+try {
+ let port;
+ for(let i=0;i<100&&!port;i++){try{port=readFileSync(join(p,'DevToolsActivePort'),'utf8').split('\n')[0]}catch{await delay(100)}}
+ assert.ok(port,'Chromium debug port');
+ const list=await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
+ socket=new WebSocket(list.find(x=>x.type==='page').webSocketDebuggerUrl);
+ await new Promise((resolve,reject)=>{socket.onopen=resolve; socket.onerror=reject});
+ let seq=0;const pending=new Map();
+ socket.onmessage=event=>{const m=JSON.parse(event.data);const cb=pending.get(m.id);if(cb){pending.delete(m.id);m.error?cb[1](m.error):cb[0](m.result)}};
+ const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;pending.set(id,[resolve,reject]);socket.send(JSON.stringify({id,method,params}))});
+ const evaluate=async expression=>{const result=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw Error(JSON.stringify(result.exceptionDetails));return result.result.value};
+ const key=async (value,code)=>{await call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:value,code:value,windowsVirtualKeyCode:code});await call('Input.dispatchKeyEvent',{type:'keyUp',key:value,code:value,windowsVirtualKeyCode:code})};
+ const src=readFileSync('public/buzzy/talk.html','utf8');
+ const trigger=src.match(/<button id="sessionsToggle"[^>]*>History<\/button>/)[0];
+ const aside=src.match(/<aside id="sessionsDrawer"[\s\S]*?<\/aside>/)[0];
+ const overlay=src.match(/<div id="sessionsOverlay"[^>]*><\/div>/)[0];
+ const functions=src.slice(src.indexOf('    function openSessionsDrawer()'),src.indexOf('    // Handle auth/errors'));
+ const events=src.split('\n').filter(x=>/sessionsToggle.*onclick|sessionsClose.*onclick/.test(x)).join('\n')+'\n'+src.match(/    document.getElementById\("sessionsDrawer"\).addEventListener\("keydown",[\s\S]*?^    \}\);/m)[0];
+ await evaluate("document.body.innerHTML="+JSON.stringify(trigger+overlay+aside+'<button id="after">After</button>'));
+ await evaluate("var latestTranscriptRead=null, loads=0; function loadSessions(){loads++;}"+functions+events);
+ const active=()=>evaluate('document.activeElement.id');
+ await evaluate('sessionsToggle.focus()');
+ await key('Tab',9);assert.equal(await active(),'after','closed History removes drawer controls from native Tab order');
+ await evaluate('sessionsToggle.focus()');
+ await key('Enter',13);assert.equal(await active(),'sessionsClose');
+ assert.equal(await evaluate("sessionsToggle.getAttribute('aria-expanded')"),'true');
+ await key('Tab',9);assert.equal(await active(),'drawerNewChat');
+ await key('Escape',27);assert.equal(await active(),'sessionsToggle');
+ assert.equal(await evaluate("sessionsToggle.getAttribute('aria-expanded')"),'false');
+ await key('Enter',13);
+ await delay(230);
+ assert.equal(await active(),'sessionsClose');
+ assert.equal(await evaluate("sessionsOverlay.classList.contains('hidden')"),false);
+ assert.equal(await evaluate('loads'),2);
+ console.log('PASS: native Tab, Enter to open, Escape/return focus, and rapid reopen');
+} finally {socket?.close();child.kill();await delay(200);rmSync(p,{recursive:true,force:true})}
