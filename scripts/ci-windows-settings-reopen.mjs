@@ -174,8 +174,13 @@ async function launch(phase, firstSnapshot) {
           const response = JSON.parse(event.data);
           if (response.id !== ticket) return;
           clearTimeout(timer);
-          if (response.error || response.result?.exceptionDetails) fail(Error(method + " failed"));
-          else done(response.result);
+          if (response.error || response.result?.exceptionDetails) {
+            // Log the protocol stage, never arguments, browser data or app output.
+            const info = response.result?.exceptionDetails;
+            const navigation = /context.*destroyed|cannot find context|navigat/i.test(response.error?.message || "");
+            const cause = navigation ? "navigation" : info ? "script line " + info.lineNumber : "protocol " + response.error?.code;
+            fail(Error(method + " failed on launch " + phase + " command " + ticket + ": " + cause));
+          } else done(response.result);
         });
         ws.send(JSON.stringify({ id: ticket, method, params }));
       });
@@ -195,14 +200,31 @@ async function launch(phase, firstSnapshot) {
     }
     throw Error("Window missing on launch " + phase);
   };
+  // A target URL can be advertised before the preceding renderer document is
+  // gone. Poll only a read-only DOM predicate, never a click or form action.
+  async function ready(target, path, id) {
+    const probe = 'location.pathname === ' + JSON.stringify(path) +
+      ' && document.readyState === "complete" && !!document.getElementById(' + JSON.stringify(id) + ')';
+    for (let n = 0; n < 60; n++) {
+      try {
+        if (await evaluate(target, probe)) {
+          console.log("Ready " + path + " in process " + phase);
+          return;
+        }
+      } catch (error) {
+        console.log("Read-only readiness: " + error.message);
+      }
+      await delay(250);
+    }
+    throw Error("Document never became ready: " + path);
+  }
   try {
     console.log("Starting clean process " + phase);
     const main = await targetFor(talk);
     if (phase === 2) {
       // Normal launch into Talk, without the first-run window. Load the same
       // local Settings route in this sandboxed renderer, not a test document.
-      const usable = await evaluate(main, '(async () => {for(let i=0;i<80;i++){if(document.readyState==="complete"&&document.getElementById("chatInput"))return true;await new Promise(r=>setTimeout(r,100));}return false})()');
-      assert.ok(usable, "Configured Talk did not finish opening");
+      await ready(main, "/buzzy/talk", "chatInput");
       await delay(500);
       assert.ok(!(await pages()).some(settings), "Configured desktop reopened onboarding");
       const kind = new URL(main.url).origin;
@@ -210,6 +232,7 @@ async function launch(phase, firstSnapshot) {
       await command(main, "Page.navigate", { url: kind + "/buzzy/settings.html" });
     }
     const target = await targetFor(settings);
+    await ready(target, "/buzzy/settings.html", "save-inference");
     if (phase === 2) {
       assert.equal(target.id, main.id);
       assert.ok(snapshot(true).every((file, i) => file === firstSnapshot[i]), "A cold open rewrote a saved credential");
@@ -217,6 +240,7 @@ async function launch(phase, firstSnapshot) {
       assert.notEqual(target.id, main.id, "First-run Settings should be a separate window");
     }
     const args = [phase, kinds, fake, url, model].map(value => JSON.stringify(value)).join(",");
+    console.log("Beginning Settings actions, process " + phase);
     const observed = await evaluate(target, "(" + checkPage.toString() + ")(" + args + ")", 250000);
     console.log("SETTINGS_REOPEN_" + phase + ":" + JSON.stringify(observed));
     assert.deepEqual(observed, [
