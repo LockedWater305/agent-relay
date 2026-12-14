@@ -1,0 +1,24 @@
+name: Talk Recent work keyboard actions (review only)
+on:
+  push:
+    branches: ["carrot/test-recent-actions-20261214"]
+permissions:
+  contents: read
+jobs:
+  keyboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Test Talk with synthetic local records only
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/recent/scripts" "$RUNNER_TEMP/recent/public/buzzy"
+          cp public/buzzy/talk.html "$RUNNER_TEMP/recent/public/buzzy/"
+          cp scripts/browser-desktop-recent-work.mjs "$RUNNER_TEMP/recent/scripts/"
+          cd "$RUNNER_TEMP/recent"
+          npm install --no-audit --no-fund --ignore-scripts --no-save playwright@1.61.1
+          BROWSER_PATH="$(command -v google-chrome)" node scripts/browser-desktop-recent-work.mjs
