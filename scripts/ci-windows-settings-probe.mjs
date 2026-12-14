@@ -17,7 +17,9 @@ const port = portProbe.address().port;
 await new Promise(resolve => portProbe.close(resolve));
 
 const fixture = mkdtempSync(join(tmpdir(), "bee-settings-fixture-"));
-let mockAsrRequests = 0;
+let mockAsrRequests = 0, writtenReplies = 0;
+const requestedReadouts = [];
+const fullReply = "The express stops along the river and continues through the hills. ".repeat(18) + "The last station is Utrecht.";
 const mockProvider = createHttpServer((req, res) => {
   if (req.method !== "POST" || req.url !== "/v1/chat/completions") { res.writeHead(404).end(); return; }
   let body = "";
@@ -29,13 +31,33 @@ const mockProvider = createHttpServer((req, res) => {
     try {
       const request = JSON.parse(body);
       const pair = request.messages?.[1]?.content;
-      if (!Array.isArray(pair) || !pair.some(p => p.type === "input_audio" && p.input_audio?.format === "wav")) {
-        res.writeHead(422).end(); return;
+      if (Array.isArray(pair) && pair.some(p => p.type === "input_audio" && p.input_audio?.format === "wav")) {
+        mockAsrRequests++;
+        res.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({
+          choices: [{message:{content:"Open Bee Zilla dot net, then say Bezella."}}],
+        }));
+        return;
       }
-      mockAsrRequests++;
-      res.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({
-        choices: [{message:{content:"Open Bee Zilla dot net, then say Bezella."}}],
-      }));
+      if (!request.stream) {
+        res.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({
+          model:"windows-fixture", choices:[{message:{content:"{}"}, finish_reason:"stop"}],
+        }));
+        return;
+      }
+      if (request.tools?.length) { res.writeHead(422).end(); return; }
+      let delta;
+      if (request.modalities?.includes("audio")) {
+        const text = request.messages?.at(-2)?.content;
+        if (typeof text !== "string" || !text.trim()) { res.writeHead(422).end(); return; }
+        requestedReadouts.push(text);
+        delta = {audio:{data:"AAAAAA==", transcript:text}};
+      } else {
+        writtenReplies++;
+        delta = {content:fullReply};
+      }
+      res.writeHead(200, {"content-type":"text/event-stream"});
+      res.write("data: " + JSON.stringify({model:"windows-fixture", choices:[{delta}]}) + "\n\n");
+      res.end("data: " + JSON.stringify({choices:[{delta:{},finish_reason:"stop"}]}) + "\n\ndata: [DONE]\n\n");
     } catch { res.writeHead(422).end(); }
   });
 });
@@ -126,9 +148,20 @@ try {
     const raw = await fetch("/api/buzzy/transcribe", { method: "POST", headers: {"content-type": "audio/wav"},
       body: new Uint8Array(4096), signal: AbortSignal.timeout(10000) });
     const asr = await raw.json();
+    const chat = await fetch("/api/buzzy/chat", { method: "POST", headers: {"content-type":"application/json"},
+      body: JSON.stringify({ message:"Tell me a story about a train.", mode:"chat", voice:true }),
+      signal: AbortSignal.timeout(45000) });
+    const events = (await chat.text()).split("\\n\\n").filter(s => s.startsWith("event: ")).map(s => {
+      const lines = s.split("\\n");
+      return { kind: lines[0].slice(7), data: JSON.parse(lines[1].slice(6)) };
+    });
+    const done = events.find(e => e.kind === "done")?.data;
+    const chatOk = chat.ok && done?.ok === true;
+    const full = chatOk && done.reply === ${JSON.stringify(fullReply)};
+    const audio = events.filter(e => e.kind === "audio").length;
     // The expected key is synthetic but still never print even the redacted value.
     const status = await window.beezilla.settings.get();
-    return { bridge, enabled: true, before, after, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
+    return { bridge, enabled: true, before, after, chatOk, full, audio, complete: done?.voiceIncomplete !== true, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
   })()`;
   ws.send(JSON.stringify({ id: commandId, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
   const result = await response;
@@ -140,7 +173,12 @@ try {
   assert.equal(result.cleared, true, "Saved fake text should be removed from the input");
   assert.equal(result.stored, true, "The local Settings bridge did not return the saved configuration");
   assert.equal(result.recognized, true, "The exact Windows app did not correct the synthetic recorder text");
-  assert.equal(mockAsrRequests, 1, "Exactly one synthetic provider call is expected");
+  assert.equal(mockAsrRequests, 1, "Exactly one synthetic ASR request is expected");
+  assert.equal(result.chatOk, true, "The local voice turn did not settle");
+  assert.equal(result.full, true, "The written voice reply lost part of the complete answer");
+  assert.equal(writtenReplies, 1, "The answer was generated more than once");
+  assert.ok(result.complete && result.audio >= 2 && result.audio === requestedReadouts.length, "The local voice route lost or duplicated playback");
+  assert.equal(requestedReadouts.join(""), fullReply, "The reader did not request every part of the final visible text in order");
 } catch (error) {
   console.error(output.slice(-15).join("\n"));
   throw error;
