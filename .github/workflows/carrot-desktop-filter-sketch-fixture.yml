@@ -1,0 +1,45 @@
+name: Isolated Library and Sketch regression fixtures
+on:
+  push:
+    branches: ["carrot/check-desktop-filter-sketch-20261214"]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Run local-only scripted regression fixtures
+        run: |
+          node --test scripts/test-desktop-library-file-status.mjs scripts/test-desktop-library-csv.mjs scripts/test-desktop-library-keyboard.mjs scripts/test-desktop-library-filter.mjs scripts/test-desktop-library-intent.mjs
+      - name: Provision only the two Playwright packages pinned in the lockfile
+        run: |
+          mkdir -p "$RUNNER_TEMP/fixture"
+          node <<'NODE'
+          const packages = require('./package-lock.json').packages;
+          const write = (f, v) => require('fs').writeFileSync(process.env.RUNNER_TEMP+'/fixture/'+f, JSON.stringify(v));
+          const config = { name: 'local-layout-fixture', version:'1.0.0', private:true, devDependencies:{ playwright: packages['node_modules/playwright'].version } };
+          const deps = {'':config};
+          for (const name of ['playwright','playwright-core','fsevents']) {
+            const dep = packages['node_modules/'+name];
+            if(!dep.resolved.startsWith('https://registry.npmjs.org/'+name+'/') || !dep.integrity.startsWith('sha512-')) throw Error(name);
+            deps['node_modules/'+name] = dep;
+          }
+          write('package.json',config);
+          write('package-lock.json',{name:config.name,version:config.version,lockfileVersion:3,requires:true,packages:deps});
+          NODE
+          npm ci --prefix "$RUNNER_TEMP/fixture" --ignore-scripts --omit=optional --no-audit --no-fund
+      - name: Run the intercepted loopback-only Chromium fixture
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/fixture/node_modules"
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          node --test scripts/test-desktop-sketch.mjs
+          node scripts/test-desktop-sketch-tool-state.mjs
