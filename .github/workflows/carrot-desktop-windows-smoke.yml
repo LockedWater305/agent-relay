@@ -40,3 +40,35 @@ jobs:
           if (-not (Test-Path dist-desktop/win-unpacked/BeeZilla.exe)) { throw "Windows app is missing" }
           if (-not (Test-Path dist-desktop/win-unpacked/resources/app/.output/server/index.mjs)) { throw "Packaged runtime is missing" }
           node desktop/smoke.mjs dist-desktop/win-unpacked/resources/app
+      - name: Open the real first-run desktop window with a temporary profile
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP "beezilla-first-run-window"
+          New-Item -ItemType Directory -Path $fixture -Force | Out-Null
+          $env:BZ_DATA_DIR = Join-Path $fixture "data"
+          $env:BZ_LOG_DIR = Join-Path $fixture "logs"
+          $env:BZ_DISABLE_UPDATES = "1"
+          $env:BZ_CONNECT_DISABLED = "1"
+          $env:BZ_CLOUD_URL = "http://127.0.0.1:1"
+          $env:BZ_CHAT_KEY = ""
+          $env:BZ_CHAT_BASE_URL = ""
+          $env:BZ_CHAT_MODEL = ""
+          $env:BZ_RUNTIME = "local"
+          $env:BZ_FIRSTRUN_TEST = "1"
+          $env:ELECTRON_ENABLE_LOGGING = "1"
+          $exe = Resolve-Path "dist-desktop/win-unpacked/BeeZilla.exe"
+          $output = Join-Path $fixture "stdout.log"
+          $errors = Join-Path $fixture "stderr.log"
+          $profile = Join-Path $fixture "profile"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--user-data-dir=$profile", '--disable-background-networking', '--host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"') -RedirectStandardOutput $output -RedirectStandardError $errors -PassThru
+          if (-not $p.WaitForExit(105000)) {
+            taskkill /PID $p.Id /T /F
+            throw "First-run window didn't exit"
+          }
+          $p.Refresh()
+          $logs = (Get-Content $output -Raw) + [Environment]::NewLine + (Get-Content $errors -Raw)
+          $mainLog = Join-Path $env:BZ_LOG_DIR "main.log"
+          if (Test-Path $mainLog) { $logs += [Environment]::NewLine + (Get-Content $mainLog -Raw) }
+          $logs -split [Environment]::NewLine | Where-Object { $_ -match 'onboarding|settings window opened|loadURL |failed to start|disabled by BZ_DISABLE_UPDATES' } | ForEach-Object { Write-Output $_ }
+          if ($p.ExitCode -ne 0 -or $logs -notmatch 'onboarding: no inference configured' -or $logs -notmatch 'settings window opened .*\/buzzy\/settings\.html' -or $logs -notmatch 'loadURL resolved .*\/buzzy\/talk') {
+            throw "The published runtime starts, but real first-run window validation failed"
+          }
