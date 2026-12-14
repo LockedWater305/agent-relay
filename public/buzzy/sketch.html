@@ -85,7 +85,7 @@
     <button id="redo" title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
     <button id="clear">Clear drawing</button>
     <button id="save">Save</button>
-    <span id="savedFlag" style="font-size:.76rem;align-self:center"></span>
+    <span id="savedFlag" role="status" aria-live="polite" aria-atomic="true" style="font-size:.88rem;align-self:center"></span>
     <button id="shot" title="Download a PNG of the board">Export PNG</button>
     <button id="svg" title="Download the drawing as vector SVG (images are not included)">Export SVG</button>
     <button id="fsBtn" type="button" data-bz-fullscreen-toggle
@@ -150,6 +150,7 @@
       undoStack.push(JSON.stringify({ strokes: strokes, images: images }));
       if (undoStack.length > 50) undoStack.shift();
       redoStack.length = 0;
+      boardChanged();
       autoSave();
     }
 
@@ -162,32 +163,52 @@
       clearTimeout(saveTimer);
       saveTimer = setTimeout(function () { flushSave(); }, 1200);
     }
-    function flushSave() {
+    var editVersion = 0;
+    function showSaveState(message, color, temporary) {
+      var el = document.getElementById("savedFlag");
+      clearTimeout(el._t);
+      if (el.textContent !== message) el.textContent = message;
+      el.style.color = color;
+      if (temporary) {
+        el._t = setTimeout(function () { el.textContent = ""; }, 2500);
+      }
+    }
+    // Track changes separately from scheduling: undo, redo and image drags also
+    // invalidate an earlier acknowledgement, without starting a new autosave.
+    function boardChanged() {
+      editVersion++;
+      showSaveState("Unsaved changes", "var(--bz-yellow)");
+    }
+    async function flushSave() {
       if (!jobId) return;
       if (saving) { saveAgain = true; return; }
       saving = true;
-      fetch("/api/buzzy/art", {
-        method: "POST", credentials: "same-origin", keepalive: true,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "save", jobId: jobId, board: boardJson() }),
-      }).then(function (r) { if (!r.ok) throw new Error("save failed"); setSaved(true); })
-        .catch(function () { setSaved(false); })
-        .then(function () {
-          saving = false;
-          if (saveAgain) { saveAgain = false; flushSave(); }
+      var sentVersion = editVersion;
+      showSaveState("Saving board…", "var(--bz-text)");
+      try {
+        var response = await fetch("/api/buzzy/art", {
+          method: "POST", credentials: "same-origin", keepalive: true,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "save", jobId: jobId, board: boardJson() }),
         });
-    }
-    function setSaved(ok) {
-      var el = document.getElementById("savedFlag");
-      if (!el) return;
-      el.textContent = ok ? "Saved to project" : "Not saved — retrying";
-      el.style.color = ok ? "#6ee7a8" : "#ff6b6b";
-      if (ok) { clearTimeout(el._t); el._t = setTimeout(function () { el.textContent = ""; }, 2500); }
+        if (!response.ok) throw new Error("Save failed");
+        var result = await response.json();
+        if (!result || result.ok !== true || result.saved !== true) throw new Error("Save not confirmed");
+        if (saveAgain) return;
+        if (sentVersion !== editVersion || draft) showSaveState("Unsaved changes", "var(--bz-yellow)");
+        else showSaveState("Saved to project", "var(--bz-good)", true);
+      } catch {
+        if (!saveAgain) showSaveState("Not saved. Choose Save to try again.", "var(--bz-bad)");
+      } finally {
+        saving = false;
+        if (saveAgain) { saveAgain = false; flushSave(); }
+      }
     }
     window.addEventListener("pagehide", function () { if (jobId) flushSave(); });
     document.addEventListener("visibilitychange", function () { if (document.hidden) flushSave(); });
     function applySnapshot(json) {
       var d = JSON.parse(json);
+      boardChanged();
       strokes = d.strokes || [];
       images = d.images || [];
       renderImages();
@@ -377,6 +398,7 @@
       draft.id = newId();
       strokes.push(draft);
       draft = null;
+      boardChanged();
       redraw();
       setStatus(strokes.length + " marks on the board");
     });
@@ -431,8 +453,10 @@
       var im = images.find(function (x) { return x.id === drag.id; });
       if (!im) return;
       var dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+      var oldX = im.x, oldY = im.y, oldW = im.w, oldH = im.h;
       if (drag.mode === "move") { im.x = drag.ox + dx; im.y = drag.oy + dy; }
       else { im.w = Math.max(40, drag.ow + dx); im.h = Math.max(40, drag.oh + dy); }
+      if (im.x !== oldX || im.y !== oldY || im.w !== oldW || im.h !== oldH) boardChanged();
       renderImages();
     });
     window.addEventListener("pointerup", function () { drag = null; });
@@ -558,10 +582,9 @@
     }
 
     document.getElementById("save").addEventListener("click", function () {
-      if (!jobId) { setStatus("This board is not attached to a project yet — Create once and it will be."); return; }
+      if (!jobId) { showSaveState("Not saved. This board has no project yet.", "var(--bz-bad)"); return; }
       clearTimeout(saveTimer);
       flushSave();
-      setStatus("Board saved.");
     });
 
     // The drawing is already vectors — {tool, colour, width, points} — so an SVG
@@ -793,6 +816,7 @@
         .then(function (r) { return r.json(); })
         .then(function (d) {
           if (d && d.board) {
+            editVersion++;
             strokes = d.board.strokes || [];
             images = d.board.images || [];
           }

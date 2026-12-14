@@ -10,7 +10,7 @@ const pages = readFileSync(new URL("../src/lib/buzzy/pages.nitro.ts", import.met
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-async function openBoard() {
+async function openBoard({ images = [] } = {}) {
   const events = () => ({
     listeners: {},
     addEventListener(type, handler) { (this.listeners[type] ??= []).push(handler); },
@@ -19,7 +19,13 @@ async function openBoard() {
   const ids = Object.fromEntries([...html.matchAll(/<(\w+)\b[^>]*\bid="([\w-]+)"/g)].map(([, tag, id]) => [
     id, { ...events(), tagName: tag.toUpperCase(), style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }) },
   ]));
-  const document = { ...events(), getElementById: id => ids[id], querySelectorAll: () => [] };
+  const line = { ...events(), getAttribute: () => "line", classList: { toggle() {} } };
+  ids.board.setPointerCapture = () => {};
+  const document = {
+    ...events(), getElementById: id => ids[id], querySelectorAll: s => s === "[data-tool]" ? [line] : [],
+    createElement: () => ({ ...events(), style: {}, setAttribute() {}, appendChild() {} }),
+  };
+  ids.layers.appendChild = child => { ids.layers.lastChild = child; };
   const window = events();
   let strokes = 0;
   ids.board.getContext = () => ({
@@ -27,15 +33,21 @@ async function openBoard() {
     setTransform() {}, setLineDash() {}, beginPath() {}, moveTo() {}, lineTo() {},
   });
   const mark = { id: "road", tool: "line", x1: 10, x2: 100, y1: 20, y2: 20 };
-  const reads = [], timers = new Set();
+  const reads = [], saves = [], timers = new Map();
   runInNewContext(script, {
     window, document, URLSearchParams, location: { search: "?job=fixture" },
-    setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; }, clearTimeout(fn) { timers.delete(fn); },
     async fetch(path, options) {
+      if (options.method === "POST") {
+        return new Promise((resolve, reject) => saves.push({
+          path, options, body: JSON.parse(options.body), reject,
+          respond: (data = { ok: true, saved: true }, ok = true) => resolve({ ok, json: async () => data }),
+        }));
+      }
       reads.push(path);
       assert.equal(options.method || "GET", "GET");
       return { ok: true, json: () => path.endsWith("/fixture") ? { project: { title: "Map" } }
-        : { board: { strokes: [mark], images: [] }, images: [{ url: "/fixture/1" }] } };
+        : { board: { strokes: [mark], images }, images: [{ url: "/fixture/1" }] } };
     },
   });
   await settle();
@@ -45,7 +57,14 @@ async function openBoard() {
   ids.board.fire("pointerdown", { clientX: 50, clientY: 20 });
   assert.equal(strokes, 2, "line plus selection highlight");
   return {
-    ids, timers, strokes: () => strokes,
+    ids, timers, saves, window, line, strokes: () => strokes,
+    save() { ids.save.fire("click"); },
+    flag() { return ids.savedFlag.textContent; },
+    tick(delay) {
+      for (const [fn, ms] of [...timers]) {
+        if (ms === delay) { timers.delete(fn); fn(); }
+      }
+    },
     key(target, key, modifiers = {}) {
       let canceled = false;
       window.fire("keydown", { target, key, ...modifiers, preventDefault() { canceled = true; } });
@@ -98,4 +117,134 @@ test("Sketch is routed, both prompts keep names while typing, and status is anno
     assert.match(html, new RegExp('<input id="' + field + '"[^>]+aria-label="[^"]+"'));
   }
   assert.match(html, /id="status" role="status" aria-live="polite" aria-atomic="true"/);
+});
+
+test("Save waits for both HTTP success and a positive acknowledgment; footer stays independent", async () => {
+  const f = await openBoard();
+  f.save();
+  assert.notEqual(f.ids.status.textContent, "Board saved.");
+  assert.equal(f.flag(), "Saving board…");
+  assert.equal(f.saves.length, 1);
+  const req = f.saves[0];
+  assert.equal(req.path, "/api/buzzy/art");
+  assert.equal(req.options.credentials, "same-origin");
+  assert.equal(req.options.keepalive, true);
+  assert.equal(req.body.action, "save");
+  assert.equal(req.body.jobId, "fixture");
+  assert.equal(req.body.board.strokes[0].id, "road");
+  f.ids.status.textContent = "Another action";
+  req.respond();
+  await settle();
+  assert.equal(f.flag(), "Saved to project");
+  assert.equal(f.ids.status.textContent, "Another action");
+  assert.match(html, /id="savedFlag" role="status" aria-live="polite" aria-atomic="true"/);
+  f.tick(2500);
+  assert.equal(f.flag(), "");
+});
+
+test("rejection, failed or absent acknowledgment and network errors do not promise retries", async () => {
+  for (const fail of [
+    req => req.respond({ ok: true, saved: true }, false),
+    req => req.respond({ ok: false, saved: true }),
+    req => req.respond({ ok: true, saved: false }),
+    req => req.respond(null),
+    req => req.reject(new Error("offline")),
+  ]) {
+    const f = await openBoard();
+    f.save();
+    f.saves[0].respond();
+    await settle();
+    f.save();
+    fail(f.saves[1]);
+    await settle();
+    f.tick(2500); // A stale success timer cannot erase a later failure.
+    assert.equal(f.flag(), "Not saved. Choose Save to try again.");
+    assert.equal(f.timers.size, 0);
+    assert.equal(f.saves.length, 2);
+    f.save();
+    f.saves[2].respond();
+    await settle();
+    assert.equal(f.flag(), "Saved to project");
+  }
+});
+
+test("edits in flight invalidate a stale reply; original autosave delay is preserved", async () => {
+  const f = await openBoard();
+  f.save();
+  f.key(f.ids.board, "Delete");
+  f.saves[0].respond();
+  await settle();
+  assert.equal(f.flag(), "Unsaved changes");
+  assert.equal(f.saves.length, 1);
+  f.tick(1200);
+  assert.equal(f.saves.length, 2);
+  assert.equal(f.saves[1].body.board.strokes.length, 0);
+  f.saves[1].respond();
+  await settle();
+  assert.equal(f.flag(), "Saved to project");
+  f.key(f.ids.board, "z", { ctrlKey: true });
+  assert.equal(f.flag(), "Unsaved changes");
+  assert.equal(f.timers.size, 0, "undo must not introduce a new autosave policy");
+  f.save();
+  f.key(f.ids.board, "y", { ctrlKey: true });
+  f.saves[2].respond();
+  await settle();
+  assert.equal(f.flag(), "Unsaved changes");
+});
+
+test("repeated Save clicks coalesce; only the last queued result can confirm the board", async () => {
+  const f = await openBoard();
+  f.save();
+  f.key(f.ids.board, "Delete");
+  f.save();
+  f.save();
+  assert.equal(f.saves.length, 1);
+  f.saves[0].respond();
+  await settle();
+  assert.equal(f.flag(), "Saving board…");
+  assert.equal(f.saves.length, 2);
+  assert.equal(f.saves[1].body.board.strokes.length, 0);
+  f.saves[1].reject(new Error("offline"));
+  await settle();
+  assert.match(f.flag(), /^Not saved/);
+  assert.equal(f.saves.length, 2);
+  assert.equal(f.timers.size, 0);
+});
+
+test("moving an image while saving cannot mark the new position as saved", async () => {
+  const f = await openBoard({ images: [{ id: "img", x: 10, y: 10, w: 80, h: 80, url: "/fixture/1" }] });
+  f.save();
+  f.ids.layers.lastChild.fire("pointerdown", { stopPropagation() {}, clientX: 0, clientY: 0 });
+  f.window.fire("pointermove", { clientX: 25, clientY: 0 });
+  f.window.fire("pointerup");
+  f.saves[0].respond();
+  await settle();
+  assert.equal(f.flag(), "Unsaved changes");
+  assert.equal(f.saves.length, 1);
+  assert.equal(f.timers.size, 0);
+  f.save();
+  assert.equal(f.saves[1].body.board.images[0].x, 35);
+  f.saves[1].respond();
+  await settle();
+  assert.equal(f.flag(), "Saved to project");
+});
+
+test("autosave during a long stroke cannot confirm the stroke that was not in its request", async () => {
+  const f = await openBoard();
+  f.line.fire("click");
+  f.ids.board.fire("pointerdown", { clientX: 50, clientY: 40 });
+  f.ids.board.fire("pointermove", { clientX: 150, clientY: 40 });
+  f.tick(1200);
+  assert.equal(f.saves[0].body.board.strokes.length, 1);
+  f.saves[0].respond();
+  await settle();
+  assert.equal(f.flag(), "Unsaved changes");
+  f.ids.board.fire("pointerup");
+  assert.equal(f.flag(), "Unsaved changes");
+  assert.equal(f.saves.length, 1);
+  f.save();
+  assert.equal(f.saves[1].body.board.strokes.length, 2);
+  f.saves[1].respond();
+  await settle();
+  assert.equal(f.flag(), "Saved to project");
 });
