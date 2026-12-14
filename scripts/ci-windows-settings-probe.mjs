@@ -98,7 +98,7 @@ try {
     }, 55000);
     // The expected key is synthetic but still never print even the redacted value.
     const status = await window.beezilla.settings.get();
-    return { bridge, enabled: true, before, after, cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.configured) };
+    return { bridge, enabled: true, before, after, cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === 'http://127.0.0.1:1/v1' && status.data?.inference?.key) };
   })()`;
   ws.send(JSON.stringify({ id: commandId, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
   const result = await response;
