@@ -1,0 +1,119 @@
+// Test-only: bundled app, disposable profile, fake key, no installer or cloud.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+assert.equal(process.platform, "win32");
+const portProbe = createServer();
+portProbe.listen(0, "127.0.0.1");
+await once(portProbe, "listening");
+const port = portProbe.address().port;
+await new Promise(resolve => portProbe.close(resolve));
+
+const fixture = mkdtempSync(join(tmpdir(), "bee-settings-fixture-"));
+const output = [];
+const env = {
+  ...process.env, BZ_DATA_DIR: join(fixture, "data"), BZ_LOG_DIR: join(fixture, "logs"),
+  BZ_DISABLE_UPDATES: "1", BZ_CONNECT_DISABLED: "1", BZ_CLOUD_URL: "http://127.0.0.1:1",
+  BZ_CHAT_KEY: "", BZ_CHAT_BASE_URL: "", BZ_CHAT_MODEL: "", BZ_RUNTIME: "local",
+};
+const app = spawn(resolve("dist-desktop/win-unpacked/BeeZilla.exe"), [
+  "--user-data-dir=" + join(fixture, "profile"),
+  "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=" + port,
+  "--disable-background-networking",
+  "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+], { env, stdio: ["ignore", "pipe", "pipe"] });
+let launchError;
+app.on("error", error => { launchError = error; });
+for (const stream of [app.stdout, app.stderr]) stream.on("data", msg => {
+  for (const line of String(msg).split(/\r?\n/)) if (/onboarding|settings window opened|loadURL |failed to start/.test(line)) output.push(line.slice(0, 360));
+});
+const root = "http://127.0.0.1:" + port;
+let ws;
+try {
+  const deadline = Date.now() + 55_000;
+  let target;
+  while (Date.now() < deadline && !target) {
+    if (launchError) throw launchError;
+    if (app.exitCode !== null) throw Error("The fixture app exited before Settings opened");
+    try {
+      const pages = await (await fetch(root + "/json/list", {
+        redirect: "error", signal: AbortSignal.timeout(800),
+      })).json();
+      target = pages.find(row => /^http:\/\/127\.0\.0\.1:\d+\/buzzy\/settings\.html$/.test(row.url));
+    } catch {}
+    if (!target) await delay(400);
+  }
+  assert.ok(target, "No dedicated local Settings renderer appeared");
+  const url = new URL(target.webSocketDebuggerUrl);
+  assert.equal(url.protocol, "ws:");
+  assert.equal(url.hostname, "127.0.0.1");
+  assert.equal(url.port, String(port));
+  ws = new WebSocket(url);
+  await once(ws, "open", { signal: AbortSignal.timeout(8000) });
+  const commandId = 1;
+  const response = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("Windows renderer save fixture timed out")), 75_000);
+    ws.addEventListener("message", event => {
+      const data = JSON.parse(event.data);
+      if (data.id !== commandId) return;
+      clearTimeout(timer);
+      if (data.error || data.result?.exceptionDetails) reject(Error("Settings probe evaluation failed"));
+      else resolve(data.result?.result?.value);
+    });
+  });
+  const expression = `(async () => {
+    const wait = async (read, ms) => {
+      const until = Date.now() + ms;
+      for (;;) {
+        const result = read();
+        if (result || Date.now() >= until) return result;
+        await new Promise(r => setTimeout(r, 100));
+      }
+    };
+    const get = id => document.getElementById(id);
+    const bridge = await wait(() => Boolean(window.beezilla?.settings && get("provider-byok") && get("save-inference")), 8000);
+    if (!bridge) return { bridge: false };
+    get("provider-byok").click();
+    const fill = (id, value) => {
+      const field = get(id);
+      field.focus();
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    fill("baseUrl", "http://127.0.0.1:1/v1");
+    fill("key", "sk-desktop-ci-example-not-a-real-key");
+    const before = get("inference-status").textContent;
+    const save = get("save-inference");
+    if (save.hidden || save.disabled) return { bridge, enabled: false, before };
+    save.click();
+    const after = await wait(() => {
+      const text = get("inference-status").textContent;
+      return /Saved\\.|Not saved\\.|Could not confirm/.test(text) ? text : "";
+    }, 55000);
+    // The expected key is synthetic but still never print even the redacted value.
+    const status = await window.beezilla.settings.get();
+    return { bridge, enabled: true, before, after, cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.configured) };
+  })()`;
+  ws.send(JSON.stringify({ id: commandId, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
+  const result = await response;
+  console.log("WINDOWS_SETTINGS_FIXTURE:" + JSON.stringify(result));
+  assert.equal(result?.bridge, true, "The sandboxed window lacks the native Settings bridge");
+  assert.equal(result.enabled, true, "Save is not enabled after entering a draft");
+  assert.match(result.before, /Not saved yet/);
+  assert.match(result.after, /^Saved\..*No further save is needed/);
+  assert.equal(result.cleared, true, "Saved fake text should be removed from the input");
+  assert.equal(result.stored, true, "The local Settings bridge did not return the saved configuration");
+} catch (error) {
+  console.error(output.slice(-15).join("\n"));
+  throw error;
+} finally {
+  if (ws) ws.close();
+  if (app.pid && app.exitCode === null) spawnSync("taskkill.exe", ["/PID", String(app.pid), "/T", "/F"], { stdio: "ignore", timeout: 8000 });
+  try { rmSync(fixture, { recursive: true, force: true, maxRetries: 3 }); } catch { /* disposable hosted runner */ }
+}

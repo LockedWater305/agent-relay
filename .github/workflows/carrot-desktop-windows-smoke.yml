@@ -72,3 +72,5 @@ jobs:
           if ($p.ExitCode -ne 0 -or $logs -notmatch 'onboarding: no inference configured' -or $logs -notmatch 'settings window opened .*\/buzzy\/settings\.html' -or $logs -notmatch 'loadURL resolved .*\/buzzy\/talk') {
             throw "The published runtime starts, but real first-run window validation failed"
           }
+      - name: Confirm local Settings save through the real Windows renderer
+        run: node scripts/ci-windows-settings-probe.mjs
