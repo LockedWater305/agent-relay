@@ -3570,13 +3570,15 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         .then(function (data) {
           voice.sending = false;
           if (!data || !data.ok) {
-            micLog("transcribe refused: " + JSON.stringify(data || {}).slice(0, 200));
+            // Provider errors may echo private speech. Keep them on the voice stage only.
+            micLog("transcribe refused");
             stageNote((data && data.error) || "Couldn't transcribe that — try again.");
             rearmListening();
             return;
           }
           var text = String(data.text || "").trim();
-          micLog("transcribe ok ms=" + data.ms + " model=" + data.model + ' text="' + text.slice(0, 80) + '"');
+          var elapsed = Number.isFinite(data.ms) && data.ms >= 0 ? " ms=" + Math.round(data.ms) : "";
+          micLog("transcribe ok: " + (text ? "speech detected" : "no words detected") + elapsed);
           if (!text) {
             stageNote("Didn't catch that — try again.");
             rearmListening();
