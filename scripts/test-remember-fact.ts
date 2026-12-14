@@ -405,6 +405,34 @@ for (const message of gapSaves) {
   ok(`possessive-gap / tag-value save still saves: ${message.slice(0, 50)}`, got !== null && got.ok === true && got.kind === "save_request", JSON.stringify(got));
 }
 
+// After a trailing copula, "Ty" can be a name rather than shorthand for thanks.
+for (const value of [
+  "who my accountant is, Ty",
+  "what my dog's name is, Ty",
+  "what my dog's name was,Ty",
+  "who my accountant is: Ty",
+  "who my accountant is = Ty",
+  "who my accountant is Ty",
+  "who my accountant is, Priya",
+]) {
+  for (const end of ["", "?"]) {
+    const got = extractRememberedFact(`remember ${value}${end}`);
+    eq(`name stays intact: ${value}${end}`, got, { ok: true, kind: "save_request", value });
+  }
+}
+for (const message of [
+  "remember what my dog's name is, ty?",
+  "remember who my accountant is,ty!",
+  "remember who my accountant is, TY?!",
+  "remember what my dog's name is, plz?",
+  "remember who is my accountant, Ty?",
+  "remember what I said, Ty?",
+]) {
+  const got = extractRememberedFact(message);
+  ok(`trailing thanks or addressee is not a save: ${message}`, got?.ok === false && got.kind === "not_a_save", JSON.stringify(got));
+  if (got && !got.ok) eq(`recall still answers: ${message}`, refusalReply(got.kind, MODEL_LIST, got.reason), MODEL_LIST);
+}
+
 // 16193 HOLD: a save that happens to end in "?" still saves, even when its
 // fact contains what/which/list. The recall guard must not swallow it.
 const savesEndingInQuestionMark = [

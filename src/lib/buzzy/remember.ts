@@ -361,7 +361,12 @@ export function extractRememberedFact(message: string): RememberAttempt | null {
       ? /^(?:my|our|your|his|her|their|its)$/.test(gapWord) || /['’]s$/.test(gapWord)
       : false;
     const inverted = Boolean(invertedGap) && !possessiveGap;
+    // "who my accountant is, Ty" names someone. Keep ", ty" as thanks,
+    // and don't treat the addressee in "who is my accountant, Ty?" as a value.
+    const tyAsName =
+      !inverted && /\b(?:is|are|was)$/i.test(withoutTag) && /,\s*Ty[\s.!?]*$/.test(body);
     const hasValue =
+      tyAsName ||
       /[:=,]\s*\S[\s\S]*$/.test(withoutBareTag) ||
       (!inverted && /\b(?:is|are|was)\b\s+\S[\s\S]*$/.test(withoutBareTag));
     if (!hasValue) {
