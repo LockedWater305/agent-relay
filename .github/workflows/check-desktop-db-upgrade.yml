@@ -26,3 +26,32 @@ jobs:
         run: node scripts/test-desktop-db-upgrade.mjs
       - name: Keep the same profile but move the application
         run: node scripts/test-desktop-db-upgrade.mjs --move-app
+  built-runtime:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 64
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.23.5"
+      - name: Build the exact desktop-v0.3.7 Vite runtime
+        shell: bash
+        run: |
+          set -e
+          git worktree add --detach ../db037 a843377929ec01128619956e95f50c26698d60a3
+          cd ../db037
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Build this desktop review runtime
+        shell: bash
+        run: |
+          set -e
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Loopback upgrade and restart with a fixed application path
+        run: node scripts/test-desktop-db-runtime-upgrade.mjs
+      - name: Loopback upgrade and restart with a relocated application
+        run: node scripts/test-desktop-db-runtime-upgrade.mjs --move-app
