@@ -1,13 +1,13 @@
 /**
  * Offline, on-disk upgrade from desktop-v0.3.7. Requires the old Git object,
  * the checkout's locked dependencies and Node 22.23.5+. No account or server.
- *   node scripts/test-desktop-db-upgrade.mjs
  *   node scripts/test-desktop-db-upgrade.mjs --move-app
+ *   node scripts/test-desktop-db-upgrade.mjs --previous-move
  * This exercises the Node filesystem migrator, NOT the signed installer.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -22,7 +22,8 @@ const git = (...args) => execFileSync("git", args, { cwd: root });
 if (process.argv[2] === "--child") {
   await phase(process.argv[3]);
 } else {
-  const moved = process.argv.includes("--move-app");
+  const prior = process.argv.includes("--previous-move");
+  const moved = prior || process.argv.includes("--move-app");
   // Keep the install below the checkout for node_modules resolution. Persist
   // one disposable profile outside BOTH install paths across three processes.
   const base = mkdtempSync(join(root, ".bz-db-upgrade-"));
@@ -42,6 +43,12 @@ if (process.argv[2] === "--child") {
       writeFileSync(join(oldApp, file), git("show", shipped + ":" + file));
     }
     start(oldApp, "seed");
+    if (prior) {
+      assert.equal(process.platform, "win32");
+      const replay = join(base, "previous location");
+      cpSync(oldApp, replay, { recursive: true });
+      start(replay, "prior-move");
+    }
     const now = readdirSync(join(root, "migrations")).filter(f => f.endsWith(".sql")).sort();
     assert.deepEqual(now, [...oldSql.map(p => basename(p)), localHistory].sort());
     for (const file of [...modules, ...now.map(name => "migrations/" + name)]) {
@@ -69,8 +76,8 @@ async function phase(step) {
   const base = dirname(cwd);
   assert.equal(dirname(base), root);
   assert.match(basename(base), /^\.bz-db-upgrade-[a-zA-Z0-9]+$/);
-  assert.ok(["old app", "new app"].includes(basename(cwd)));
-  assert.ok(["seed", "collision", "upgrade", "reopen"].includes(step));
+  assert.ok(["old app", "previous location", "new app"].includes(basename(cwd)));
+  assert.ok(["seed", "prior-move", "collision", "upgrade", "reopen"].includes(step));
   process.env.DATABASE_URL = "";
   process.env.BZ_RUNTIME = "local";
   process.env.BZ_DATA_DIR = join(base, "fixture data");
@@ -125,14 +132,19 @@ async function phase(step) {
   };
   const auth = ["buzzy_graphs", "buzzy_graph_nodes", "buzzy_graph_edges"];
   const runs = ["buzzy_graph_runs", "buzzy_graph_node_results"];
-  const allTables = [...auth, ...runs, "buzzy_graph_revisions"];
+  const chat = ["buzzy_sessions", "buzzy_chat_messages"];
+  const allTables = [...auth, ...runs, ...chat, "buzzy_graph_revisions"];
   const list = async () => (await g.listGraphRevisions(owner, id)).map(r => r.revision);
   try {
     const ledger = await sql.query("SELECT name, applied_at::text AS at FROM _migrations ORDER BY name");
     const paths = ledger.filter(r => r.name !== basename(r.name)).length;
     console.log(step + ": " + ledger.length + " ledger entries; " + paths + " include a directory");
     const files = readdirSync("migrations").filter(f => f.endsWith(".sql")).sort();
-    assert.deepEqual(ledger.map(r => basename(r.name)).sort(), files, "every SQL filename exactly once");
+    assert.deepEqual([...new Set(ledger.map(r => basename(r.name)))].sort(), files);
+    const sessions = async () => sql.query(
+      "SELECT s.title, count(m.id)::int AS messages FROM buzzy_sessions s LEFT JOIN buzzy_chat_messages m ON m.session_id=s.id WHERE s.user_id=$1 GROUP BY s.id,s.title ORDER BY s.title", [owner]);
+    const actualChat = { title: "Synthetic session", messages: 1 };
+    const emptyChat = { title: "Past chat", messages: 0 };
     if (step === "seed") {
       assert.equal((await sql.query("SELECT to_regclass('buzzy_graph_revisions') AS t"))[0].t, null);
       for (let v = 1; v <= 3; v++) {
@@ -145,12 +157,34 @@ async function phase(step) {
       await sql.query("INSERT INTO buzzy_graph_runs (id,graph_id,user_id,status,spec) VALUES ('r',$1,$2,'awaiting_approval',$3::jsonb)",
         [id, owner, JSON.stringify(draft("Frozen run"))]);
       await sql.query("INSERT INTO buzzy_graph_node_results (run_id,node_key,status) VALUES ('r','a','awaiting_approval')");
-      record("seed", { ledger, authored: await rows(auth), pending: await rows(runs) });
+      // Existing modern Talk message is already attached. This never starts chat inference.
+      await sql.query("INSERT INTO buzzy_sessions (id,user_id,title) VALUES ('known',$1,$2)", [owner, actualChat.title]);
+      await sql.query("INSERT INTO buzzy_chat_messages (user_id,session_id,role,content) VALUES ($1,'known','user','Synthetic fixture only')", [owner]);
+      assert.equal(ledger.length, 59);
+      assert.deepEqual(await sessions(), [actualChat]);
+      record("seed", { ledger, authored: await rows(auth), pending: await rows(runs), chat: await rows(chat) });
       console.log("PASS: v0.3.7 saved 3 times with no revisions table, a second author, empty placeholder and pending run");
       return;
     }
 
     const seed = read("seed");
+    const current = await rows(chat);
+    assert.deepEqual(current.buzzy_chat_messages, seed.chat.buzzy_chat_messages);
+    if (step === "prior-move") {
+      // Let the shipped code do a real second boot after relocation. Do not
+      // manufacture ledger aliases or run the old backfill SQL manually.
+      assert.equal(ledger.length, 118);
+      assert.deepEqual(await sessions(), [emptyChat, actualChat]);
+      assert.deepEqual(await rows(auth), seed.authored);
+      assert.deepEqual(await rows(runs), seed.pending);
+      record("seed", { ...seed, ledger, chat: current });
+      console.log("PASS: moved 0.3.7 replayed 59 old files and added one empty Past chat; existing message and session link intact");
+      return;
+    }
+    assert.deepEqual(current, seed.chat);
+    assert.deepEqual(await sessions(), seed.ledger.length === 59 ? [actualChat] : [emptyChat, actualChat]);
+    console.log("PASS: " + step + ": all " + seed.ledger.length + " original keys retained, " +
+      current.buzzy_sessions.length + " sessions, 1 message still linked to its original session; no new Past chat");
     assert.equal(g.supportsGraphRevisions(), true);
     assert.deepEqual(ledger.filter(r => r.name !== localHistory), seed.ledger,
       "preserve original full ledger keys and timestamps; only add the stable filename");
