@@ -42,7 +42,7 @@ try {
       window.writes = [];
       window.fetch = async (path, options) => {
         if (!options.method && path === "/api/buzzy/jobs") {
-          return Response.json({ jobs: [{ id: "job_a", title: "First" }, { id: "job_b", title: "Second" }] });
+          return Response.json({ jobs: [{ id: "job_a", title: "First", updatedAt: "2026-01-03" }, { id: "job_b", title: "Second", updatedAt: "2026-01-02" }] });
         }
         if (!options.method && path === window.SESSIONS_BASE) {
           return Response.json({ sessions: [{ id: "s_a", title: "Chat" }] });
