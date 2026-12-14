@@ -21,7 +21,7 @@ jobs:
           const write = (f, v) => require('fs').writeFileSync(process.env.RUNNER_TEMP+'/fixture/'+f, JSON.stringify(v));
           const config = { name: 'local-layout-fixture', version:'1.0.0', private:true, devDependencies:{ playwright: packages['node_modules/playwright'].version } };
           const deps = {'':config};
-          for (const name of ['playwright','playwright-core']) {
+          for (const name of ['playwright','playwright-core','fsevents']) {
             const dep = packages['node_modules/'+name];
             if(!dep.resolved.startsWith('https://registry.npmjs.org/'+name+'/') || !dep.integrity.startsWith('sha512-')) throw Error(name);
             deps['node_modules/'+name] = dep;
@@ -29,7 +29,7 @@ jobs:
           write('package.json',config);
           write('package-lock.json',{name:config.name,version:config.version,lockfileVersion:3,requires:true,packages:deps});
           NODE
-          npm ci --prefix "$RUNNER_TEMP/fixture" --ignore-scripts --no-audit --no-fund
+          npm ci --prefix "$RUNNER_TEMP/fixture" --ignore-scripts --omit=optional --no-audit --no-fund
       - name: Run the intercepted loopback-only Chromium fixture
         run: |
           export NODE_PATH="$RUNNER_TEMP/fixture/node_modules"
