@@ -104,7 +104,7 @@
          to guess which pixels the owner meant. -->
     <div id="regionOverlay" title="Drag to mark the area to change"><div id="regionRect"></div></div>
     <div id="regionPanel">
-      <input id="regionPrompt" type="text" placeholder="What should change inside the box? e.g. 'make the coat red'" />
+      <input id="regionPrompt" type="text" aria-label="Describe the change inside the selected area" placeholder="What should change inside the box? e.g. 'make the coat red'" />
       <button class="primary" id="regionApply">Change this area</button>
       <span class="hint" id="regionStatus">Drag a box on the picture, then describe the change.</span>
     </div>
@@ -113,12 +113,12 @@
 </div>
 
 <footer>
-  <input id="prompt" type="text" style="flex:1" placeholder="Describe what to create — e.g. 'a red car driving along the road I drew, evening light'" />
+  <input id="prompt" type="text" aria-label="Describe what to create" style="flex:1" placeholder="Describe what to create — e.g. 'a red car driving along the road I drew, evening light'" />
   <label class="hint" style="display:flex;align-items:center;gap:0.35rem" title="Send the last rendered picture as the reference instead of the board">
     <input type="checkbox" id="iterate" /> Iterate from last render
   </label>
   <button class="primary" id="create">Create</button>
-  <span id="status">Drop or paste images, draw between them, then Create.</span>
+  <span id="status" role="status" aria-live="polite" aria-atomic="true">Drop or paste images, draw between them, then Create.</span>
 </footer>
 
 <script>
@@ -197,13 +197,13 @@
       if (!undoStack.length) { setStatus("Nothing to undo."); return; }
       redoStack.push(JSON.stringify({ strokes: strokes, images: images }));
       applySnapshot(undoStack.pop());
-      setStatus("Undone.");
+      setStatus("Undid the last board edit.");
     }
     function redo() {
       if (!redoStack.length) { setStatus("Nothing to redo."); return; }
       undoStack.push(JSON.stringify({ strokes: strokes, images: images }));
       applySnapshot(redoStack.pop());
-      setStatus("Redone.");
+      setStatus("Redid the board edit.");
     }
     var drag = null;
     var draft = null;
@@ -469,6 +469,10 @@
     document.getElementById("undo").addEventListener("click", undo);
     document.getElementById("redo").addEventListener("click", redo);
     window.addEventListener("keydown", function (e) {
+      // Editing a prompt must never delete a selected mark or consume the field's own undo.
+      var target = e.target;
+      if (e.defaultPrevented || e.isComposing || (target &&
+          (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)))) return;
       if (e.key === "Delete" || e.key === "Backspace") {
         if (tool === "select" && selectedStroke) {
           e.preventDefault();
@@ -479,7 +483,7 @@
           strokes.forEach(function (x) { if (x.anchor === selectedStroke) x.anchor = null; });
           selectedStroke = null;
           redraw();
-          setStatus("Deleted.");
+          setStatus("Deleted the selected mark.");
         }
         return;
       }
