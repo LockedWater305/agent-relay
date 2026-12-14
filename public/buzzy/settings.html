@@ -59,18 +59,36 @@
       .field label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
       details { margin-top: 12px; }
       summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-      .row { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
-      button {
+      .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
+      .row .status { min-width: 0; overflow-wrap: anywhere; }
+
+      /* Match the labelled controls in shapes.css and nav.js. This standalone
+         desktop window must also work offline, without the website's scripts. */
+      main button {
+        --bz-tip: .7em;
+        --bz-control-padding: .6em;
         font: inherit;
-        padding: 9px 16px;
-        border-radius: 8px;
-        border: 1px solid transparent;
-        background: var(--accent);
-        color: #fff;
+        font-weight: 600;
+        max-width: 100%;
+        min-height: 44px;
+        overflow-wrap: anywhere;
+        padding: 9px calc(var(--bz-tip) + var(--bz-control-padding));
+        border-radius: 0;
+        border: 0;
+        clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%);
+        background: var(--bz-accent, #ffc107);
+        color: var(--bz-accent-ink, #141414);
         cursor: pointer;
       }
-      button.secondary { background: #fff; border-color: var(--line); color: var(--ink); }
-      button:disabled { opacity: 0.55; cursor: default; }
+      main button.secondary { background: #1b1b1b; color: #e8e8e8; }
+      main button:enabled:hover { text-decoration: underline; }
+      /* An outside focus ring is cut off by the pointed ends. */
+      main button:focus-visible { outline: 3px solid currentColor; outline-offset: -6px; text-decoration: underline; }
+      main button:disabled { opacity: .65; cursor: default; }
+      @media (forced-colors: active) {
+        main button { clip-path: none; border: 1px solid ButtonText; }
+        main button:disabled { opacity: 1; }
+      }
       .status { margin-top: 14px; font-size: 13px; min-height: 18px; }
       .status.ok { color: var(--accent); }
       .status.warn { color: var(--warn); }
