@@ -1,0 +1,44 @@
+name: Cloud Voice and upstream memory safeguard verification
+on:
+  push:
+    branches: ["carrot/check-cloud-voice-upstream-20261214"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env:
+      BZ_CHAT_KEY: ""
+      BZ_CHAT_BASE_URL: ""
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install locked dependencies only
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck and lint changed TypeScript
+        run: |
+          npm run typecheck
+          ./node_modules/.bin/eslint src/lib/buzzy/asr.ts src/lib/buzzy/chat.nitro.ts src/lib/buzzy/server.ts src/lib/buzzy/voice.ts src/lib/buzzy/voiceReadout.ts scripts/test-sweep-voice-brand.ts scripts/test-turn-cost-usage.ts
+      - name: Exercise full reply, name recognition, and cost logic with stubs
+        run: |
+          node --test scripts/test-voice-readout.mjs scripts/test-sweep-talk-voice-reply.mjs
+          node scripts/test-sweep-cr54-brand-name.mjs
+          npm exec --yes --package=tsx@4.19.4 -- tsx scripts/test-sweep-voice-brand.ts
+          npm exec --yes --package=tsx@4.19.4 -- tsx scripts/test-turn-cost-usage.ts
+      - name: Confirm upstream memory and Library safeguards remain intact
+        run: |
+          npm exec --yes --package=tsx@4.19.4 -- tsx scripts/test-remember-fact.ts
+          npm exec --yes --package=tsx@4.19.4 -- tsx scripts/test-draft-banner-body.ts
+          npm exec --yes --package=tsx@4.19.4 -- tsx scripts/test-refusal-data.ts
+          npm exec --yes --package=tsx@4.19.4 -- tsx scripts/test-delivery-claims.ts
+      - name: Verify the shared Talk composer in intercepted Chromium
+        run: |
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          COMPARE_TO=fdf47c114309d557e018b9ae1af170440e600c8c node scripts/test-board-composer-layout.mjs
