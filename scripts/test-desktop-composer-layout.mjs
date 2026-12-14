@@ -10,9 +10,10 @@ const origin = "http://127.0.0.1";
 const nav = read("src/lib/buzzy/pages.nitro.ts").match(/const NAV_ROW = \[([\s\S]+?)\]\.join/);
 const links = [...nav[1].matchAll(/'(<a [^']+<\/a>)'/g)].map(m => m[1]);
 assert.ok(links.length && links.some(l => l.includes('data-nav="talk"')));
-const html = read("public/buzzy/talk.html")
-  .replace(/(<nav id="bzNav"[^>]*>)[\s\S]*?(<\/nav>)/, "$1" + links.join("\n      ") + "$2")
-  .replace("</body>", '<script src="/buzzy/nav.js" defer></script></body>');
+const body = read("public/buzzy/talk.html")
+  .replace(/(<nav id="bzNav"[^>]*>)[\s\S]*?(<\/nav>)/, "$1" + links.join("\n      ") + "$2");
+const tail = body.lastIndexOf("</body>");
+const html = body.slice(0, tail) + '<script src="/buzzy/nav.js" defer></script>' + body.slice(tail);
 assert.ok(html.includes('/buzzy/nav.css'));
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });
 const failures = [], badRequests = [];
@@ -50,7 +51,7 @@ try {
   await page.goto(origin + "/buzzy/talk");
   const box = page.locator("#chatInput");
   await page.locator("#bzChrome").waitFor();
-  await page.locator("#companyTabs .bz-co-bar").waitFor();
+  await page.locator("#companyTabs .bz-co-bar").waitFor({ state: "attached" });
   await page.waitForFunction(() => !document.getElementById("chatInput").disabled);
   assert.deepEqual(failures, []);
   const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
@@ -64,6 +65,9 @@ try {
       assert.equal(await page.locator("#voiceStage").isVisible(), voice);
       await page.locator('#modeTabs [data-mode="work"]').click();
       await page.locator('#modeTabs [data-mode="chat"]').click();
+      await page.locator('#modeTabs [data-mode="work"]').focus();
+      await page.keyboard.press("Tab");
+      assert.equal(await page.evaluate(() => document.activeElement.id), "chatInput");
       await box.fill("A message");
       await page.keyboard.press("Shift+Enter");
       await page.keyboard.type("More");
@@ -85,7 +89,7 @@ try {
           above: ["#voiceToggle", "#newSessionBtn", "#sessionsToggle"].every(s => rect(s).bottom <= input.top),
           below: buttons.slice(2).every(s => rect(s).top >= input.bottom),
           outline: css.outlineStyle, border: css.borderTopWidth, shadow: css.boxShadow,
-          focused: document.activeElement === el("#chatInput"),
+          focusVis: el("#chatInput").matches(":focus-visible"), focused: document.activeElement === el("#chatInput"),
           hit: document.elementFromPoint(input.left + input.width / 2, input.top + input.height / 2) === el("#chatInput"),
         };
       });
