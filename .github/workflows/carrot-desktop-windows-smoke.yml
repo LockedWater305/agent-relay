@@ -1,0 +1,90 @@
+name: BeeZilla Windows nonpublishing smoke
+on:
+  push:
+    branches:
+      - carrot/desktop-windows-smoke-20261214
+permissions:
+  contents: read
+jobs:
+  windows-directory-smoke:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Install pinned runtime dependencies and typecheck
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
+      - name: Check desktop update, Library and Settings regressions offline
+        run: |
+          node scripts/test-desktop-update-feedback.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test scripts/test-desktop-library-keyboard.mjs scripts/test-desktop-settings-save.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify Sketch loading and image identity offline
+        run: node --test scripts/test-desktop-sketch.mjs
+      - name: Check desktop runtime credential handoff offline
+        run: node --test scripts/test-desktop-runtime-credentials.mjs
+      - name: Check Planner and Talk without jobs or microphones
+        run: node --disable-warning=ExperimentalWarning --test scripts/test-local-planner.mjs scripts/test-desktop-recorder-draft.mjs scripts/test-desktop-talk-mic-privacy.mjs
+      - name: Verify memory and draft boundaries without a provider
+        run: node --test scripts/test-desktop-library-intent.mjs
+      - name: Stage the runtime with a disposable publisher fixture
+        run: |
+          $env:BZ_RECIPE_PUBLISHER_FILE = Join-Path $env:RUNNER_TEMP "beezilla-test-publishers.json"
+          node -e 'require("fs").writeFileSync(process.env.BZ_RECIPE_PUBLISHER_FILE, JSON.stringify({publishers:[{keyId:"ed25519:ci-smoke",publicKey:"ci-smoke-not-a-real-key"}]}))'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node desktop/dist.mjs stage
+      - name: Package an unsigned Windows directory, never publish
+        run: |
+          npm install --prefix desktop --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location desktop
+          node node_modules/electron-builder/cli.js --win --x64 --dir --publish never
+      - name: Smoke-test only the Windows package directory
+        run: |
+          if (-not (Test-Path dist-desktop/win-unpacked/BeeZilla.exe)) { throw "Windows app is missing" }
+          if (-not (Test-Path dist-desktop/win-unpacked/resources/app/.output/server/index.mjs)) { throw "Packaged runtime is missing" }
+          node desktop/smoke.mjs dist-desktop/win-unpacked/resources/app
+      - name: Open the real first-run desktop window with a temporary profile
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP "beezilla-first-run-window"
+          New-Item -ItemType Directory -Path $fixture -Force | Out-Null
+          $env:BZ_DATA_DIR = Join-Path $fixture "data"
+          $env:BZ_LOG_DIR = Join-Path $fixture "logs"
+          $env:BZ_DISABLE_UPDATES = "1"
+          $env:BZ_CONNECT_DISABLED = "1"
+          $env:BZ_CLOUD_URL = "http://127.0.0.1:1"
+          $env:BZ_CHAT_KEY = ""
+          $env:BZ_CHAT_BASE_URL = ""
+          $env:BZ_CHAT_MODEL = ""
+          $env:BZ_RUNTIME = "local"
+          $env:BZ_FIRSTRUN_TEST = "1"
+          $env:ELECTRON_ENABLE_LOGGING = "1"
+          $exe = Resolve-Path "dist-desktop/win-unpacked/BeeZilla.exe"
+          $output = Join-Path $fixture "stdout.log"
+          $errors = Join-Path $fixture "stderr.log"
+          $profile = Join-Path $fixture "profile"
+          $p = Start-Process -FilePath $exe -ArgumentList @("--user-data-dir=$profile", '--disable-background-networking', '--host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"') -RedirectStandardOutput $output -RedirectStandardError $errors -PassThru
+          if (-not $p.WaitForExit(105000)) {
+            taskkill /PID $p.Id /T /F
+            throw "First-run window didn't exit"
+          }
+          $p.Refresh()
+          $logs = (Get-Content $output -Raw) + [Environment]::NewLine + (Get-Content $errors -Raw)
+          $mainLog = Join-Path $env:BZ_LOG_DIR "main.log"
+          if (Test-Path $mainLog) { $logs += [Environment]::NewLine + (Get-Content $mainLog -Raw) }
+          $logs -split [Environment]::NewLine | Where-Object { $_ -match 'onboarding|settings window opened|loadURL |failed to start|disabled by BZ_DISABLE_UPDATES' } | ForEach-Object { Write-Output $_ }
+          if ($p.ExitCode -ne 0 -or $logs -notmatch 'onboarding: no inference configured' -or $logs -notmatch 'settings window opened .*\/buzzy\/settings\.html' -or $logs -notmatch 'loadURL resolved .*\/buzzy\/talk') {
+            throw "The published runtime starts, but real first-run window validation failed"
+          }
+      - name: Confirm local Settings save through the real Windows renderer
+        run: node scripts/ci-windows-settings-probe.mjs
