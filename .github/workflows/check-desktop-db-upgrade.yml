@@ -1,0 +1,28 @@
+name: "Desktop review: v0.3.7 local database upgrade"
+on:
+  push:
+    branches: ["carrot/check-desktop-db-upgrade-20261214"]
+permissions:
+  contents: read
+jobs:
+  filesystem:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 64
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.23.5"
+      - name: Install locked test dependencies without hooks
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Upgrade and reopen at the same application path
+        run: node scripts/test-desktop-db-upgrade.mjs
+      - name: Keep the same profile but move the application
+        run: node scripts/test-desktop-db-upgrade.mjs --move-app
