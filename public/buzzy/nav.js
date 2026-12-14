@@ -196,6 +196,7 @@
     { id: "download", href: "/buzzy/download", label: "Download" },
     // "Honey", not "Honey Drops": #bzPlaces says Honey, and this label is what an
     // anchor looks like on a page that did not hand-write one.
+    { id: "planner", href: "/buzzy/planner", label: "Planner", more: true },
     { id: "wallet", href: "/buzzy/wallet", label: "Honey", more: true },
     { id: "publish", href: "/buzzy/upload", label: "Publish", more: true },
   ];
@@ -1567,6 +1568,7 @@
       '<div class="bzs-email"></div>',
       '<div class="bzs-row">',
       '<a class="bzs-link" href="/buzzy/profile">About your business</a>',
+      '<a class="bzs-link" href="/buzzy/planner">Open Planner</a>',
       '<button type="button" class="bzs-btn" data-bzs="signout">Log out</button>',
       "</div>",
       // Your own AI key, in the cloud too (it used to sit in Talk's More menu).
