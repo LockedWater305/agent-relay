@@ -137,6 +137,9 @@ try {
     fill("baseUrl", ${JSON.stringify(mockBase)});
     fill("key", "sk-desktop-ci-example-not-a-real-key");
     const before = get("inference-status").textContent;
+    const focusStyle = getComputedStyle(get("key"));
+    const settingsFocus = focusStyle.outlineStyle === "solid" && parseFloat(focusStyle.outlineWidth) >= 3;
+    const logWrap = getComputedStyle(get("logs-path")).overflowWrap === "anywhere";
     const save = get("save-inference");
     if (save.hidden || save.disabled) return { bridge, enabled: false, before };
     save.click();
@@ -161,7 +164,7 @@ try {
     const audio = events.filter(e => e.kind === "audio").length;
     // The expected key is synthetic but still never print even the redacted value.
     const status = await window.beezilla.settings.get();
-    return { bridge, enabled: true, before, after, chatOk, full, audio, complete: done?.voiceIncomplete !== true, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
+    return { bridge, enabled: true, before, after, settingsFocus, logWrap, chatOk, full, audio, complete: done?.voiceIncomplete !== true, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
   })()`;
   ws.send(JSON.stringify({ id: commandId, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
   const result = await response;
@@ -169,6 +172,8 @@ try {
   assert.equal(result?.bridge, true, "The sandboxed window lacks the native Settings bridge");
   assert.equal(result.enabled, true, "Save is not enabled after entering a draft");
   assert.match(result.before, /Not saved yet/);
+  assert.equal(result.settingsFocus, true, "Focus outline not visible in the actual Windows Settings renderer");
+  assert.equal(result.logWrap, true, "The Windows Settings log path cannot wrap");
   assert.match(result.after, /^Saved\..*No further save is needed/);
   assert.equal(result.cleared, true, "Saved fake text should be removed from the input");
   assert.equal(result.stored, true, "The local Settings bridge did not return the saved configuration");
