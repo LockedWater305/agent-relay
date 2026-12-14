@@ -1,0 +1,37 @@
+name: Talk company-switch regression (review only)
+on:
+  push:
+    branches: ["carrot/recent-company-qa-20261214"]
+permissions:
+  contents: read
+jobs:
+  company:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Existing local search and History regressions
+        run: node --test scripts/test-desktop-talk-history.mjs scripts/test-desktop-work-search.mjs
+      - name: Browser with synthetic local records only
+        run: |
+          set -eu
+          work="$RUNNER_TEMP/recent"
+          mkdir -p "$work/scripts" "$work/public/buzzy"
+          cp public/buzzy/companies.js "$work/public/buzzy/"
+          cp scripts/browser-desktop-recent-work.mjs scripts/browser-desktop-recent-company.mjs "$work/scripts/"
+          git show 279ea3d1095ad358c3b153b509e66b1e0ac9cda7:public/buzzy/talk.html > "$work/public/buzzy/talk.html"
+          cd "$work"
+          npm install --no-audit --no-fund --ignore-scripts --no-save playwright@1.61.1
+          export BROWSER_PATH="$(command -v google-chrome)"
+          if node scripts/browser-desktop-recent-company.mjs > baseline.log 2>&1; then
+            echo "Expected the unpatched version to show the prior company" >&2
+            exit 1
+          fi
+          cat baseline.log
+          grep -F "late Alpha rows appeared under Beta" baseline.log
+          cp "$GITHUB_WORKSPACE/public/buzzy/talk.html" public/buzzy/
+          node scripts/browser-desktop-recent-company.mjs
+          node scripts/browser-desktop-recent-work.mjs
