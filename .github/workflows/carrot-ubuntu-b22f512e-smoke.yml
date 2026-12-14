@@ -1,0 +1,64 @@
+name: BeeZilla Ubuntu packaged runtime (review only)
+on:
+  push:
+    branches: ["carrot/ubuntu-b22f512e-smoke-20261214"]
+permissions:
+  contents: read
+jobs:
+  ubuntu-runtime:
+    if: github.repository == 'LockedWater305/agent-relay'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      BZ_DISABLE_UPDATES: "1"
+      BZ_CONNECT_DISABLED: "1"
+      BZ_CLOUD_URL: "http://127.0.0.1:1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 593506fb1cfa59a9484707a49b4414c446079fc8
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Verify source, install and typecheck
+        run: |
+          test "$(git rev-parse HEAD)" = "593506fb1cfa59a9484707a49b4414c446079fc8"
+          npm ci --no-audit --no-fund
+          node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
+      - name: Stage the runtime with a disposable publisher fixture
+        run: |
+          export BZ_RECIPE_PUBLISHER_FILE="$RUNNER_TEMP/ci-publishers.json"
+          node -e 'require("fs").writeFileSync(process.env.BZ_RECIPE_PUBLISHER_FILE, JSON.stringify({publishers:[{keyId:"ed25519:ci-smoke",publicKey:"ci-smoke-not-a-real-key"}]}))'
+          node desktop/dist.mjs stage
+      - name: Build an unsigned directory only
+        run: |
+          npm install --prefix desktop --no-audit --no-fund
+          cd desktop
+          node node_modules/electron-builder/cli.js --dir --publish never
+          test -s ../dist-desktop/linux-unpacked/resources/app/.output/server/index.mjs
+          test -s ../dist-desktop/linux-unpacked/resources/app.asar
+      - name: Run regressions and packaged smoke with loopback only
+        run: |
+          fixture="$(mktemp -d)"
+          # Allow only loopback, drop privileges and strip inherited environment before tests.
+          sudo -n unshare --net /bin/bash -ceu '
+            ip link set lo up
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+              /usr/bin/env -i HOME="$3" PATH="$4" BZ_RUNTIME=local BZ_DISABLE_UPDATES=1 \
+              BZ_CONNECT_DISABLED=1 BZ_CLOUD_URL=http://127.0.0.1:1 CI=true /bin/bash -euo pipefail -s
+          ' local "$(id -u)" "$(id -g)" "$fixture" "$PATH" <<'LOCAL'
+          test "$(id -u)" != 0
+          test "$(ip -o link show | wc -l)" -eq 1
+          node scripts/test-desktop-update-feedback.mjs
+          node --test \
+            scripts/test-desktop-library-keyboard.mjs \
+            scripts/test-desktop-settings-save.mjs \
+            scripts/test-desktop-sketch.mjs \
+            scripts/test-desktop-runtime-credentials.mjs \
+            scripts/test-local-planner.mjs \
+            scripts/test-desktop-recorder-draft.mjs \
+            scripts/test-desktop-talk-mic-privacy.mjs
+          node desktop/smoke.mjs dist-desktop/linux-unpacked/resources/app
+          LOCAL
