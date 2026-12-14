@@ -241,6 +241,66 @@ try {
   const ui = await checked;
   console.log("WINDOWS_TALK_END_FIXTURE:" + JSON.stringify(ui));
   assert.deepEqual(ui, {valid:true, active:true, off:true, closed:true, focused:true, draftPreserved:true});
+  // Exercise actual native local Library and Sketch with no existing real data.
+  let cid = 2;
+  function cdp(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = ++cid;
+      const timer = setTimeout(() => { ws.removeEventListener("message", receive); reject(Error(method + " timed out")); }, 12000);
+      function receive(event) {
+        const msg = JSON.parse(event.data);
+        if (msg.id !== id) return;
+        clearTimeout(timer);
+        ws.removeEventListener("message", receive);
+        if (msg.error || msg.result?.exceptionDetails) reject(Error(method + " failed"));
+        else resolve(msg.result);
+      }
+      ws.addEventListener("message", receive);
+      ws.send(JSON.stringify({id, method, params}));
+    });
+  }
+  const runtime = new URL(page.url).origin;
+  assert.match(runtime, /^http:\/\/127\.0\.0\.1:\d+$/);
+  async function waitForPath(path, selector) {
+    await cdp("Page.navigate",{url:runtime+path});
+    const until = Date.now()+10000;
+    while (Date.now()<until) {
+      try {
+        const r = await cdp("Runtime.evaluate",{expression:"location.pathname === "+JSON.stringify(path)+" && !!document.querySelector("+JSON.stringify(selector)+")",returnByValue:true});
+        if (r?.result?.value) return;
+      } catch {}
+      await delay(200);
+    }
+    throw Error("Did not reach " + path);
+  }
+  await waitForPath("/buzzy/library", "#docsSearch");
+  const library = (await cdp("Runtime.evaluate",{
+    expression:`(function () {
+      const box = document.getElementById("docsSearch"), result = document.getElementById("docsSearchResult");
+      box.focus();
+      box.value = "no fixture matches this private name";
+      box.dispatchEvent(new Event("input",{bubbles:true}));
+      const shown = result.textContent === "No matches in loaded names.";
+      box.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
+      return {shown, cleared: box.value==="" && result.textContent==="", focused: document.activeElement===box};
+    })()`, returnByValue:true})).result.value;
+  await waitForPath("/buzzy/sketch", "[data-tool='pen'][aria-pressed]");
+  const sketch = (await cdp("Runtime.evaluate",{
+    expression:`(function () {
+      const brush = document.querySelector("[data-tool='pen']");
+      const select = document.querySelector("[data-tool='select']");
+      const initial = select.getAttribute("aria-pressed")==="true" && brush.getAttribute("aria-pressed")==="false";
+      brush.click();
+      return {initial, one:document.querySelectorAll("[data-tool][aria-pressed='true']").length===1};
+    })()`, returnByValue:true})).result.value;
+  const ax = await cdp("Accessibility.getFullAXTree");
+  const brush = ax.nodes?.find(n=>n.role?.value==="button" && n.name?.value==="Brush");
+  const pressed = brush?.properties?.find(prop=>prop.name==="pressed")?.value?.value;
+  console.log("WINDOWS_LIBRARY_SKETCH_FIXTURE:" + JSON.stringify({library, sketch, pressed}));
+  assert.deepEqual(library,{shown:true,cleared:true,focused:true});
+  assert.deepEqual(sketch,{initial:true,one:true});
+  assert.ok(pressed===true || pressed==="true", "Brush isn't reported selected in the native Chromium accessibility tree");
+
 
 } catch (error) {
   console.error(output.slice(-15).join("\n"));
