@@ -179,6 +179,49 @@ try {
   assert.equal(writtenReplies, 1, "The answer was generated more than once");
   assert.ok(result.complete && result.audio >= 2 && result.audio === requestedReadouts.length, "The local voice route lost or duplicated playback");
   assert.equal(requestedReadouts.join(""), fullReply, "The reader did not request every part of the final visible text in order");
+  // Check the actual desktop Talk renderer, with no microphone requested.
+  const targets = await (await fetch(root + "/json/list", { redirect: "error", signal: AbortSignal.timeout(4000) })).json();
+  const page = targets.find(row => /^http:\/\/127\.0\.0\.1:\d+\/buzzy\/talk(?:[?#].*)?$/.test(row.url));
+  assert.ok(page, "The first-run Talk window is missing");
+  const talkUrl = new URL(page.webSocketDebuggerUrl);
+  assert.equal(talkUrl.protocol, "ws:");
+  assert.equal(talkUrl.hostname, "127.0.0.1");
+  assert.equal(talkUrl.port, String(port));
+  ws.close();
+  ws = new WebSocket(talkUrl);
+  await once(ws, "open", { signal: AbortSignal.timeout(8000) });
+  const talkExpression = `(async () => {
+    const by = id => document.getElementById(id);
+    let until = Date.now() + 8000;
+    while (Date.now() < until && (!by("chatInput") || by("chatInput").disabled)) await new Promise(r=>setTimeout(r,100));
+    const box = by("chatInput"), voice = by("voiceToggle"), end = by("voiceStageEnd");
+    if (!box || !voice || !end) return { valid: false };
+    const draft = "Fixture draft stays here.";
+    box.value = draft;
+    box.dispatchEvent(new Event("input", {bubbles:true}));
+    if (voice.getAttribute("aria-pressed") !== "true") voice.click();
+    const active = voice.getAttribute("aria-pressed") === "true" && !by("voiceStage").hidden;
+    end.focus();
+    end.click();
+    return {valid:true, active, off: voice.getAttribute("aria-pressed")==="false",
+      closed: Boolean(by("voiceStage").hidden || by("voiceStage").classList.contains("hidden")),
+      focused: document.activeElement === voice, draftPreserved: box.value === draft};
+  })()`;
+  const checked = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error("Desktop Talk End fixture timed out")), 16_000);
+    ws.addEventListener("message", event => {
+      const reply = JSON.parse(event.data);
+      if (reply.id !== 2) return;
+      clearTimeout(timer);
+      if (reply.error || reply.result?.exceptionDetails) reject(Error("Desktop Talk End evaluation failed"));
+      else resolve(reply.result?.result?.value);
+    });
+  });
+  ws.send(JSON.stringify({id:2, method:"Runtime.evaluate", params:{expression:talkExpression, awaitPromise:true, returnByValue:true}}));
+  const ui = await checked;
+  console.log("WINDOWS_TALK_END_FIXTURE:" + JSON.stringify(ui));
+  assert.deepEqual(ui, {valid:true, active:true, off:true, closed:true, focused:true, draftPreserved:true});
+
 } catch (error) {
   console.error(output.slice(-15).join("\n"));
   throw error;
