@@ -54,7 +54,8 @@ async function play(message, { refused = false, mismatch = false } = {}) {
         transcript: mismatch && spoken.length === 1 ? "Summary." : text };
     },
   };
-  const run = new Function(...Object.keys(scope), "return (async () => {\n" + strip(code) + "\n})();");
+  const run = new Function(...Object.keys(scope),
+    strip("async function checkTurn() {\n" + code + "\n}") + "\nreturn checkTurn();");
   const got = await run(...Object.values(scope));
   assert.deepEqual(seen, [got.cleanReply]);
   assert.equal(spoken.join(""), got.cleanReply);
