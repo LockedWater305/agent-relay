@@ -401,58 +401,74 @@ try {
   console.log("WINDOWS_GRAPH_ESCAPE_FIXTURE:" + JSON.stringify(graph));
   assert.deepEqual(graph,{returned:true,noEdge:true,editor:true});
 
-  // Synthetic boards in an isolated renderer. Intercept every art write for these
-  // fixture jobs before app code runs; do not send any fixture board to the runtime.
-  function installSketchMock() {
-    const fixture=new URLSearchParams(location.search).get("job");
-    if(location.pathname!=="/buzzy/sketch" || !/^fixture-sketch-(pending|failed|ready)$/.test(fixture||"")) return;
-    const pixel="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Rr8kAAAAASUVORK5CYII=";
-    const board={version:1,strokes:[{id:"road",tool:"line",x1:10,x2:100,y1:20,y2:20}],images:[{x:5,y:20,w:40,h:40,url:pixel},{x:210,y:140,w:110,h:50,url:pixel}]};
-    const probe=window.__fixtureSketch={posts:[],reads:0,board};
-    const raw=window.fetch.bind(window);
-    const response=(obj, status=200)=>new Response(JSON.stringify(obj),{status,headers:{"content-type":"application/json"}});
-    window.fetch=(input,options)=>{
-      const url=new URL(typeof input==="string"?input:input.url,location.href);
-      if(url.origin!==location.origin) return Promise.reject(new Error("external request blocked in Sketch fixture"));
-      if(url.pathname==="/api/buzzy/projects/"+fixture) return Promise.resolve(response({project:{title:"Synthetic board"}}));
-      if(url.pathname!=="/api/buzzy/art") return raw(input,options);
-      if((options?.method||"GET")==="POST") {
-        probe.posts.push(JSON.parse(options.body));
-        return Promise.resolve(response({ok:true,saved:true}));
-      }
-      probe.reads++;
-      if(fixture.endsWith("pending")) return new Promise(()=>{});
-      if(fixture.endsWith("failed")) return Promise.resolve(response({ok:false,error:"synthetic"},503));
-      return Promise.resolve(response({ok:true,board,images:[]}));
-    };
+
+  // Intercept fixture-only art requests at Chromium's network layer before
+  // loading each Sketch document. No fixture board reaches a real write handler.
+  const pixel="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Rr8kAAAAASUVORK5CYII=";
+  const board={version:1,strokes:[{id:"road",tool:"line",x1:10,x2:100,y1:20,y2:20}],images:[{x:5,y:20,w:40,h:40,url:pixel},{x:210,y:140,w:110,h:50,url:pixel}]};
+  const reads={pending:0,failed:0,ready:0}, posts=[];
+  let activeSketch="", interceptError=null;
+  function fulfill(id,status,obj) {
+    return cdp("Fetch.fulfillRequest",{requestId:id,responseCode:status,responseHeaders:[{name:"Content-Type",value:"application/json; charset=utf-8"}],body:Buffer.from(JSON.stringify(obj)).toString("base64")});
   }
-  const installedMock=await cdp("Page.addScriptToEvaluateOnNewDocument",{source:"("+installSketchMock.toString()+")()"});
+  async function artFixture(event) {
+    const message=JSON.parse(event.data);
+    if(message.method!=="Fetch.requestPaused")return;
+    const item=message.params, req=item.request, url=new URL(req.url);
+    try {
+      const kind=String(url.searchParams.get("job")||"").replace(/^fixture-sketch-/,"");
+      if(url.origin===runtime && url.pathname==="/api/buzzy/art" && req.method==="GET" && Object.hasOwn(reads,kind)) {
+        reads[kind]++;
+        if(kind==="pending") return; // Leave the fixture read in flight until this document is left.
+        if(kind==="failed") await fulfill(item.requestId,503,{ok:false,error:"synthetic"});
+        else await fulfill(item.requestId,200,{ok:true,board,images:[]});
+        return;
+      }
+      if(url.origin===runtime && url.pathname==="/api/buzzy/art" && req.method==="POST" && activeSketch) {
+        const payload=JSON.parse(req.postData||"{}");
+        posts.push(payload);
+        await fulfill(item.requestId,200,{ok:true,saved:true});
+        return;
+      }
+      await cdp("Fetch.continueRequest",{requestId:item.requestId});
+    } catch(err) { interceptError=err; }
+  }
+  function onSketchRequest(event) { void artFixture(event); }
+  ws.addEventListener("message",onSketchRequest);
+  await cdp("Fetch.enable",{patterns:[{urlPattern:runtime+"/api/buzzy/art*",requestStage:"Request"}]});
   async function sketchSnapshot() {
-    return talkState(`({disabled:document.getElementById("save").disabled,notice:document.getElementById("savedFlag").textContent,posts:window.__fixtureSketch?.posts.length,reads:window.__fixtureSketch?.reads,images:document.querySelectorAll(".img-wrap").length})`);
+    if(interceptError)throw interceptError;
+    const state=await talkState(`({disabled:document.getElementById("save").disabled,notice:document.getElementById("savedFlag").textContent,images:document.querySelectorAll(".img-wrap").length})`);
+    return {...state,posts:posts.length,reads:reads[activeSketch]};
   }
   async function waitForSketch(check) {
     const expires=Date.now()+8000;
+    let result;
     while(Date.now()<expires) {
-      const result=await sketchSnapshot();
+      result=await sketchSnapshot();
       if(check(result)) return result;
       await delay(100);
     }
-    throw Error("Expected Sketch fixture state not reached");
+    throw Error("Sketch fixture "+activeSketch+" state not reached: "+JSON.stringify(result));
   }
   try {
+    activeSketch="pending";
     await waitForPath("/buzzy/sketch?job=fixture-sketch-pending","#save");
     await waitForSketch(x=>x.disabled && x.reads===1 && x.notice==="Loading board…");
     await talkState(`window.dispatchEvent(new Event("pagehide"))`);
+    await delay(120);
     const pendingBlocked=(await sketchSnapshot()).posts===0;
 
+    activeSketch="failed";
     await waitForPath("/buzzy/sketch?job=fixture-sketch-failed","#save");
     await waitForSketch(x=>x.disabled && x.reads===1 && x.notice.startsWith("Could not load this board"));
     await talkState(`window.dispatchEvent(new Event("pagehide"))`);
+    await delay(120);
     const failedBlocked=(await sketchSnapshot()).posts===0;
 
+    activeSketch="ready";
     await waitForPath("/buzzy/sketch?job=fixture-sketch-ready","#save");
     await waitForSketch(x=>!x.disabled && x.reads===1 && x.images===2);
-
     const imagePoint=await talkState(`(() => {
       document.querySelector("[data-tool='select']").click();
       const rect=document.querySelectorAll(".img-wrap")[1].getBoundingClientRect();
@@ -472,18 +488,17 @@ try {
     await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",x:boardPoint.x+60,y:boardPoint.y+15,button:"left",buttons:0,clickCount:1});
     await talkState(`document.getElementById("save").click()`);
     await waitForSketch(x=>x.posts>0 && x.notice==="Saved to project");
-    const validSaved=await talkState(`(() => {
-      const req=__fixtureSketch.posts.at(-1);
-      return req?.action==="save" && req?.jobId==="fixture-sketch-ready" &&
+    const req=posts.at(-1);
+    const validSaved=req?.action==="save" && req?.jobId==="fixture-sketch-ready" &&
         req.board.strokes.length===2 && req.board.images.length===2 &&
         req.board.images[0].x===5 && req.board.images[1].x===245 &&
         req.board.images.every(image=>!Object.hasOwn(image,"id"));
-    })()`);
     const outcome={pendingBlocked,failedBlocked,validSaved,pictureIdentity};
     console.log("WINDOWS_SKETCH_LOAD_SAFETY_FIXTURE:"+JSON.stringify(outcome));
     assert.deepEqual(outcome,{pendingBlocked:true,failedBlocked:true,validSaved:true,pictureIdentity:true});
   } finally {
-    await cdp("Page.removeScriptToEvaluateOnNewDocument",{identifier:installedMock.identifier});
+    ws.removeEventListener("message",onSketchRequest);
+    await cdp("Fetch.disable");
   }
   assert.deepEqual(history,{closed:true,noClosedFocus:true,openFocused:true,headerFocusable:true,restored:true,rapid:true});
 
