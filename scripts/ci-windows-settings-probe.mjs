@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,6 +17,31 @@ const port = portProbe.address().port;
 await new Promise(resolve => portProbe.close(resolve));
 
 const fixture = mkdtempSync(join(tmpdir(), "bee-settings-fixture-"));
+let mockAsrRequests = 0;
+const mockProvider = createHttpServer((req, res) => {
+  if (req.method !== "POST" || req.url !== "/v1/chat/completions") { res.writeHead(404).end(); return; }
+  let body = "";
+  req.on("data", data => {
+    body += data;
+    if (body.length > 150000) req.destroy();
+  });
+  req.on("end", () => {
+    try {
+      const request = JSON.parse(body);
+      const pair = request.messages?.[1]?.content;
+      if (!Array.isArray(pair) || !pair.some(p => p.type === "input_audio" && p.input_audio?.format === "wav")) {
+        res.writeHead(422).end(); return;
+      }
+      mockAsrRequests++;
+      res.writeHead(200, {"content-type":"application/json"}).end(JSON.stringify({
+        choices: [{message:{content:"Open Bee Zilla dot net, then say Bezella."}}],
+      }));
+    } catch { res.writeHead(422).end(); }
+  });
+});
+mockProvider.listen(0, "127.0.0.1");
+await once(mockProvider, "listening");
+const mockBase = "http://127.0.0.1:" + mockProvider.address().port + "/v1";
 const output = [];
 const env = {
   ...process.env, BZ_DATA_DIR: join(fixture, "data"), BZ_LOG_DIR: join(fixture, "logs"),
@@ -86,7 +112,7 @@ try {
       field.value = value;
       field.dispatchEvent(new Event("input", { bubbles: true }));
     };
-    fill("baseUrl", "http://127.0.0.1:1/v1");
+    fill("baseUrl", ${JSON.stringify(mockBase)});
     fill("key", "sk-desktop-ci-example-not-a-real-key");
     const before = get("inference-status").textContent;
     const save = get("save-inference");
@@ -96,9 +122,13 @@ try {
       const text = get("inference-status").textContent;
       return /Saved\\.|Not saved\\.|Could not confirm/.test(text) ? text : "";
     }, 55000);
+    // Use only made-up bytes and a loopback provider, never a mic or a live speech service.
+    const raw = await fetch("/api/buzzy/transcribe", { method: "POST", headers: {"content-type": "audio/wav"},
+      body: new Uint8Array(4096), signal: AbortSignal.timeout(10000) });
+    const asr = await raw.json();
     // The expected key is synthetic but still never print even the redacted value.
     const status = await window.beezilla.settings.get();
-    return { bridge, enabled: true, before, after, cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === 'http://127.0.0.1:1/v1' && status.data?.inference?.key) };
+    return { bridge, enabled: true, before, after, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
   })()`;
   ws.send(JSON.stringify({ id: commandId, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
   const result = await response;
@@ -109,11 +139,15 @@ try {
   assert.match(result.after, /^Saved\..*No further save is needed/);
   assert.equal(result.cleared, true, "Saved fake text should be removed from the input");
   assert.equal(result.stored, true, "The local Settings bridge did not return the saved configuration");
+  assert.equal(result.recognized, true, "The exact Windows app did not correct the synthetic recorder text");
+  assert.equal(mockAsrRequests, 1, "Exactly one synthetic provider call is expected");
 } catch (error) {
   console.error(output.slice(-15).join("\n"));
   throw error;
 } finally {
   if (ws) ws.close();
+  mockProvider.closeAllConnections();
+  await new Promise(resolve => mockProvider.close(resolve));
   if (app.pid && app.exitCode === null) spawnSync("taskkill.exe", ["/PID", String(app.pid), "/T", "/F"], { stdio: "ignore", timeout: 8000 });
   try { rmSync(fixture, { recursive: true, force: true, maxRetries: 3 }); } catch { /* disposable hosted runner */ }
 }
