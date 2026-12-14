@@ -124,8 +124,8 @@ async function launch(step) {
       return;
     }
     const original = JSON.parse(readFileSync(state, "utf8"));
-    const keys = rows => rows.map(r => [basename(r.name), r.at]).sort();
-    assert.deepEqual(keys(rows.filter(r => basename(r.name) !== "0055_local_graph_revisions.sql")), keys(original.rows));
+    assert.deepEqual(rows.filter(r => r.name !== "0055_local_graph_revisions.sql"), original.rows);
+    assert.equal(rows.filter(r => r.name === "0055_local_graph_revisions.sql").length, 1);
     if (step === "upgrade") {
       assert.deepEqual(await head(), original.graph);
       assert.deepEqual(await history(), [3]);

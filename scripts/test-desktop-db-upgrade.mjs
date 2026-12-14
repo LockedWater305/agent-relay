@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -48,6 +48,14 @@ if (process.argv[2] === "--child") {
       mkdirSync(dirname(join(app, file)), { recursive: true });
       copyFileSync(join(root, file), join(app, file));
     }
+    if (!moved && process.platform !== "win32") {
+      // A literal backslash in a POSIX filename simulates two different
+      // sources with the same Windows basename. Never silently skip one.
+      const alias = join(app, "migrations", "zz\\0001_auth.sql");
+      writeFileSync(alias, "SELECT 1;");
+      start(app, "collision");
+      unlinkSync(alias);
+    }
     start(app, "upgrade");
     start(app, "reopen");
     console.log("PASS: 0.3.7 -> desktop review -> restart; app path " + (moved ? "changed" : "unchanged"));
@@ -62,7 +70,7 @@ async function phase(step) {
   assert.equal(dirname(base), root);
   assert.match(basename(base), /^\.bz-db-upgrade-[a-zA-Z0-9]+$/);
   assert.ok(["old app", "new app"].includes(basename(cwd)));
-  assert.ok(["seed", "upgrade", "reopen"].includes(step));
+  assert.ok(["seed", "collision", "upgrade", "reopen"].includes(step));
   process.env.DATABASE_URL = "";
   process.env.BZ_RUNTIME = "local";
   process.env.BZ_DATA_DIR = join(base, "fixture data");
@@ -78,6 +86,19 @@ async function phase(step) {
   });
   const db = await import(dbUrl);
   assert.equal(db.dbSource, "pglite");
+  if (step === "collision") {
+    await assert.rejects(globalThis.__pgBootstrapPromise__, /Duplicate migration filename: 0001_auth\.sql/);
+    hooks.deregister();
+    const pg = await globalThis.__pgliteInstance__;
+    try {
+      assert.equal((await pg.query("SELECT name FROM _migrations")).rows.length, 59);
+      assert.equal((await pg.query("SELECT to_regclass('buzzy_graph_revisions') AS t")).rows[0].t, null);
+      console.log("PASS: conflicting SQL names rejected before any new migration");
+    } finally {
+      await pg.close();
+    }
+    return;
+  }
   const g = await import(graphUrl);
   hooks.deregister();
   const pg = await db.getPglite();
@@ -131,8 +152,9 @@ async function phase(step) {
 
     const seed = read("seed");
     assert.equal(g.supportsGraphRevisions(), true);
-    const canonical = rows => rows.map(r => [basename(r.name), r.at]).sort();
-    assert.deepEqual(canonical(ledger.filter(r => basename(r.name) !== localHistory)), canonical(seed.ledger));
+    assert.deepEqual(ledger.filter(r => r.name !== localHistory), seed.ledger,
+      "preserve original full ledger keys and timestamps; only add the stable filename");
+    assert.equal(ledger.filter(r => r.name === localHistory).length, 1);
     if (step === "upgrade") {
       assert.deepEqual(await rows(auth), seed.authored);
       const snapshots = await sql.query("SELECT graph_id, user_id, revision, spec, created_at = g.updated_at AS same_time FROM buzzy_graph_revisions r JOIN (SELECT id,updated_at FROM buzzy_graphs) g ON g.id=r.graph_id ORDER BY graph_id");

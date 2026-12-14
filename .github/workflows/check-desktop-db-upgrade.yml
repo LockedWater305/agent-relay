@@ -26,6 +26,14 @@ jobs:
         run: node scripts/test-desktop-db-upgrade.mjs
       - name: Keep the same profile but move the application
         run: node scripts/test-desktop-db-upgrade.mjs --move-app
+      - name: Existing graph history, rollback, scope and retention tests
+        run: node --experimental-strip-types scripts/test-desktop-graph-history.mjs
+      - name: Typecheck desktop review
+        if: runner.os == 'Linux'
+        run: npm run typecheck
+      - name: Existing hermetic suite
+        if: runner.os == 'Linux'
+        run: npm run test:ci
   built-runtime:
     runs-on: windows-latest
     timeout-minutes: 18
