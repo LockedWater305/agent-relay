@@ -3741,12 +3741,22 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       var m = document.getElementById("micBtn");
       if (m) m.addEventListener("click", toggleMic);
       var end = document.getElementById("voiceStageEnd");
+      var micTitle = m && m.title;
       if (end) end.addEventListener("click", function () {
+        // End both halves of voice mode. An in-flight answer can still finish
+        // as text, but neither its audio nor the next reply should play.
+        var restoreFocus = document.activeElement === end;
         voice.mic = false;
+        voice.replies = false;
+        voice.sending = false;
+        voice.note = "";
+        if (m) m.title = micTitle;
         saveListenPref(false);
+        saveVoicePref(false);
         stopListening();
         stopSpeaking();
         paintVoice();
+        if (restoreFocus && t) t.focus();
       });
       paintVoice();
       // ── Listen mode survives leaving the page ──────────────────────────
