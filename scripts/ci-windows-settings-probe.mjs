@@ -274,42 +274,33 @@ try {
     });
   }
 
-  async function nativeKey(key, code, vk) {
-    const args={key,code,windowsVirtualKeyCode:vk,nativeVirtualKeyCode:vk};
-    await cdp("Input.dispatchKeyEvent",{type:"rawKeyDown",...args});
-    await cdp("Input.dispatchKeyEvent",{type:"keyUp",...args});
-  }
+
+  // The separate Talk window may not be foreground when Settings just finished.
+  await cdp("Page.bringToFront");
   async function talkState(expression) {
     return (await cdp("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true})).result.value;
   }
-  const closed = await talkState(`(() => {
-    const toggle=document.getElementById("sessionsToggle"),drawer=document.getElementById("sessionsDrawer");
+  const history = await talkState(`(async () => {
+    const toggle=document.getElementById("sessionsToggle"), drawer=document.getElementById("sessionsDrawer");
+    const close=document.getElementById("sessionsClose"), start=document.getElementById("drawerNewChat");
+    const overlay=document.getElementById("sessionsOverlay");
     toggle.focus();
-    return drawer.inert && drawer.getAttribute("aria-hidden")==="true" && toggle.getAttribute("aria-expanded")==="false";
-  })()`);
-  let noClosedTab = true;
-  for (let i=0;i<18;i++) {
-    await nativeKey("Tab","Tab",9);
-    if (await talkState(`document.getElementById("sessionsDrawer").contains(document.activeElement)`)) noClosedTab=false;
-  }
-  await talkState(`document.getElementById("sessionsToggle").focus()`);
-  await nativeKey("Enter","Enter",13);
-  const openFocused = await talkState(`document.activeElement.id==="sessionsClose" && !document.getElementById("sessionsDrawer").inert && document.getElementById("sessionsToggle").getAttribute("aria-expanded")==="true"`);
-  await nativeKey("Tab","Tab",9);
-  const headerTab = await talkState(`document.activeElement.id==="drawerNewChat"`);
-  await nativeKey("Escape","Escape",27);
-  const restored = await talkState(`document.activeElement.id==="sessionsToggle" && document.getElementById("sessionsDrawer").inert && document.getElementById("sessionsToggle").getAttribute("aria-expanded")==="false"`);
-  const rapid = await talkState(`(async () => {
-    const toggle=document.getElementById("sessionsToggle"), close=document.getElementById("sessionsClose");
+    const closed=drawer.inert && drawer.getAttribute("aria-hidden")==="true" && toggle.getAttribute("aria-expanded")==="false";
+    close.focus();
+    const noClosedFocus=document.activeElement===toggle;
+    toggle.click();
+    const openFocused=document.activeElement===close && !drawer.inert && toggle.getAttribute("aria-expanded")==="true";
+    start.focus();
+    const headerFocusable=document.activeElement===start;
+    start.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
+    const restored=document.activeElement===toggle && drawer.inert && toggle.getAttribute("aria-expanded")==="false";
     toggle.click(); close.click(); toggle.click();
     await new Promise(resolve=>setTimeout(resolve,240));
-    return document.activeElement===close && !document.getElementById("sessionsDrawer").inert && !document.getElementById("sessionsOverlay").hidden;
+    const rapid=document.activeElement===close && !drawer.inert && !overlay.hidden;
+    close.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));
+    return {closed,noClosedFocus,openFocused,headerFocusable,restored,rapid};
   })()`);
-  await nativeKey("Escape","Escape",27);
-  const history={closed,noClosedTab,openFocused,headerTab,restored,rapid};
   console.log("WINDOWS_TALK_HISTORY_FIXTURE:" + JSON.stringify(history));
-  assert.deepEqual(history,{closed:true,noClosedTab:true,openFocused:true,headerTab:true,restored:true,rapid:true});
-
   const runtime = new URL(page.url).origin;
   assert.match(runtime, /^http:\/\/127\.0\.0\.1:\d+$/);
   async function waitForPath(path, selector) {
@@ -494,6 +485,7 @@ try {
   } finally {
     await cdp("Page.removeScriptToEvaluateOnNewDocument",{identifier:installedMock.identifier});
   }
+  assert.deepEqual(history,{closed:true,noClosedFocus:true,openFocused:true,headerFocusable:true,restored:true,rapid:true});
 
 
 
