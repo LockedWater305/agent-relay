@@ -313,11 +313,18 @@ a.ob-item { text-decoration: none; }
   #obBoard .wb-head { padding: 6px; }
   #obBoard .wb-dock .composer-card { padding: 0; }
   #obBoard .wb-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
-  #obBoard .wb-tools .talk-extras { justify-content: center; }
+  #obBoard .wb-tools .talk-extras { justify-content: center; flex-wrap: wrap; }
+  #obBoard .wb-tools .talk-icon { min-width: 2.25rem; }
+  #obBoard .wb-tools .privacy-btn { font-size: .8rem; --bz-tip: .45em; --bz-control-padding: .2em; }
   #obBoard .wb-tools .pv-icons { display: none; }
   #obBoard .wb-tools .pv-label, #obBoard .wb-tools .wb-btn-label { display: inline; }
   #obBoard .wb-tools .wb-fold { margin-inline-start: 0; }
   #obBoard .wb-tools .wb-btn { min-width: 0; }
+}
+@media (max-width: 400px) {
+  #obBoard .wb-dock .talk-bar { padding: .2rem; gap: .25rem; }
+  #obBoard .wb-dock .talk-field { padding-inline: .35rem; gap: .2rem; }
+  #obBoard .wb-dock .talk-send { min-width: 2.5rem; }
 }
 
 /* Search results: pictures look like pictures, music shows its waveform. */

@@ -18,7 +18,7 @@ const header = section('<div id="bzHead" class="bz-head">', "<!-- The brief is o
 const fit = section("(function wireTalkBar()", "(function wirePaperDrop()");
 const sheetNames = [...html.matchAll(/<link rel="stylesheet" href="\/buzzy\/([\w-]+\.css)"/g)].map(m => m[1]);
 const controls = ["#paperToggle", "#privacyBtn", ".wb-new", ".wb-sell-btn", ".wb-fold"];
-const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [320, false]];
+const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [320, false], [320, true]];
 const origin = "http://127.0.0.1";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });
 async function run(base) {
@@ -88,6 +88,7 @@ async function run(base) {
         Math.min(a.right, b.right) > Math.max(a.left, b.left) && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top)));
       return {
         input: Math.round(message.width), header: Math.round(head.width), visible, overlap,
+        ...(overlap ? { bounds: buttons.map(r => [r.x, r.y, r.width, r.height].map(Math.round)) } : {}),
         below: buttons.every(r => r.top >= bar.bottom - 1),
         fold: rect(".wb-fold .wb-btn-label").width > 0 && rect(".wb-fold").height >= 40,
         spills: document.querySelector(".wb-head").scrollWidth > head.width + 1,
