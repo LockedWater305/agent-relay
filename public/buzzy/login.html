@@ -104,7 +104,7 @@
         </div>
 
         <button class="primary" id="submit" type="submit">Next</button>
-        <button class="link hidden" id="forgot" type="button">Forgot password? Email me a sign-in link</button>
+        <button class="link" id="forgot" type="button">Email me a sign-in link</button>
       </form>
 
       <!-- After a sign-in link was emailed. -->
@@ -233,8 +233,14 @@
         return safeNext(next) ? next : "/buzzy/talk";
       }
       function enter() { window.location.replace(destination()); }
+      function pairing() {
+        return /^\/buzzy\/device\?code=[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/.test(params.get("next"));
+      }
       function afterLinkURL() {
         var next = params.get("next");
+        // The signed-in approval page still checks the session and requires
+        // the person's explicit confirmation of the code shown on their computer.
+        if (pairing()) return next;
         var url = "/buzzy/login?step=password";
         if (safeNext(next)) url += "&next=" + encodeURIComponent(next);
         return url;
@@ -265,7 +271,7 @@
         sent.classList.add("hidden");
         setForm.classList.add("hidden");
         passwordRow.classList.add("hidden");
-        forgot.classList.add("hidden");
+        forgot.textContent = "Email me a sign-in link";
         password.value = "";
         lastWrong = null;
         wrongPassword(false);
@@ -278,9 +284,9 @@
         step = "password";
         passwordFor = addr;
         passwordRow.classList.remove("hidden");
-        forgot.classList.remove("hidden");
+        forgot.textContent = pairing() ? "Email me a sign-in link" : "Forgot password? Email me a sign-in link";
         submit.textContent = "Log in";
-        setSubtitle("Welcome back. Put in your password.");
+        setSubtitle("Welcome back. Enter your password or use an email link.");
         try { password.focus(); } catch (e) {}
         // A password manager may already have filled the password (some fill
         // it while the row is still hidden). Check it now: nobody is typing.
@@ -293,7 +299,9 @@
         setForm.classList.add("hidden");
         sent.classList.remove("hidden");
         setText(title, "Check your email");
-        var after = kind === "new"
+        var after = pairing()
+          ? ". Open the link to review the code from BeeZilla desktop. You do not need a password."
+          : kind === "new"
           ? ". Open it on this device to finish creating your account."
           : kind === "forgot"
             ? ". Open it on this device, then set a new password."
@@ -309,8 +317,9 @@
         setText(title, replacing ? "Set a new password" : "Set a password");
         setSubtitle(replacing
           ? "You're signed in. Choose a new password. Your other devices will be signed out."
-          : "You're signed in. Choose a password for next time.");
-        notNow.classList.toggle("hidden", !replacing);
+          : "You're signed in. Choose a password for next time, or continue without one.");
+        notNow.textContent = replacing ? "Not now" : "Continue without a password";
+        notNow.classList.remove("hidden");
         try { newPassword.focus(); } catch (e) {}
       }
 
@@ -356,7 +365,7 @@
           newUserCallbackURL: afterLinkURL(),
           errorCallbackURL: "/buzzy/login?link=expired",
         }).then(function (res) {
-          if (!live(t)) return;   // the visitor changed the email meanwhile
+          if (!live(t) || currentEmail() !== addr) return;
           if (tooMany(res)) return;
           if (!res.ok) { show("error", "We couldn't send the email. Try again."); return; }
           clearMsg();
@@ -470,7 +479,14 @@
         if (busy) return;
         clearTimeout(checkTimer);
         clearMsg();
-        sendLink(currentEmail(), "forgot");
+        var addr = currentEmail();
+        if (!validEmail(addr)) {
+          show("error", "Enter your email address.");
+          email.focus();
+          return;
+        }
+        wrongPassword(false);
+        sendLink(addr, step === "password" ? "forgot" : "signin");
       });
 
       resend.addEventListener("click", function () {
