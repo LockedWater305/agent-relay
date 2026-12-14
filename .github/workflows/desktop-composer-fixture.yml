@@ -1,0 +1,38 @@
+name: Desktop composer dimensions
+on:
+  push:
+    branches: ["carrot/check-desktop-composer-20261214"]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 10
+      - name: Provision only the two Playwright packages pinned in the lockfile
+        run: |
+          mkdir -p "$RUNNER_TEMP/fixture"
+          node <<'NODE'
+          const packages = require('./package-lock.json').packages;
+          const write = (f, v) => require('fs').writeFileSync(process.env.RUNNER_TEMP+'/fixture/'+f, JSON.stringify(v));
+          const config = { name: 'local-layout-fixture', version:'1.0.0', private:true, devDependencies:{ playwright: packages['node_modules/playwright'].version } };
+          const deps = {'':config};
+          for (const name of ['playwright','playwright-core']) {
+            const dep = packages['node_modules/'+name];
+            if(!dep.resolved.startsWith('https://registry.npmjs.org/'+name+'/') || !dep.integrity.startsWith('sha512-')) throw Error(name);
+            deps['node_modules/'+name] = dep;
+          }
+          write('package.json',config);
+          write('package-lock.json',{name:config.name,version:config.version,lockfileVersion:3,requires:true,packages:deps});
+          NODE
+          npm ci --prefix "$RUNNER_TEMP/fixture" --ignore-scripts --no-audit --no-fund
+      - name: Run the intercepted loopback-only Chromium fixture
+        run: |
+          export NODE_PATH="$RUNNER_TEMP/fixture/node_modules"
+          export CHROME_BIN="$(command -v google-chrome)"
+          test -x "$CHROME_BIN"
+          node scripts/test-desktop-composer-layout.mjs
