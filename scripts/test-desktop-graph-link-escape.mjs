@@ -103,6 +103,12 @@ try {
     // An input method cancelling a composition is not a Link command.
     await page.locator("#f-title").dispatchEvent("keydown", { key: "Escape", isComposing: true, bubbles: true });
     assert.equal(await link.getAttribute("aria-pressed"), "true");
+    await page.locator("#f-title").evaluate(field => {
+      const handled = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true });
+      handled.preventDefault();
+      field.dispatchEvent(handled);
+    });
+    assert.equal(await link.getAttribute("aria-pressed"), "true");
     await press("Escape");
     const pressed = await link.getAttribute("aria-pressed"), focus = await active();
     const notice = await page.locator("#status").textContent();
@@ -112,6 +118,9 @@ try {
     const target = await active();
     console.log("Inspector Escape", width, JSON.stringify({ pressed, focus, notice, edges, target }));
     assert.equal(await page.locator('[data-key="n1"] .t').textContent(), "Draft edit");
+    // An idle editor keeps focus when there is no connection to cancel.
+    await press("Escape");
+    assert.equal(await active(), target);
     if (pressed !== "false" || focus !== "linkBtn" || !/cancelled/i.test(notice) || edges !== 0 || target !== "f-title")
       failuresToCancel.push(width);
   }
