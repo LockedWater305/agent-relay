@@ -165,7 +165,13 @@
     var statusEl = document.getElementById("status");
 
     function say(msg, cls) { statusEl.textContent = msg; statusEl.className = "hint " + (cls || ""); }
-    function rid() { return "n" + (++state.seq); }
+    function rid() {
+      // Reopened drafts can have gaps (n1, n3 after n2 was removed).
+      // Pick an unused key for the new step; saved routes keep their IDs.
+      var key;
+      do { key = "n" + (++state.seq); } while (byId(key));
+      return key;
+    }
     function byId(id) { for (var i = 0; i < state.nodes.length; i++) if (state.nodes[i].key === id) return state.nodes[i]; return null; }
 
     // ── config that differs per kind ─────────────────────────────────────
@@ -240,13 +246,20 @@
     }
 
     function addNode(kind) {
+      // The count-based starting cell may also be occupied after a deletion.
+      var slot = state.nodes.length, x, y;
+      do {
+        x = 30 + (slot % 4) * 200;
+        y = 30 + Math.floor(slot / 4) * 120;
+        slot++;
+      } while (state.nodes.some(function (step) { return step.x === x && step.y === y; }));
       var n = {
         key: rid(),
         kind: kind,
         title: kind.charAt(0).toUpperCase() + kind.slice(1) + " " + (state.nodes.length + 1),
         config: defaultConfig(kind),
-        x: 30 + (state.nodes.length % 4) * 200,
-        y: 30 + Math.floor(state.nodes.length / 4) * 120
+        x: x,
+        y: y
       };
       state.nodes.push(n); state.sel = n.key;
       draw(); inspect();
