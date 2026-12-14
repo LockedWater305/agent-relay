@@ -162,9 +162,23 @@ try {
     const chatOk = chat.ok && done?.ok === true;
     const full = chatOk && done.reply === ${JSON.stringify(fullReply)};
     const audio = events.filter(e => e.kind === "audio").length;
+    // This is a new synthetic turn on the isolated app, with no selected job.
+    const readJobs = async () => {
+      const response = await fetch("/api/buzzy/jobs", {signal:AbortSignal.timeout(8000)});
+      const body = await response.json();
+      return response.ok && Array.isArray(body.jobs) ? body.jobs.length : null;
+    };
+    const jobsBefore = await readJobs();
+    const refusedResp = await fetch("/api/buzzy/chat", { method:"POST", headers:{"content-type":"application/json"},
+      body:JSON.stringify({message:"Don’t save this. Continue in chat only.", mode:"chat"}), signal:AbortSignal.timeout(25000) });
+    const refused = await refusedResp.json();
+    const jobsAfter = await readJobs();
+    const noLibrary = refusedResp.ok && refused.ok === true && !refused.draft && !refused.document && !refused.jobId
+      && jobsBefore !== null && jobsBefore === jobsAfter;
+
     // The expected key is synthetic but still never print even the redacted value.
     const status = await window.beezilla.settings.get();
-    return { bridge, enabled: true, before, after, settingsFocus, logWrap, chatOk, full, audio, complete: done?.voiceIncomplete !== true, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
+    return { bridge, enabled: true, before, after, settingsFocus, logWrap, noLibrary, chatOk, full, audio, complete: done?.voiceIncomplete !== true, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
   })()`;
   ws.send(JSON.stringify({ id: commandId, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
   const result = await response;
@@ -180,6 +194,7 @@ try {
   assert.equal(result.recognized, true, "The exact Windows app did not correct the synthetic recorder text");
   assert.equal(mockAsrRequests, 1, "Exactly one synthetic ASR request is expected");
   assert.equal(result.chatOk, true, "The local voice turn did not settle");
+  assert.equal(result.noLibrary, true, "A declined save was incorrectly treated as work for the Library");
   assert.equal(result.full, true, "The written voice reply lost part of the complete answer");
   assert.equal(writtenReplies, 1, "The answer was generated more than once");
   assert.ok(result.complete && result.audio >= 2 && result.audio === requestedReadouts.length, "The local voice route lost or duplicated playback");
