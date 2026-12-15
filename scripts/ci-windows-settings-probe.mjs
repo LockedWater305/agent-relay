@@ -307,6 +307,90 @@ try {
   } finally {
     await cdp("Emulation.clearDeviceMetricsOverride");
   }
+  // Send actual Windows keystrokes, never CDP keyboard events, and only to this disposable app.
+  async function verifyNativeZoom() {
+    const appPid = app.pid;
+    assert.ok(Number.isSafeInteger(appPid) && appPid > 0);
+    const allowedKeys = new Set(["{F9}", "^0", "^+=", "^-", "{TAB}"]);
+    const keys = key => {
+      assert.ok(allowedKeys.has(key));
+      const lines = [
+        "$ErrorActionPreference = \"Stop\"",
+        "Add-Type -TypeDefinition @'",
+        "using System;",
+        "using System.Runtime.InteropServices;",
+        "public static class BeeZoom {",
+        "  [DllImport(\"user32.dll\")] public static extern IntPtr GetForegroundWindow();",
+        "  [DllImport(\"user32.dll\")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);",
+        "}",
+        "'@",
+        "$owner = [uint32]0",
+        "[void][BeeZoom]::GetWindowThreadProcessId([BeeZoom]::GetForegroundWindow(), [ref]$owner)",
+        `if ($owner -ne ${appPid}) { exit 42 }`,
+        "$shell = New-Object -ComObject WScript.Shell",
+        "[void][BeeZoom]::GetWindowThreadProcessId([BeeZoom]::GetForegroundWindow(), [ref]$owner)",
+        `if ($owner -ne ${appPid}) { exit 42 }`,
+        `$shell.SendKeys('${key}')`,
+      ].join("\n");
+      const ps = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(lines,"utf16le").toString("base64")], {encoding:"utf8",timeout:8000,windowsHide:true});
+      if (ps.status === 42) return false;
+      assert.equal(ps.status, 0, "Native BeeZilla keyboard probe could not send a key");
+      return true;
+    };
+    const unavailable = reason => console.log("WINDOWS_TALK_NATIVE_ZOOM_UNAVAILABLE:" + reason);
+    const waitFor = async read => {
+      for (let i=0;i<12;i++) {
+        const v = await read();
+        if (v) return v;
+        await delay(100);
+      }
+      return false;
+    };
+    await cdp("Page.bringToFront");
+    const initial = await talkState("document.getElementById(\"chatInput\").focus(); document.hasFocus()");
+    if (!initial) return unavailable("Talk is not focused on this runner");
+    await talkState("window.__nativeZoomKey=false; window.addEventListener(\"keydown\", e=>{if(e.isTrusted && e.key===\"F9\")window.__nativeZoomKey=true;}, {once:true}); true");
+    if (!keys("{F9}")) return unavailable("BeeZilla does not own the foreground window");
+    if (!await waitFor(() => talkState("window.__nativeZoomKey===true"))) return unavailable("Talk did not receive the OS keyboard sentinel");
+    const scale = () => talkState("window.devicePixelRatio");
+    const press = key => assert.ok(keys(key), "BeeZilla lost the foreground during native keyboard testing");
+    const changed = async (predicate, label) => {
+      const observed = await waitFor(async () => { const v=await scale(); return predicate(v) && v; });
+      assert.ok(observed, label);
+      return observed;
+    };
+    const start = await scale();
+    assert.ok(Number.isFinite(start) && start > 0);
+    try {
+      press("^+=");
+      const first = await changed(v=>v>start*1.04, "Ctrl+Plus did not zoom the actual Talk window");
+      press("^-");
+      const lowered = await changed(v=>v<first*0.96, "Ctrl+Minus did not zoom out");
+      press("^0");
+      await changed(v=>Math.abs(v-start)<0.02, "Ctrl+0 did not reset zoom");
+      let enlarged = start;
+      for (let attempts=0;enlarged/start<1.95 && attempts<12;attempts++) {
+        const old=enlarged;
+        press("^+=");
+        enlarged=await changed(v=>v>old*1.02, "Native zoom stopped before 200%");
+      }
+      assert.ok(enlarged/start>=1.95, "Native zoom could not reach 200%");
+      const observed = await talkState("window.__zoomFocus=[]; document.addEventListener(\"focusin\", e=>window.__zoomFocus.push(e.target.id)); document.getElementById(\"chatInput\").focus(); document.activeElement.id");
+      assert.equal(observed,"chatInput");
+      const visited = new Set([observed]);
+      for (let i=0;i<24 && !(visited.has("micBtn")&&visited.has("chatSend"));i++) {
+        press("{TAB}");
+        await delay(100);
+        for (const id of await talkState("window.__zoomFocus.slice()")) visited.add(id);
+      }
+      assert.ok(visited.has("micBtn") && visited.has("chatSend"), "Native Tab could not reach both Mic and Send at 200% zoom");
+      console.log("WINDOWS_TALK_NATIVE_ZOOM_FIXTURE:" + JSON.stringify({increase:first/start,decrease:lowered/first,zoom:enlarged/start,micByTab:true,sendByTab:true}));
+    } finally {
+      press("^0");
+      await changed(v=>Math.abs(v-start)<0.02, "Ctrl+0 did not restore the original zoom");
+    }
+  }
+  await verifyNativeZoom();
   const history = await talkState(`(async () => {
     const toggle=document.getElementById("sessionsToggle"), drawer=document.getElementById("sessionsDrawer");
     const close=document.getElementById("sessionsClose"), start=document.getElementById("drawerNewChat");
