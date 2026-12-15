@@ -36,7 +36,7 @@ jobs:
       - name: Check Planner and Talk without jobs or microphones
         run: node --disable-warning=ExperimentalWarning --test scripts/test-local-planner.mjs scripts/test-desktop-recorder-draft.mjs scripts/test-desktop-talk-mic-privacy.mjs
       - name: Verify memory and draft boundaries without a provider
-        run: node --test scripts/test-desktop-library-intent.mjs scripts/test-desktop-zoom.mjs
+        run: node --test scripts/test-desktop-library-intent.mjs scripts/test-desktop-zoom.mjs scripts/test-desktop-remember-draft-cues.mjs
       - name: Stage the runtime with a disposable publisher fixture
         run: |
           $env:BZ_RECIPE_PUBLISHER_FILE = Join-Path $env:RUNNER_TEMP "beezilla-test-publishers.json"
