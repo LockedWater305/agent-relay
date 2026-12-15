@@ -200,6 +200,7 @@ try {
   console.log("WINDOWS_SETTINGS_FIXTURE:" + JSON.stringify(result));
   console.log("WINDOWS_SETTINGS_SAVE_FOCUS_FIXTURE:" + JSON.stringify({before: result?.saveFocusBefore, after: result?.saveFocusAfter}));
   assert.equal(result?.saveFocusBefore, "save-inference", "The disposable fixture did not start with focus on Save intelligence");
+  assert.equal(result?.saveFocusAfter, "key", "Settings lost keyboard focus after a confirmed Save");
   assert.equal(result?.bridge, true, "The sandboxed window lacks the native Settings bridge");
   assert.equal(result.enabled, true, "Save is not enabled after entering a draft");
   assert.match(result.before, /Not saved yet/);
