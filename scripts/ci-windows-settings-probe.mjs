@@ -144,7 +144,12 @@ try {
     const disabledStatus = get("update-status");
     updateButton.click();
     const updateFeedback = await wait(() => !updateButton.disabled && disabledStatus.textContent === "Updates are unavailable in this build.", 8000);
-    const updateCheckTruthful = Boolean(updateFeedback && !get("update-version").textContent.includes("up to date") && disabledStatus.getAttribute("role") === "status" && get("update-install").hidden);
+    const nativeUpdate = await window.beezilla.updates.status();
+    const installed = nativeUpdate?.data?.version;
+    const actualUpdateLine = get("update-version").textContent;
+    const updateCheckTruthful = Boolean(updateFeedback && nativeUpdate?.ok && typeof installed === "string" && installed
+      && actualUpdateLine === "BeeZilla " + installed + " - update status unavailable"
+      && disabledStatus.getAttribute("role") === "status" && get("update-install").hidden);
 
     const save = get("save-inference");
     if (save.hidden || save.disabled) return { bridge, enabled: false, before };
@@ -193,11 +198,12 @@ try {
     get("provider-byok").click();
     const providerFeedbackReset = chooseManaged && get("provider-byok").checked && !get("inference-status").textContent.includes("Saved.");
 
-    return { bridge, enabled: true, before, after, saveFocusBefore, saveFocusAfter, settingsFocus, logWrap, updateCheckTruthful, providerFeedbackReset, noLibrary, chatOk, full, audio, complete: done?.voiceIncomplete !== true, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
+    return { bridge, enabled: true, before, after, saveFocusBefore, saveFocusAfter, settingsFocus, logWrap, updateCheckTruthful, actualUpdateLine, providerFeedbackReset, noLibrary, chatOk, full, audio, complete: done?.voiceIncomplete !== true, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
   })()`;
   ws.send(JSON.stringify({ id: commandId, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
   const result = await response;
   console.log("WINDOWS_SETTINGS_FIXTURE:" + JSON.stringify(result));
+  console.log("WINDOWS_SETTINGS_UPDATE_LABEL_FIXTURE:" + JSON.stringify({line: result?.actualUpdateLine, passed: result?.updateCheckTruthful}));
   console.log("WINDOWS_SETTINGS_SAVE_FOCUS_FIXTURE:" + JSON.stringify({before: result?.saveFocusBefore, after: result?.saveFocusAfter}));
   assert.equal(result?.saveFocusBefore, "save-inference", "The disposable fixture did not start with focus on Save intelligence");
   assert.equal(result?.saveFocusAfter, "key", "Settings lost keyboard focus after a confirmed Save");
