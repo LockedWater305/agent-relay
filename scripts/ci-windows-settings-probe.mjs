@@ -148,11 +148,14 @@ try {
 
     const save = get("save-inference");
     if (save.hidden || save.disabled) return { bridge, enabled: false, before };
+    save.focus();
+    const saveFocusBefore = document.activeElement?.id ?? "";
     save.click();
     const after = await wait(() => {
       const text = get("inference-status").textContent;
       return /Saved\\.|Not saved\\.|Could not confirm/.test(text) ? text : "";
     }, 55000);
+    const saveFocusAfter = document.activeElement?.id || document.activeElement?.tagName || "";
     // Use only made-up bytes and a loopback provider, never a mic or a live speech service.
     const raw = await fetch("/api/buzzy/transcribe", { method: "POST", headers: {"content-type": "audio/wav"},
       body: new Uint8Array(4096), signal: AbortSignal.timeout(10000) });
@@ -190,11 +193,13 @@ try {
     get("provider-byok").click();
     const providerFeedbackReset = chooseManaged && get("provider-byok").checked && !get("inference-status").textContent.includes("Saved.");
 
-    return { bridge, enabled: true, before, after, settingsFocus, logWrap, updateCheckTruthful, providerFeedbackReset, noLibrary, chatOk, full, audio, complete: done?.voiceIncomplete !== true, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
+    return { bridge, enabled: true, before, after, saveFocusBefore, saveFocusAfter, settingsFocus, logWrap, updateCheckTruthful, providerFeedbackReset, noLibrary, chatOk, full, audio, complete: done?.voiceIncomplete !== true, recognized: raw.ok && asr.ok === true && asr.text === "Open beezilla.net, then say BeeZilla.", cleared: get("key").value === "", stored: Boolean(status?.ok && status.data?.inference?.provider === 'byok' && status.data?.inference?.baseUrl === ${JSON.stringify(mockBase)} && status.data?.inference?.key) };
   })()`;
   ws.send(JSON.stringify({ id: commandId, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
   const result = await response;
   console.log("WINDOWS_SETTINGS_FIXTURE:" + JSON.stringify(result));
+  console.log("WINDOWS_SETTINGS_SAVE_FOCUS_FIXTURE:" + JSON.stringify({before: result?.saveFocusBefore, after: result?.saveFocusAfter}));
+  assert.equal(result?.saveFocusBefore, "save-inference", "The disposable fixture did not start with focus on Save intelligence");
   assert.equal(result?.bridge, true, "The sandboxed window lacks the native Settings bridge");
   assert.equal(result.enabled, true, "Save is not enabled after entering a draft");
   assert.match(result.before, /Not saved yet/);
