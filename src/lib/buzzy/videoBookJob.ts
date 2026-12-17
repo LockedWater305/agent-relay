@@ -872,7 +872,7 @@ const PLAN_SYSTEM = `You plan a video book for BeeZilla: a narrated video of pic
  "brief": {"title": "", "subtitle": "one line", "audience": "", "purpose": "what it should do for the people watching", "minutes": number, "language": "English", "source": {"kind": "original" | "text", "name": "", "edition": ""}},
  "pillars": {"brand": "colours and feel taken from their brand or the subject", "palette": ["3-5 colour words or #hex"], "look": "one look for every picture, decided once", "feel": "", "emotion": "the emotions the book moves through", "writing": "how the narration is written", "music": "the musical world: instruments of the time and place when nothing else is known", "era": "exact time and place: clothing, buildings, objects as they were then", "rules": ["rules this book keeps, one line each"]},
  "cast": [{"id": "short-id", "name": "", "kind": "person" | "creature" | "object" | "place", "look": "everything that must stay the same: age, build, skin, hair, clothing and its colours, the one distinguishing detail; for a creature its exact anatomy; for an object its parts and materials", "head": "the face and head in detail (people and creatures)", "speaks": true|false, "group": true|false, "gender": "male" | "female" | "any", "age": "", "direction": "how they speak: pace, tone, accent, one line"}],
- "scenes": [{"title": "", "summary": "what happens, one or two sentences", "emotion": "two or three feelings", "cast": ["ids in this scene"], "passage": "for an existing text only: the exact words this scene covers"}],
+ "scenes": [{"title": "", "summary": "what happens, one or two sentences", "emotion": "two or three feelings", "cast": ["ids present in this scene, including everyone who speaks here whether pictured or not"], "passage": "for an existing text only: the exact words this scene covers"}],
  "questions": [{"ask": "", "why": "I'm going with: <your guess>", "options": ["2-4 short answers"]}],
  "research": ["web searches that would make this book more accurate or better made (facts, the period's clothing and buildings, references); at most 8"]
 }
@@ -1445,8 +1445,8 @@ export function passageSpeechContext(data: BookData, scene: Scene): SourceSpeech
 }
 
 const SCENE_SYSTEM = `You write one scene of a video book for BeeZilla. Reply with ONLY one JSON object:
-{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteSpeakers": ["one speaking cast id for each NEW double quote opened in this beat, in order"], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
-Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. When multiple characters speak together, use a speaking cast group if there is one; never assign the group's line to one person. If a quote continues into the next beat, do not add quotation marks or another quoteSpeakers entry. Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal.`;
+{"beats": [{"say": "the exact words spoken (12-25 words, about 6-8 seconds)", "who": "narrator or the character speaking the quote", "quoteMembers": [["every scene cast id speaking the first NEW quotation"], ["every scene cast id speaking the second NEW quotation"]], "picture": "what the picture for these words shows: the subject first, an action from these words, the place and light; era-correct; nothing the words contradict", "cast": ["ids of cast members in the picture, at most 3"], "focus": "where the camera should look: e.g. 'Ezekiel's face'", "move": "push" | "pull" | "pan"}]}
+Put every character's spoken words in double quotation marks, with narration outside. For text sources the worker preserves the source punctuation. For every new quotation give all of its speakers in quoteMembers, in quotation order. Use the one cast group ID if the actual speakers are a known group; otherwise list everyone who speaks together. Do not include people who have died, left, are listening or are being addressed, objects, or places. A divine voice may speak by itself only if the source reporting tag names it as speaker; never give a prayer or a shared line to the divine voice. Use an empty list if the speakers cannot be identified. A continued quote gets no additional quoteMembers entry. Each beat is one picture, so the picture must show what its words say at that moment. Vary the pictures (angles, distances, subjects) so no two look alike. Move: "pull" to reveal, "push" toward a face or detail for feeling, "pan" across a wide scene; the first beat pulls back to reveal.`;
 
 async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const d = row.data;
@@ -1468,7 +1468,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
     prev ? `The scene before ended: "${prev.beats.slice(-2).map((b) => b.say).join(" ")}"` : "This is the opening scene: begin with a hook — a moment of action or a question — in the first beat.",
     `Scene ${sc.n} of ${d.scenes.length}: "${sc.title}" — ${sc.summary} Feeling: ${sc.emotion}. In it: ${sc.cast.join(", ") || "anyone needed"}.`,
     exact
-      ? `Read this passage WORD FOR WORD: split all of it, in order, into beats; every word appears exactly once and none is added, changed or left out. A character's own quoted words are "who": that character only when the cast says they have a speaking voice (including the divine voice if assigned); for everyone else use "narrator". Passage:\n${sc.passage}`
+      ? `Read this passage WORD FOR WORD: split all of it, in order, into beats; every word appears exactly once and none is added, changed or left out. For each new quotation, quoteMembers lists all actual speakers from this scene’s cast. Never infer a speaker from words inside the quote alone. The source tag controls who speaks. Passage:\n${sc.passage}`
       : `About ${Math.round((sc.plannedSeconds ?? (d.brief.minutes * 60) / Math.max(1, d.scenes.length)) * 2.5)} words of narration in all. Spoken to one person, natural, concrete.`,
     dialogue,
     original && sc.n === d.scenes.length ? "This is the final scene. Resolve the story on screen; show the ending from the outline, not a promise of another part." : "",
@@ -1493,12 +1493,12 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
     const source = passageSpeechContext(d, sc);
     const cast = d.cast;
     // Even if the model preserves words, its quotation marks do not set scene state or voice.
-    beats = passageBeats(sc.passage!, beats, { source, cast });
+    beats = passageBeats(sc.passage!, beats, { source, cast, sceneCast: new Set(sc.cast) });
     if (said !== sc.passage!.replace(/\s+/g, " ").trim()) {
       log(d, `Scene ${sc.n}: split the passage by sentence so every word stays exactly as written.`);
     }
   } else beats = splitSpeechBeats(beats);
-  for (const beat of beats) if (!speakingIds.has(beat.who)) beat.who = NARRATOR;
+  for (const beat of beats) if (beat.who !== NEUTRAL_CROWD && !speakingIds.has(beat.who) && !(exact && d.cast.some(c => c.id === beat.who && c.speaks))) beat.who = NARRATOR;
   if (!beats.length) throw new Error(`scene ${sc.n} came back without words`);
   sc.beats = beats;
   sc.state = "written";
@@ -1507,7 +1507,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
 
 /** A passage split at sentence ends into visual beats of about 12–25 words, keeping every word. */
 export function passageBeats(passage: string, model: Beat[] = [], options: {
-  source?: SourceSpeechContext; cast?: CastMember[];
+  source?: SourceSpeechContext; cast?: CastMember[]; sceneCast?: ReadonlySet<string>;
 } = {}): Beat[] {
   const source = passage.replace(/\s+/g, " ").trim();
   // Split only after an end mark and then whitespace (or end of input), so an ellipsis,

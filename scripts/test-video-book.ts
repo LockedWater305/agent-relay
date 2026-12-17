@@ -347,8 +347,15 @@ console.log("the timeline, the captions, the storyboard on the board:");
     const parts = i === 7 ? divineName(verse).split(/(?<=occupation\?) /) : [divineName(verse)];
     return parts.map((say, j) => beat(say, j ? VB.NARRATOR : castByVerse[i + 1] ?? VB.NARRATOR, (i + 1) * 10 + j));
   });
-  const got = VB.splitSpeechBeats(hints, { exact: true });
-  const fallback = passageBeats(passage, hints.map((b, i) => i ? b : { ...b, say: b.say.replace("Now ", "") }));
+  const fullJonahCast = VB.cleanPlan({cast:[
+    {id:"jonah",name:"Jonah",kind:"person",speaks:true},
+    {id:"captain",name:"Captain",kind:"person",speaks:true},
+    {id:"mariners",name:"Mariners",kind:"person",speaks:true,group:true},
+    {id:"lord",name:"The LORD",kind:"person",speaks:true},
+  ]}, "Jonah", "Jonah").cast;
+  const jonahScope = new Set(fullJonahCast.map(v=>v.id));
+  const got = VB.splitSpeechBeats(hints, { exact: true, cast: fullJonahCast, sceneCast: jonahScope });
+  const fallback = passageBeats(passage, hints.map((b, i) => i ? b : { ...b, say: b.say.replace("Now ", "") }), {cast:fullJonahCast,sceneCast:jonahScope});
   const words = (t: string) => t.match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? [];
   const expected = web.jonah1.flatMap((v, i) => divineName(v).split(/[“”]/).flatMap((part, j) =>
     words(part).map((w) => [j % 2 ? castByVerse[i + 1] : VB.NARRATOR, w])));
@@ -422,7 +429,10 @@ console.log("the timeline, the captions, the storyboard on the board:");
     const who = expectedVoices[i]!;
     expectedRuth.push({ words: match[0], who });
     const first = match[0].split(/(?<=[.!?])\s+/);
-    first.forEach((part, k) => ruthModel.push(beat(bare(part), k ? VB.NARRATOR : who === "ruth+orpah" ? "ruth" : who, ruthModel.length)));
+    first.forEach((part, k) => ruthModel.push(k ? beat(bare(part), VB.NARRATOR, ruthModel.length) : {
+      ...beat(bare(part), who === "ruth+orpah" ? "ruth" : who, ruthModel.length),
+      quoteMembers: [who === "ruth+orpah" ? ["ruth","orpah"] : [who]],
+    }));
     prevEnd = at + match[0].length;
   }
   const lastTag = ruth.slice(prevEnd).trim();
@@ -467,19 +477,40 @@ console.log("the timeline, the captions, the storyboard on the board:");
   // The live model's full cast includes deceased family, a divine role, and the
   // woman who has already left. Neither false ensemble hint is authoritative.
   const fullRuthCast = castFor(["Elimelech","Chilion","The LORD","Orpah","Mahlon","Naomi","Ruth","Women of Bethlehem"], "Women of Bethlehem");
-  const fullModel = ruthModel.map(b => b.say.includes("No but we will return") ? { ...b, who: "chilion", quoteSpeakers: ["the-lord"] }
-    : b.say.includes("Is this Naomi") ? { ...b, who: "orpah", quoteSpeakers: ["the-lord"] } : b);
-  const handoff = passageBeats(ruth, fullModel, { cast: fullRuthCast });
+  const fullModel = ruthModel.map(b => b.say.includes("No but we will return") ? { ...b, who: "chilion", quoteMembers: [["orpah","ruth","chilion","the-lord"]] }
+    : b.say.includes("Is this Naomi") ? { ...b, who: "orpah", quoteMembers: [["women-of-bethlehem","orpah","the-lord"]] } : b);
+  const handoff = passageBeats(ruth, fullModel, { cast: fullRuthCast, sceneCast: new Set(["naomi","ruth","orpah","women-of-bethlehem"]) });
+  const town = passageBeats(divineName(web.ruth1[18]!), fullModel.slice(-8), {
+    cast:fullRuthCast, sceneCast:new Set(["naomi","ruth","women-of-bethlehem","the-lord"]),
+  });
   ok("Ruth 1:10 names only Orpah and Ruth despite dead relatives and the divine role in the full cast",
     handoff.some(b => b.say.includes("we will return") && b.speakers?.slice().sort().join("+") === "orpah+ruth"), handoff);
   ok("Ruth 1:19 voices only the Women of Bethlehem, never Orpah or the divine role",
-    handoff.some(b => b.say.includes("Is this Naomi") && b.who === "women-of-bethlehem" && !b.speakers), handoff);
+    town.some(b => b.say.includes("Is this Naomi") && b.who === "women-of-bethlehem" && !b.speakers), town);
   const unnamed = VB.splitSpeechBeats([beat('Mahlon died. Orpah went back. They asked, “Who is there?”', VB.NARRATOR, 29)],
     { exact: true, cast: fullRuthCast, model: [beat("Mahlon died Orpah went back They asked Who is there", "the-lord", 30)] });
   ok("an unidentified plural speaks in one neutral crowd voice instead of guesses from nearby cast", unnamed.at(-1)?.who === VB.NEUTRAL_CROWD && !unnamed.at(-1)?.speakers, unnamed);
-  for (const line of handoff.filter(b => b.say.startsWith("“") || b.who !== VB.NARRATOR || b.speakers?.length)) {
+  for (const line of [...handoff.filter(b => !b.say.includes("Is this Naomi")), ...town.filter(b=>b.say.includes("Is this Naomi"))].filter(b => b.say.startsWith("“") || b.who !== VB.NARRATOR || b.speakers?.length)) {
     console.log("RUTH 1 " + (line.speakers?.join(" and ") || line.who) + ": " + line.say);
   }
+
+  // WEB Acts 4:19–24 excerpts (source: https://ebible.org/engwebp/ACT04.htm).
+  const acts1 = 'But Peter and John answered them, “Whether it is right in the sight of God to listen to you rather than to God, judge for yourselves.”';
+  const acts2 = 'When they heard it, they lifted up their voice to God with one accord and said, “O Lord, you are God, who made the sky, the earth, the sea, and all that is in them;'; 
+  const actsCast = VB.cleanPlan({cast:[
+    {id:"peter",name:"Peter",speaks:true,kind:"person"}, {id:"john",name:"John",speaks:true,kind:"person"},
+    {id:"god",name:"God",speaks:true,kind:"person"}, {id:"pilate",name:"Pilate",speaks:true,kind:"person"},
+    {id:"temple",name:"Temple",speaks:true,kind:"place"}, {id:"scroll",name:"Scroll",speaks:true,kind:"object"},
+  ]},"Acts","Acts").cast;
+  const actsBeats = VB.splitSpeechBeats([beat(acts1,VB.NARRATOR,30),beat(acts2,VB.NARRATOR,31)], {
+    exact:true,cast:actsCast,sceneCast:new Set(["peter","john","god","temple","scroll"]),
+    model:[{...beat(bare(acts1),VB.NARRATOR,30),quoteMembers:[["peter","john","god","pilate","temple"]]},
+      {...beat(bare(acts2),VB.NARRATOR,31),quoteMembers:[["god","pilate","temple","scroll"]]}],
+  });
+  const actsQuotes=actsBeats.filter(b=>b.say.startsWith("“"));
+  ok("Acts 4:19: only the two people named by the source speak together", actsQuotes[0]?.speakers?.join("+")==="peter+john",actsQuotes);
+  ok("Acts 4:24: a prayer to God is a neutral crowd, never God's voice", actsQuotes[1]?.who===VB.NEUTRAL_CROWD && !actsQuotes[1]?.speakers,actsQuotes);
+  for (const line of actsQuotes) console.log("ACTS 4 " + (line.speakers?.join(" and ") || line.who) + ": " + line.say);
 
   const firstVerse = divineName(web.jonah1[0]!);
   const prayer = divineName(web.jonah1[13]!);
