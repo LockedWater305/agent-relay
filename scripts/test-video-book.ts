@@ -357,7 +357,7 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("Jonah 1:8's questions stay with the Mariners past the original beat boundary", got.some((b) => b.id === "b81" && b.who === "mariners" && b.say.includes("Of what people are you?")));
   const straight = VB.splitSpeechBeats([
     { ...beat(`He said, "It’s a sailor’s ‘good day.’`, "captain", 1), quoteSpeakers: ["captain"] },
-    { ...beat(`Don't worry." Jonah answered, "I am ready." The crew waited.`, "narrator", 2), quoteSpeakers: ["jonah"] },
+    { ...beat(`Don't worry." Jonah answered, "I am ready." The crew waited.`, "narrator", 2), focus: "Jonah answers the crew", cast: ["jonah"], quoteSpeakers: ["jonah"] },
   ], { exact: true });
   ok("ASCII-quote carry, nested single quotes, apostrophes and a second speaker", JSON.stringify(straight.map(({ who, say }) => [who, say])) === JSON.stringify([
     ["narrator", "He said,"], ["captain", "It’s a sailor’s ‘good day.’"], ["captain", "Don't worry."],
@@ -481,7 +481,9 @@ ok("the vision retelling keeps both planned chapters and original narration",
 ok("scene 1 made, scene 2 not", row.data.scenes[0]?.state === "done" && row.data.scenes[1]?.state !== "done", row.data.scenes.map((s) => s.state));
 
 {
-  const { bookTurnKind } = await import("../src/lib/buzzy/videoBookTurn");
+  const { bookTurnKind, plainBookReply } = await import("../src/lib/buzzy/videoBookTurn");
+  ok("book updates render as plain Talk text",
+    plainBookReply("*Narration:* Exact words. (I am going with this)") === "Narration: Exact words.");
   const { isImageRequest } = await import("../src/lib/buzzy/intent");
   const message = "Go ahead with $10";
   const history = [{ role: "assistant", content: "I could make a picture for that first scene." }];
@@ -526,6 +528,16 @@ ok("scene 1 made, scene 2 not", row.data.scenes[0]?.state === "done" && row.data
     ok("standalone routing does not ask the model; scene edits remain with the book", modeled === null && clip === null && questions === 0 && edit?.kind === "note");
     await sql`UPDATE buzzy_video_books SET status = 'held' WHERE id = ${started.id}`;
   }
+  const cover = await bookTurnKind({ ...opts, message: "make a separate GIF of the book cover",
+    classifyEdit: async () => true, lockdown: true });
+  ok("a separate GIF of the book cover goes to its own maker", cover === null);
+  await sql`UPDATE buzzy_video_books SET status = 'failed' WHERE id = ${started.id}`;
+  const failedRetry = await bookTurnKind({ ...opts, message: "keep going" });
+  const failedMoney = await bookTurnKind({ ...opts, message: "Let’s use $5 for it", otherMaker: true, continuationOnly: true });
+  ok("a failed book receives the retry and natural budget controls",
+    failedRetry?.kind === "note" && failedRetry.row.status === "failed" &&
+    failedMoney?.kind === "note" && failedMoney.row.id === started.id);
+  await sql`UPDATE buzzy_video_books SET status = 'held' WHERE id = ${started.id}`;
   const unrelated = await bookTurnKind({ ...opts, message: "Go ahead and make a picture of the moon with $10", otherMaker: true });
   const noBook = await bookTurnKind({ ...opts, sessionId: opts.sessionId + "-missing", message, otherMaker });
   ok("an explicitly different maker or a conversation without a book is not stolen", unrelated === null && noBook === null);
@@ -875,6 +887,12 @@ row = (await job.getBook(sql, started.id))!;
     ok("Ruth's budget choices do not promise sheets", !!started?.choice?.note?.includes("first scene") && !/sheet/i.test(started.choice.note));
     if (started?.videoBook) await job.settled(started.videoBook.id);
     const ruth = started?.videoBook ? await job.getBook(sql, started.videoBook.id) : null;
+    const ruthSeconds = job.__test.fixedTextSeconds(ruth?.data.sourceText ?? "");
+    const expectedDuration = [Math.floor(ruthSeconds / 60) ? `${Math.floor(ruthSeconds / 60)} minute${Math.floor(ruthSeconds / 60) === 1 ? "" : "s"}` : "",
+      ruthSeconds % 60 ? `${ruthSeconds % 60} second${ruthSeconds % 60 === 1 ? "" : "s"}` : ""].filter(Boolean).join(" ");
+    ok("Ruth's first reply and plan use one fixed-source duration, not the quick brief guess",
+      !!ruth?.data.sourceText && ruth.data.brief.minutes === ruthSeconds / 60 && displayed.includes(expectedDuration),
+      { minutes: ruth?.data.brief.minutes, expectedDuration, displayed });
     ok("Ruth's planner uses the stated default and produces no pictures, without asking the person to wait",
       ruth?.data.brief.format === "audiobook" && ruth.data.pillars.music === "quiet acoustic harp" &&
       ruth.data.questions.length === 1 && !calls().slice(began).some((x) => x.kind === "image"),
@@ -888,6 +906,25 @@ row = (await job.getBook(sql, started.id))!;
   const prices = { ...VB.priceTable(), look: 0.004 };
   const spend = { ...VB.emptySpend(), looks: 1 };
   ok("fractional accumulated cost is checked before another provider authorization", !VB.canSpend(VB.budgetView(0.01, spend, prices), 0.007));
+}
+
+{
+  const { quoteRemaining } = await import("../src/lib/buzzy/videoBookRefit");
+  const plan = structuredClone(row.data);
+  plan.brief.format = "audiobook";
+  plan.brief.source.kind = "original";
+  const waiting = { ...plan.scenes[0]!, id: "s2", n: 2, title: "Next scene", state: "planned" as const,
+    passage: undefined, cast: [], beats: [], shots: [], music: undefined, plannedSeconds: 60 };
+  plan.scenes = [{ ...plan.scenes[0]!, state: "done" }, waiting];
+  const prices = { ...VB.priceTable(), planningPerMinute: 2, voicePerMinute: 0, musicPerMinute: 0 };
+  const plain = quoteRemaining(plan, 1, prices);
+  const speaking = plan.cast.find(role => role.kind === "person" && role.speaks && role.voice);
+  waiting.cast = speaking ? [speaking.id] : [];
+  const cast = quoteRemaining(plan, 2, prices);
+  ok("refit and spend agree on one planning call, and two for a speaking scene",
+    plain.fits && plain.fullRemaining === VB.spentDollars({ ...VB.emptySpend(), planningCalls: 1 }, prices) &&
+    !!speaking && cast.fits && cast.fullRemaining === VB.spentDollars({ ...VB.emptySpend(), planningCalls: 2 }, prices) &&
+    cast.scenes.length === 2);
 }
 
 // The original $10 continuation finishes its actual ending rather than part-way through the outline.
@@ -933,10 +970,42 @@ row = (await job.getBook(sql, started.id))!;
   console.log(`Roman Republic plan: ${after.data.brief.minutes} estimated min, fixture ${VB.spentDollars(after.data.spend)} dollars, scenes: ${after.data.scenes.map((s)=>`${s.title} (${s.plannedSeconds == null ? "starter" : (s.plannedSeconds / 60).toFixed(2) + " min planned"})`).join(" | ")}`);
 }
 
+// An HTTP failure must release the reservation before a same-budget retry.
+{
+  const oldFetch = globalThis.fetch;
+  const oldPrice = process.env.BZ_VB_PRICE_PICTURE;
+  let attempts = 0;
+  process.env.BZ_VB_PRICE_PICTURE = "0.14";
+  globalThis.fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+    if (url.startsWith(base + "/v1/") && body.modalities?.includes("image") && ++attempts === 1) {
+      return new Response("synthetic uncharged failure", { status: 500 });
+    }
+    return oldFetch(input, init);
+  };
+  try {
+    const single = structuredClone(row);
+    single.budget_cents = 14;
+    single.data.spend = VB.emptySpend();
+    const picture = await job.__test.paidPicture(sql, single, "A lantern on a ship", []);
+    ok("one remaining picture budget covers a successful retry after an uncharged HTTP 500",
+      attempts === 2 && picture.bytes.length > 0 && single.data.spend.pictures === 1, { attempts, spend: single.data.spend });
+  } finally {
+    if (oldPrice === undefined) delete process.env.BZ_VB_PRICE_PICTURE;
+    else process.env.BZ_VB_PRICE_PICTURE = oldPrice;
+    globalThis.fetch = oldFetch;
+  }
+}
+
 // Exercise post-fetch stack containment and the exact manual spending pause without calling a provider.
 {
-  const { generateImage } = await import("../src/lib/buzzy/art");
+  const { generateImage, describePayload } = await import("../src/lib/buzzy/art");
   const priorFetch = globalThis.fetch;
+  let deep: Record<string, unknown> = {};
+  for (let i = 0; i < 15_000; i++) deep = { child: deep };
+  const shape = JSON.stringify(describePayload({ choices: [{ message: { content: deep, refusal: deep, images: deep } }] }));
+  ok("a deeply nested image response is logged as a bounded shape, not serialized into the stack", shape.length < 400 && !shape.includes("child"));
   let requests = 0;
   globalThis.fetch = async (input, init) => {
     const url = input instanceof Request ? input.url : String(input);

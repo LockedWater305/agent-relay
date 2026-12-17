@@ -34,7 +34,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
 import { getSql, type Sql } from "@/lib/db";
-import { chatCompletion } from "./llm";
+import { chatCompletion, transportKind } from "./llm";
 import { generateImage, artConfigured, imageModel } from "./art";
 import { pictureDataUrl } from "./pictureChange";
 import { voiceCompletion, voiceAvailable } from "./voice";
@@ -49,7 +49,7 @@ import { amountsIn } from "./budget";
 import { compactExactScenes } from "./videoBookExactPlan";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type Scene, type Shot,
-  NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
+  NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
@@ -636,7 +636,8 @@ function pictureFailed(row: BookRow, context: string, cause: unknown): string {
     if (!hit) return [];
     const path = hit[2]!.replaceAll("\\", "/");
     const file = path.split("/").at(-1) ?? "";
-    if (!path.includes("/src/lib/") && !/(?:videoBook|pictureChange|entitlements|^art[.-]|^server[.-])/i.test(file)) return [];
+    if (!path.includes("/src/lib/") && !/\/(?:\.output\/server|dist\/server)\/(?:chunks|_ssr)\//.test(path)
+        && !/(?:videoBook|pictureChange|entitlements|^art[.-]|^server[.-])/i.test(file)) return [];
     return [(hit[1] || "<anonymous>") + " (" + file + ":" + hit[3] + ")"];
   }).slice(0, 2);
   const message = error.message.replace(/data:image\/[^\s)]+/gi, "[image data]").slice(0, 160);
@@ -827,17 +828,24 @@ async function think(row: BookRow, system: string, user: string, maxTokens: numb
 
 async function thinkOnce(row: BookRow, system: string, user: string, maxTokens: number): Promise<Record<string, unknown> | null> {
   // Writing costs money too: never past the ceiling, even by a cent.
-  if (!canSpend(budgetOf(row), priceTable().planningPerMinute / 2)) {
+  if (!canSpend(budgetOf(row), planningCallCost(priceTable()))) {
     throw new Hold("budget", 0, `The budget is used up (${dollars(budgetOf(row).spent)}). The rest would cost about ${dollars(restCost(row))}.`);
   }
   const verdict = await checkQuota({ userId: row.user_id, scope: "inference", units: 1 });
   if (!verdict.ok) throw new Hold("quota", 30 * 60_000, "The day's AI use is used up; carrying on when it resets.");
   const started = Date.now();
   let text = "";
+  let providerAnswered = false;
   row.data.spend.planningCalls++;
   try {
-    text = await chatCompletion([{ role: "system", content: system }, { role: "user", content: user }], { maxTokens, temperature: 0.6, timeoutMs: 120_000 });
+    text = await chatCompletion([{ role: "system", content: system }, { role: "user", content: user }], {
+      maxTokens, temperature: 0.6, timeoutMs: 120_000,
+      onLedger: (ledger) => { providerAnswered ||= ledger.entries.length > 0 || ledger.unreported > 0; },
+    });
   } catch (e) {
+    const status = (e as { status?: unknown } | null)?.status;
+    const rejected = typeof status === "number" && status >= 400 && status <= 599;
+    if (!providerAnswered && (rejected || transportKind(e) != null)) row.data.spend.planningCalls--;
     await recordUsage({ userId: row.user_id, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "vb_plan" });
     throw providerHold("writing");
   }
@@ -1226,6 +1234,8 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     if (made.ok && made.bytes) {
       return toJpeg(made.bytes, made.contentType ?? "image/png");
     }
+    // A rejected request is not part of the budget; an accepted but unusable result is.
+    if (["not_configured", "provider_unreachable", "provider_plan_required", "provider_error"].includes(made.code ?? "")) row.data.spend.pictures--;
     row.data.pictureFailures = (row.data.pictureFailures ?? 0) + 1;
     if (made.code === "not_configured" || (row.data.pictureFailures ?? 0) >= 2) {
       throw new FailedPictureAttempt(made.code === "response_error" ? made.error
@@ -1257,11 +1267,14 @@ async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string):
   const prices = priceTable();
   if (!canSpend(budgetOf(row), prices.look)) return null;
   row.data.spend.looks++;
+  let providerAnswered = false;
   try {
     const look = await lookAtPicture(sql, row.user_id, { id: assetId, why: "made here" }, {
+      onProviderAnswer: () => { providerAnswered = true; },
       question: `Where is ${what || "the main subject's face"} in this picture? If there is a person, give the box around their face and head (hair to chin). Answer with ONLY JSON: {"x": centre from left 0-1, "y": centre from top 0-1, "w": width 0-1, "h": height 0-1}.`,
       timeoutMs: 20_000,
     });
+    if (!providerAnswered) row.data.spend.looks--;
     if ("answer" in look && look.answer) return cleanFocus(firstJson(look.answer));
   } catch {
     /* the camera falls back to the upper middle */
@@ -1581,6 +1594,7 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   d.spend.musicSeconds += seconds;
   const made = await gatedMusic(row.user_id, prompt, seconds * 1000, { instrumental: true });
   if (!made.ok || !made.bytes) {
+    if (made.uncharged) d.spend.musicSeconds -= seconds;
     if (made.code === "quota_exhausted") log(d, `Scene ${sc.n} has no music: today's music is used up.`);
     else if (["not_configured", "paid_plan_required", "missing_permission", "plan_required"].includes(made.code ?? "")) {
       log(d, `Scene ${sc.n} has no music: the music maker is unavailable on this plan.`);
@@ -1940,4 +1954,4 @@ export async function bookSummary(sql: Sql, row: BookRow) {
 }
 
 export type { FormatEstimate };
-export const __test = { applyHold, attemptStep, providerHold, budgetOnly, fixedTextSeconds, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };
+export const __test = { applyHold, attemptStep, providerHold, paidPicture, budgetOnly, fixedTextSeconds, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };

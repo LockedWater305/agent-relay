@@ -72,7 +72,7 @@ jobs:
           POSTGRES_DB: beezilla_video_book_fixture
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: --health-cmd "pg_isready -U postgres -d beezilla_video_book_fixture" --health-interval 5s --health-timeout 3s --health-retries 15
     env:
       NODE_ENV: development
@@ -86,5 +86,48 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
-      - run: node scripts/migrate.mjs
+      - run: |
+          test "$DATABASE_URL" = 'postgresql://postgres@127.0.0.1:5432/beezilla_video_book_fixture?sslmode=disable'
+          node scripts/migrate.mjs
       - run: npx --yes tsx@4.23.16 scripts/test-video-book.ts
+  postgres-live-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: beezilla_video_book_fixture
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: --health-cmd "pg_isready -U postgres -d beezilla_video_book_fixture" --health-interval 5s --health-timeout 3s --health-retries 15
+    env:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/beezilla_video_book_fixture?sslmode=disable
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: review
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d1370f10ac9524f07701b31cc7977810c04cb856
+          persist-credentials: false
+          path: baseline
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Prepare the unmodified worker with synthetic fixtures
+        run: |
+          mkdir -p baseline/scripts/fixtures
+          cp review/scripts/test-video-book-live-baseline.ts review/scripts/standin-video-book-provider.mjs baseline/scripts/
+          cp review/scripts/fixtures/video-book-web.json baseline/scripts/fixtures/
+      - run: npm ci --no-audit --no-fund
+        working-directory: baseline
+      - run: |
+          test "$DATABASE_URL" = 'postgresql://postgres@127.0.0.1:5432/beezilla_video_book_fixture?sslmode=disable'
+          node scripts/migrate.mjs
+        working-directory: baseline
+      - run: npx --yes tsx@4.23.16 scripts/test-video-book-live-baseline.ts
+        working-directory: baseline

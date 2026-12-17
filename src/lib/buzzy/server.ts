@@ -234,7 +234,7 @@ import { mentionsInventedAmount } from "./amounts";
 import { startModel, threeDConfigured } from "./models3d";
 import { planModel3d } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
-import { bookTurnKind, runBookTurn, type BookTurnResult } from "./videoBookTurn";
+import { bookTurnKind, runBookTurn, plainBookReply, type BookTurnResult } from "./videoBookTurn";
 import { separateBookProgress } from "./videoBookGuard";
 import { REAL_VIDEO, VIDEO_RECIPES, chalkBoardForBrand, clipFirstFrame, createClipJob, createVideoJob, recipeById, topicJobInput, videoConfigured, videoDailyLimit, videoJobsToday, videoRecipeHeldBack } from "./video";
 import { clipConfigured } from "./clip";
@@ -3840,7 +3840,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         model: spoken.model,
         finishReason: spoken.finishReason,
       };
-    } else if (typeof req.onText === "function" && !(turnTools && turnTools.length)) {
+    } else if (!bookOwnsTurn && typeof req.onText === "function" && !(turnTools && turnTools.length)) {
       // Typed turns stream too. Buffered, a 489-char answer arrived 12.6s after
       // the question with nothing on screen; the same answer streams its first
       // words at ~1s. Tool turns stay buffered — a tool call needs the whole
@@ -5753,7 +5753,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       finalReply = kept || deliveryDisclaimer(reason);
     }
   }
-  finalReply = bookResult?.replyText ?? bookProgress.restore(finalReply);
+  finalReply = bookProgress.restore(finalReply);
+  if (bookOwnsTurn) finalReply = plainBookReply(bookResult?.replyText ?? finalReply);
   // A 3D turn's reply went through checks written for audio and pictures: "a 3D
   // model of a race track" is not a song, and "a 3D logo" is not a drawing. When one
   // of them rewrote it, say the one sentence that is true instead.

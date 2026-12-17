@@ -278,6 +278,11 @@ export function spentDollars(s: SpendLine, prices: PriceTable = priceTable()): n
   return round2(committedDollars(s, prices));
 }
 
+/** A planning call is priced as half a minute in every quote and spend check. */
+export function planningCallCost(prices: PriceTable): number {
+  return prices.planningPerMinute / 2;
+}
+
 function committedDollars(s: SpendLine, prices: PriceTable): number {
   return s.pictures * prices.picture +
       s.looks * prices.look +
@@ -285,7 +290,7 @@ function committedDollars(s: SpendLine, prices: PriceTable): number {
       (s.musicSeconds / 60) * prices.musicPerMinute +
       s.clipSeconds * prices.clipPerSecond +
       s.searches * prices.search +
-      s.planningCalls * (prices.planningPerMinute / 2);
+      s.planningCalls * planningCallCost(prices);
 }
 
 export interface BudgetView {

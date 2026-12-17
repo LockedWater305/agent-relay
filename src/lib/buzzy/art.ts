@@ -181,7 +181,7 @@ export function pickImageUrl(body: unknown): { url?: string; reason?: string } {
       if (dataUrl) return { url: dataUrl[0] };
       continue;
     }
-    const type = String(p?.type ?? "");
+    const type = typeof p?.type === "string" ? p.type : "";
     if (!/image/i.test(type) && !p?.image_url && !p?.inline_data && !p?.inlineData) continue;
     const cand =
       (typeof p?.image_url === "string" ? p.image_url : undefined) ??
@@ -190,7 +190,8 @@ export function pickImageUrl(body: unknown): { url?: string; reason?: string } {
       p?.inline_data?.data ??
       p?.inlineData?.data;
     if (typeof cand === "string" && cand) {
-      const mime = p?.inline_data?.mime_type ?? p?.inlineData?.mimeType ?? "image/png";
+      const mimeHint = p?.inline_data?.mime_type ?? p?.inlineData?.mimeType;
+      const mime = typeof mimeHint === "string" && /^image\/[a-z0-9.+-]{1,40}$/i.test(mimeHint) ? mimeHint : "image/png";
       const isBare = /^[A-Za-z0-9+/=]+$/.test(cand) && cand.length > 64;
       return { url: isBare ? `data:${mime};base64,${cand}` : cand };
     }
@@ -217,22 +218,26 @@ export function describePayload(body: unknown): Record<string, unknown> {
   const choice = (Array.isArray(b.choices) ? b.choices[0] : null) as Record<string, any> | null;
   const msg = (choice?.message ?? {}) as Record<string, any>;
   const content = msg.content;
+  const keys = (v: object) => Object.keys(v).slice(0, 16);
+  const shape = (v: unknown): string => typeof v === "string" ? "string(" + v.length + ")" : v === null ? "null" : typeof v;
+  const tag = (v: unknown): string => typeof v === "string" ? v.slice(0, 40) : shape(v);
   const scheme = (v: unknown) =>
-    typeof v === "string" ? (v.startsWith("data:") ? `data:${v.slice(5, 20)}` : /^https?:/i.test(v) ? "https:" : `string(${v.length})`) : typeof v;
+    typeof v === "string" ? (v.startsWith("data:") ? `data:${v.slice(5, 20)}` : /^https?:/i.test(v) ? "https:" : shape(v)) : shape(v);
   return {
-    top: Object.keys(b),
-    choice: choice ? Object.keys(choice) : null,
-    finish_reason: choice?.finish_reason ?? null,
-    message: Object.keys(msg),
+    top: keys(b),
+    choice: choice ? keys(choice) : null,
+    finish_reason: tag(choice?.finish_reason),
+    message: keys(msg),
     content: Array.isArray(content)
-      ? content.map((p: any) => ({ type: p?.type, keys: p && typeof p === "object" ? Object.keys(p) : typeof p }))
-      : typeof content === "string"
-        ? `string(${content.length})`
-        : content,
+      ? content.slice(0, 12).map((p: any) => ({ type: tag(p?.type), keys: p && typeof p === "object" ? keys(p) : shape(p) }))
+      : shape(content),
     images: Array.isArray(msg.images)
-      ? msg.images.map((im: any) => (typeof im === "string" ? scheme(im) : { keys: Object.keys(im ?? {}), url: scheme(im?.image_url?.url ?? im?.url) }))
-      : msg.images ?? null,
-    refusal: typeof msg.refusal === "string" ? `string(${msg.refusal.length})` : msg.refusal ?? null,
+      ? msg.images.slice(0, 12).map((im: any) => (typeof im === "string" ? scheme(im) : {
+        keys: im && typeof im === "object" ? keys(im) : [],
+        url: scheme(im?.image_url?.url ?? im?.url),
+      }))
+      : shape(msg.images),
+    refusal: shape(msg.refusal),
   };
 }
 
