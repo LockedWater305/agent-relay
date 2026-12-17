@@ -155,6 +155,7 @@
     if (confirmText) confirmText.textContent = openSays || confirmSaid || CONFIRM_FALLBACK;
     if (confirmErr) { confirmErr.textContent = ""; confirmErr.classList.add("hidden"); }
     confirmBox.classList.remove("hidden");
+    teamTip.hidden = true;
     if (yesBtn) { yesBtn.classList.toggle("hidden", !!openSays); yesBtn.disabled = false; }
     if (noBtn) noBtn.textContent = openSays ? "OK" : "Not now";
     var first = openSays ? noBtn : yesBtn;
@@ -162,6 +163,7 @@
   }
   function hideConfirm() {
     if (confirmBox) confirmBox.classList.add("hidden");
+    if (!pop.classList.contains("hidden")) paintTeamTip();
   }
   function confirmShowing() { return !!confirmBox && !confirmBox.classList.contains("hidden"); }
 
@@ -233,8 +235,45 @@
     })
     .catch(function () {});
 
+  // Point to the real My team control. This tip neither switches privacy mode,
+  // opens a team, nor transmits current work.
+  var teamTip = document.createElement("button");
+  teamTip.type = "button";
+  teamTip.className = "pp-team-tip";
+  teamTip.hidden = true;
+  var teamPreview = document.createElement("span");
+  teamPreview.setAttribute("aria-hidden", "true");
+  teamTip.appendChild(teamPreview);
+  teamTip.appendChild(document.createTextNode("Find My team at the bottom left"));
+  if (desc) desc.after(teamTip);
+
+  function visibleTeam() {
+    if (!window.BeeZillaShare || typeof window.BeeZillaShare.openTeam !== "function") return null;
+    var phone = document.getElementById("bzTeamPhone");
+    if (phone && phone.getClientRects().length) return phone;
+    var railButton = document.getElementById("bzTeamRail");
+    return railButton && railButton.getClientRects().length ? railButton : null;
+  }
+  function paintTeamTip() {
+    var entry = visibleTeam();
+    var mark = entry && entry.querySelector("svg");
+    teamTip.hidden = !mark;
+    teamPreview.replaceChildren();
+    if (mark) teamPreview.appendChild(mark.cloneNode(true));
+  }
+  teamTip.addEventListener("click", function () {
+    if (confirmShowing()) return;
+    var entry = visibleTeam();
+    if (!entry) { paintTeamTip(); return; }
+    close(false);
+    entry.classList.add("pp-team-spotlight");
+    entry.addEventListener("blur", function () { entry.classList.remove("pp-team-spotlight"); }, { once: true });
+    entry.focus();
+  });
+
   function open() {
     pop.classList.remove("hidden");
+    paintTeamTip();
     if (chip) chip.classList.add("hidden");
     btn.setAttribute("aria-expanded", "true");
     var on = pop.querySelector('[aria-checked="true"]');
