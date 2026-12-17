@@ -392,7 +392,7 @@ console.log("the timeline, the captions, the storyboard on the board:");
   for (const [verse, passage] of [[8, verse8], [14, verse14]] as const) {
     const beforeQuote = passage.slice(0, passage.indexOf("“")).trim();
     const quote = passage.slice(passage.indexOf("“"));
-    const masked = passageBeats(passage, [beat(bare(beforeQuote), VB.NARRATOR, 1), beat(bare(quote), "sailors", 2)], { cast: jonahCast });
+    const masked = passageBeats(passage, [beat(bare(beforeQuote), VB.NARRATOR, 1), beat(bare(quote), "sailors", 2)], { cast: jonahCast, source: { prefix: divineName(web.jonah1.slice(0, verse - 1).join(" ")) } });
     ok("Jonah 1:" + verse + ": narrator tag, sailors read the whole quote with source punctuation",
       masked.filter(line => line.who === VB.NARRATOR).map(line => line.say).join(" ") === beforeQuote &&
       masked.filter(line => line.who === "sailors").map(line => line.say).join(" ") === quote, masked);
@@ -463,6 +463,23 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("an unhinted singular pronoun keeps the previous speaker only when the cast metadata fits",
     pronounQuotes.map(line => line.who).join(",") === ["naomi", "naomi", "jonah", VB.NARRATOR].join(",") &&
     pronounLines.filter(line => !line.say.startsWith("“")).every(line => line.who === VB.NARRATOR), pronounLines);
+
+  // The live model's full cast includes deceased family, a divine role, and the
+  // woman who has already left. Neither false ensemble hint is authoritative.
+  const fullRuthCast = castFor(["Elimelech","Chilion","The LORD","Orpah","Mahlon","Naomi","Ruth","Women of Bethlehem"], "Women of Bethlehem");
+  const fullModel = ruthModel.map(b => b.say.includes("No but we will return") ? { ...b, who: "chilion", quoteSpeakers: ["the-lord"] }
+    : b.say.includes("Is this Naomi") ? { ...b, who: "orpah", quoteSpeakers: ["the-lord"] } : b);
+  const handoff = passageBeats(ruth, fullModel, { cast: fullRuthCast });
+  ok("Ruth 1:10 names only Orpah and Ruth despite dead relatives and the divine role in the full cast",
+    handoff.some(b => b.say.includes("we will return") && b.speakers?.slice().sort().join("+") === "orpah+ruth"), handoff);
+  ok("Ruth 1:19 voices only the Women of Bethlehem, never Orpah or the divine role",
+    handoff.some(b => b.say.includes("Is this Naomi") && b.who === "women-of-bethlehem" && !b.speakers), handoff);
+  const unnamed = VB.splitSpeechBeats([beat('Mahlon died. Orpah went back. They asked, “Who is there?”', VB.NARRATOR, 29)],
+    { exact: true, cast: fullRuthCast, model: [beat("Mahlon died Orpah went back They asked Who is there", "the-lord", 30)] });
+  ok("an unidentified plural speaks in one neutral crowd voice instead of guesses from nearby cast", unnamed.at(-1)?.who === VB.NEUTRAL_CROWD && !unnamed.at(-1)?.speakers, unnamed);
+  for (const line of handoff.filter(b => b.say.startsWith("“") || b.who !== VB.NARRATOR || b.speakers?.length)) {
+    console.log("RUTH 1 " + (line.speakers?.join(" and ") || line.who) + ": " + line.say);
+  }
 
   const firstVerse = divineName(web.jonah1[0]!);
   const prayer = divineName(web.jonah1[13]!);

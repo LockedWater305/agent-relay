@@ -516,6 +516,10 @@ export interface BookData {
 }
 
 export const NARRATOR = "narrator";
+export const NEUTRAL_CROWD = "neutral-crowd";
+export function isDivineSpeaker(role: {id:string;name?:string}): boolean {
+  return [role.id, role.name ?? ""].some(v => /^(?:the )?(?:lord(?: god)?|yahweh|jehovah|god(?: almighty)?|almighty|divine(?: voice)?)$/i.test(v.replace(/[-_]+/g," ").trim()));
+}
 
 export function slug(s: string, max = 24): string {
   const t = String(s ?? "").toLowerCase().normalize("NFKD").replace(/[^\w\s-]/g, "").replace(/[\s_]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
@@ -1037,7 +1041,7 @@ export function buildTimeline(id: string, data: BookData, colours: { bg?: string
     for (const b of sc.beats) {
       const secs = beatSeconds(b);
       if (b.voice) {
-        voice.push({ id: b.id, start: round2(t), dur: round2(secs), url: b.voice.url, speaker: b.voice.spokenBy?.map(id => names.get(id) ?? id).join(" and ") || (names.get(b.who) ?? b.who), text: b.say });
+        voice.push({ id: b.id, start: round2(t), dur: round2(secs), url: b.voice.url, speaker: b.voice.spokenBy?.map(id => names.get(id) ?? id).join(" and ") || (b.who === NEUTRAL_CROWD ? "Crowd" : names.get(b.who) ?? b.who), text: b.say });
         for (const cue of captionCues(b.say, t, secs)) captions.push(cue);
       }
       t += secs + LINE_GAP;
@@ -1475,7 +1479,7 @@ function quotedParts(beats: Beat[], plainNarration: boolean) {
   return parts;
 }
 
-type SpeechRole = Pick<CastMember, "id" | "name" | "group" | "speaks"> & Partial<Pick<CastMember, "gender">>;
+type SpeechRole = Pick<CastMember, "id" | "name" | "group" | "speaks"> & Partial<Pick<CastMember, "gender" | "kind">>;
 
 export interface SourceSpeechContext {
   prefix?: string;
@@ -1489,7 +1493,7 @@ type ExactQuotePart = { beat: Beat; say: string; quote: number; who: string; tag
 function sourceQuotedParts(beats: Beat[], context: SourceSpeechContext): ExactQuotePart[] {
   const out: ExactQuotePart[] = [];
   let quote = context.continuation ? 0 : -1, count = context.continuation ? 1 : 0;
-  let narrative = "", history = (context.prefix ?? "").slice(-900);
+  let narrative = "", history = (context.prefix ?? "").slice(-3600);
   let tag = context.continuation?.tag ?? "";
   for (const beat of beats) {
     let start = 0;
@@ -1497,7 +1501,7 @@ function sourceQuotedParts(beats: Beat[], context: SourceSpeechContext): ExactQu
       const say = beat.say.slice(start, end).trim();
       if (!say) return;
       out.push({ beat, say, quote, who: NARRATOR, tag, context: history });
-      history = (history + " " + say).slice(-900);
+      history = (history + " " + say).slice(-3600);
       if (quote < 0) narrative = (narrative + " " + say).slice(-260);
     };
     for (const mark of beat.say.matchAll(/["“”]/g)) {
@@ -1528,9 +1532,10 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
   const voices = cast.filter(role => role.speaks && !isNarratorAlias(role.id));
   const choices = new Map<number, { who: string; speakers?: string[] }>();
   let previousWho = source.previousWho;
-  const groups = voices.filter(v => v.group);
+  const groups = voices.filter(v => v.group && !isDivineSpeaker(v));
   const singles = voices.filter(v => !v.group);
   const namedPeople = cast.filter(v => !v.group && !isNarratorAlias(v.id));
+  const groupPeople = namedPeople.filter(v => !isDivineSpeaker(v) && (!v.kind || v.kind === "person" || v.kind === "creature"));
   const namedMentions = (text: string, roles: SpeechRole[]) => {
     const words = speechWords(text);
     const occupied = new Set<number>();
@@ -1570,33 +1575,56 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
       (named.length >= 2 && /\band\b/i.test(subject));
     const model = aligned.get(part.quote);
     const supplied = continuation?.who && continuation.who !== NARRATOR ? continuation.who : undefined;
-    const existingGroup = namedMentions(subject, groups)[0]?.role ?? groups.find(v => v.id === (supplied ?? model));
+    const local = (part.context ?? "") + " " + subject;
+    const directGroup = namedMentions(subject, groups)[0]?.role;
+    const namedGroup = namedMentions(subject, groupPeople).reverse().map(({role}) => role.id);
+    const byId = new Map(groupPeople.map(v => [v.id, v]));
+    // A source-defined pair may answer the person addressing them. Bind the
+    // antecedent to the names attached to that relationship, not to nearby cast mentions.
+    let paired: string[] = [];
+    if (/\b(?:they|both)\b/i.test(subject) && /\btwo daughters-in-law\b/i.test(local.slice(-520))) {
+      const pair = /\bwives\b[^“”]{0,120}?\bname of the one was ([^,.!?]+), and the name of the other was ([^,.!?]+)/i.exec(local);
+      if (pair) {
+        const later = local.slice(pair.index + pair[0].length);
+        const ended = (role: SpeechRole) => later.split(/[.!?;]+/).some(sentence => {
+          const death = /\b(?:died|was killed|left the group|went back|has gone back|departed)\b/i.exec(sentence);
+          return death?.index !== undefined && namedMentions(sentence.slice(0, death.index), [role]).length > 0;
+        });
+        paired = [pair[1]!, pair[2]!].flatMap(name => {
+          const item = namedMentions(name, groupPeople).find(v => v.at === 0 && speechWords(v.role.name).length === speechWords(name).length);
+          return item && !ended(item.role) ? [item.role.id] : [];
+        });
+      }
+    }
+    const civic = /\ball the city\b/i.test(subject)
+      ? /\b(?:came|come|arrived) (?:at|in|to) ([\p{L}\p{M}]+)\b/iu.exec(tag)?.[1] ??
+        /\b(?:came|come|arrived) (?:at|in|to) ([\p{L}\p{M}]+)\b/iu.exec(local.slice(-240))?.[1]
+      : undefined;
+    const civicGroup = civic ? groups.find(v => /\b(?:women|residents|townspeople|people|crowd)\b/i.test(v.name) && speechWords(v.name).includes(civic.toLowerCase())) : undefined;
+    const maritime = /\b(?:mariners|sailors|ship(?:’s|'s)? crew)\b/i.test(local);
+    const maritimeGroup = maritime ? groups.find(v => /\b(?:mariners|sailors|crew)\b/i.test(v.name)) : undefined;
+    const group = directGroup ?? civicGroup ?? maritimeGroup;
     let choice: { who: string; speakers?: string[] };
     if (continuation?.speakers?.length) {
-      choice = { who: NARRATOR, speakers: continuation.speakers };
+      const members = [...new Set(continuation.speakers)].filter(id => byId.has(id));
+      choice = members.length >= 2 ? { who: NARRATOR, speakers: members } : { who: NEUTRAL_CROWD };
     } else if (plural) {
-      const group = existingGroup ?? (!model && groups.length === 1 && singles.length <= 1 ? groups[0] : undefined);
-      if (group) choice = { who: group.id };
-      else if (!cast.length && (supplied || model)) choice = { who: supplied ?? model! };
-      else {
-        const mentioned = new Map(namedMentions((part.context ?? "") + " " + subject, namedPeople).map(({ role, at }) => [role.id, at]));
-        const members = named.length >= 2 ? [...named].reverse().map(({ role }) => role.id) : namedPeople
-          .filter(v => v.id !== previousWho || v.id === model)
-          .map(v => ({ v, at: mentioned.get(v.id) ?? -1 }))
-          .filter(v => v.at >= 0 || v.v.id === model)
-          .sort((a, b) => Number(b.v.id === model) - Number(a.v.id === model) || b.at - a.at)
-          .map(v => v.v.id);
-        choice = members.length >= 2 ? { who: NARRATOR, speakers: [...new Set(members)].slice(0, 3) } : { who: NARRATOR };
-      }
+      const members = namedGroup.length >= 2 ? namedGroup : paired;
+      if (namedGroup.length < 2 && group) choice = { who: group.id };
+      else if (new Set(members).size >= 2) choice = { who: NARRATOR, speakers: [...new Set(members)] };
+      else if (maritime && !cast.length && /^(?:mariners|sailors|crew)$/i.test(supplied ?? model ?? "")) choice = { who: (supplied ?? model)! };
+      else choice = { who: NEUTRAL_CROWD };
     } else {
       const selfName = /(?:don['’]t|do not)\s+call me\s+([^.!?,]+)[.!?,]/i.exec(part.say)?.[1];
       const self = selfName ? namedMentions(selfName, singles).find(v => v.at === 0)?.role.id : undefined;
       const pronoun = /^(she|he)$/i.exec(lead.trim())?.[1]?.toLowerCase();
       const previous = pronoun ? singles.find(v => v.id === previousWho && v.gender === (pronoun === "she" ? "female" : "male")) : undefined;
-      choice = { who: named.find(v => v.role.speaks)?.role.id ?? self ?? supplied ?? model ?? existingGroup?.id ?? previous?.id ?? NARRATOR };
+      const divineTag = /\b(?:the LORD|Yahweh|God|the Almighty)(?:['’]s)? (?:word came|said|spoke|answered|called)\b/i.test(tag);
+      const divine = divineTag ? voices.find(isDivineSpeaker)?.id ?? (model && isDivineSpeaker({id:model}) ? model : undefined) : undefined;
+      choice = { who: divine ?? named.find(v => v.role.speaks && (!isDivineSpeaker(v.role) || divineTag))?.role.id ?? self ?? supplied ?? (model && !isDivineSpeaker({id:model, name:cast.find(v=>v.id===model)?.name}) ? model : undefined) ?? directGroup?.id ?? previous?.id ?? NARRATOR };
     }
     choices.set(part.quote, choice);
-    if (choice.who !== NARRATOR && !groups.some(v => v.id === choice.who)) previousWho = choice.who;
+    if (choice.who !== NARRATOR && choice.who !== NEUTRAL_CROWD && !groups.some(v => v.id === choice.who)) previousWho = choice.who;
   }
   return choices;
 }

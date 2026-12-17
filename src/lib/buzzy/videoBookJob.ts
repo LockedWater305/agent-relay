@@ -50,7 +50,7 @@ import { compactExactScenes, quoteStateAtWordBoundaries } from "./videoBookExact
 import type { SourceSpeechContext } from "./videoBook";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type Scene, type Shot,
-  NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
+  NARRATOR, NEUTRAL_CROWD, isDivineSpeaker, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, planningCallCost, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
@@ -1560,7 +1560,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
       const prices = priceTable();
       const secs = beatSeconds(b);
       const sharedIds = new Set(b.speakers ?? []);
-      const members = d.cast.filter(c => sharedIds.has(c.id) && !c.group && (c.kind === "person" || c.kind === "creature"));
+      const members = d.cast.filter(c => sharedIds.has(c.id) && !isDivineSpeaker(c) && !c.group && (c.kind === "person" || c.kind === "creature"));
       const who = d.cast.find(c => c.id === b.who);
       if ((who && (!who.voice || who.group && !who.groupVoices?.length)) || members.some(c => c.speaks && !c.voice)) recast(d);
       const reserved = new Set<string>([narratorVoice, ...d.cast.flatMap(c => [c.voice, ...(c.groupVoices ?? [])])].filter((v): v is string => Boolean(v)));
@@ -1573,16 +1573,19 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
       }
       const mixed = distinctMembers.length >= 2;
       // A speaking group costs one take per distinct voice. Never turn a shared line into a solo.
+      const crowd = b.who === NEUTRAL_CROWD || (sharedIds.size > 0 && !mixed);
+      const crowdVoice = voiceList().find(v => v.gender === "any" && !reserved.has(v.name)) ??
+        voiceList().find(v => !reserved.has(v.name));
       const voices = mixed ? distinctMembers.map(c => c.voice!)
-        : sharedIds.size ? [narratorVoice] : who?.groupVoices?.length ? who.groupVoices : [who?.voice ?? narratorVoice];
-      const speakerName = mixed ? distinctMembers.map(c => c.name).join(" and ") : sharedIds.size ? "Narrator" : who?.name ?? "Narrator";
+        : crowd ? [crowdVoice?.name ?? narratorVoice] : who?.groupVoices?.length ? who.groupVoices : [who?.voice ?? narratorVoice];
+      const speakerName = mixed ? distinctMembers.map(c => c.name).join(" and ") : crowd ? "Crowd" : who?.name ?? "Narrator";
       if (!canSpend(budgetOf(row), (secs / 60) * prices.voicePerMinute * voices.length)) {
         throw new Hold("budget", 0, `The budget is used up. The rest would cost about ${dollars(restCost(row))}.`);
       }
       if (who && !who.voice && !d.log.some((l) => l.text.includes(`no voice of their own: ${who.name}`))) {
         log(d, `More speakers than voices — no voice of their own: ${who.name}; their lines are narrated.`);
       }
-      const direction = who?.direction ?? `the narrator: ${d.pillars.feel || "warm, clear"}; ${sc.emotion ? `this moment feels ${sc.emotion}` : ""}`;
+      const direction = crowd ? "neutral crowd spokesperson, clear and natural, no named character imitation" : who?.direction ?? `the narrator: ${d.pillars.feel || "warm, clear"}; ${sc.emotion ? `this moment feels ${sc.emotion}` : ""}`;
       try {
         const takes: Array<Awaited<ReturnType<typeof speak>>> = [];
         for (const [i, voice] of voices.entries()) takes.push(await speak(row, b.say, voice, mixed ? distinctMembers[i]?.direction ?? direction : direction));
