@@ -1376,6 +1376,19 @@ row = (await job.getBook(sql, started.id))!;
   const moses = person("moses", "Moses", "male");
   const speakers = (text: string, cast: ReturnType<typeof person>[], model?: ReturnType<typeof beat>[], sceneCast?: string[]) =>
     VB.splitSpeechBeats([beat(text)], {exact:true,cast,model,sceneCast:sceneCast && new Set(sceneCast)}).filter(b=>b.say.startsWith("“"));
+  const canonical = [
+    ["Jonah 1:1–2", 'Now the LORD’s word came to Jonah the son of Amittai, saying, “Arise, go to Nineveh.”'],
+    ["Jonah 3:1–2", 'The word of the LORD came to Jonah the second time, saying, “Arise, go to Nineveh.”'],
+    ["Jeremiah 1:4–5", 'Now Yahweh’s word came to me, saying, “Before I formed you in the womb, I knew you.”'],
+    ["Named word reporting subject", 'The word of God said, “Listen.”'],
+  ] as const;
+  for (const [reference, passage] of canonical) {
+    const named = speakers(passage, [god], [], []);
+    const omitted = speakers(passage, [], [], []);
+    const unknownId = speakers(passage, [], [beat(passage,"god")], []);
+    ok(reference + " attributes quoted words to the LORD without model hints",
+      named[0]?.who === god.id && omitted[0]?.who === VB.SOURCE_DIVINE_SPEAKER && unknownId[0]?.who === VB.SOURCE_DIVINE_SPEAKER, {named, omitted, unknownId});
+  }
   const cases = [
     { label:"an angel of the LORD is not the divine voice when the angel is not cast", text:'The angel of the LORD said to her, “Behold, you are with child.”', cast:[god,hagar], hints:["lord"], want:[VB.NARRATOR] },
     { label:"the cast angel speaks even when the model guesses the LORD", text:'The angel of the LORD said to her, “Behold, you are with child.”', cast:[god,hagar,angel], hints:["lord"], want:["angel"] },
@@ -1395,7 +1408,7 @@ row = (await job.getBook(sql, started.id))!;
     const got = speakers(c.text,c.cast,c.hints?[beat(c.text,VB.NARRATOR,c.hints)]:undefined,c.scene);
     ok(c.label,JSON.stringify(got.map(b=>b.speakers?.join("+")??b.who))===JSON.stringify(c.want), got);
   }
-  for(const title of ["the man of God","the Son of God","the word of God"]) {
+  for(const title of ["the man of God","the Son of God"]) {
     const text = title + ' said, “Listen to me.”';
     const got = speakers(text,[god],[beat(text,"lord")]);
     ok("a title mentioning God is not the divine speaker: "+title,got[0]?.who===VB.NARRATOR,got);

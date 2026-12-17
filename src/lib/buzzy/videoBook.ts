@@ -523,6 +523,7 @@ export interface BookData {
 
 export const NARRATOR = "narrator";
 export const NEUTRAL_CROWD = "neutral-crowd";
+export const SOURCE_DIVINE_SPEAKER = "the-lord";
 export function isDivineSpeaker(role: {id:string;name?:string}): boolean {
   return [role.id, role.name ?? ""].some(v => /^(?:the )?(?:lord(?: god(?: almighty)?)?|yahweh|jehovah|god(?: almighty)?|almighty|divine(?: voice)?)$/i.test(v.replace(/[-_]+/g," ").trim()));
 }
@@ -1622,6 +1623,15 @@ function reportingSubject(text: string, after: boolean, roles: readonly SpeechRo
   return undefined;
 }
 
+// A quotation introduced as someone’s word belongs to the quoted sender, not
+// its recipient. Match the whole reporting clause, never an angel/man/Son title.
+const DIVINE_MESSAGE_TITLE = String.raw`(?:the\s+)?(?:lord(?:\s+god(?:\s+almighty)?)?|yahweh|jehovah|god(?:\s+almighty)?|almighty)`;
+const DIVINE_WORD = String.raw`(?:(?:the\s+)?(?:word|message)\s+of\s+${DIVINE_MESSAGE_TITLE}|${DIVINE_MESSAGE_TITLE}['’]s\s+(?:word|message))`;
+const DIVINE_WORD_SUBJECT = new RegExp("^" + DIVINE_WORD + "$", "iu");
+const DIVINE_MESSAGE = new RegExp(
+  String.raw`^${DIVINE_WORD}\s+(?:came|went)\s+(?:to|unto)\s+[^.!?;]+?\s+saying[,:]?$`,
+  "iu",
+);
 function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>, hints: Map<number, string[]>, cast: SpeechRole[], source: SourceSpeechContext, sceneCast?: ReadonlySet<string>) {
   const roles = cast.filter(v => !isNarratorAlias(v.id) && (!v.kind || v.kind === "person" || v.kind === "creature"));
   const choices = new Map<number, { who: string; speakers?: string[] }>();
@@ -1677,7 +1687,7 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
     const directDivine = DIVINE_TITLE.test(speechWords(subject).join(" "));
     // A possessive message-introduction explicitly attributes its quoted words
     // to the sender. This is distinct from a character whose title merely ends in "of God".
-    const message = /\b((?:the\s+)?(?:lord(?:\s+god(?:\s+almighty)?)?|yahweh|jehovah|god(?:\s+almighty)?|almighty))['’]s\s+(?:word|message)\s+(?:came|went)\b[^.!?]*,\s*saying\s*,?$/i.exec(tag)?.[1];
+    const message = DIVINE_WORD_SUBJECT.test(subject) || DIVINE_MESSAGE.test(cleanSubject(tag.split(/[.!?;]\s+/).at(-1) ?? ""));
     const plural = /^(?:they|we|both|all)(?:\b|$)/i.test(subject) || names.length > 1 ||
       /^(?:the|these|those|some|many|several|all)\s+(?:[\p{L}-]+\s+)*(?:[\p{L}-]+s|people|men|women|children|folk)$/iu.test(subject);
     let choice: { who: string; speakers?: string[] };
@@ -1695,7 +1705,7 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
       choice = { who: continuation.who };
       fromSource = previousFromSource;
     } else if (directDivine || message) {
-      choice = { who: divineRole?.id ?? ids.find(isDivine) ?? NARRATOR };
+      choice = { who: divineRole?.id ?? (message ? SOURCE_DIVINE_SPEAKER : ids.find(isDivine) ?? NARRATOR) };
       fromSource = choice.who !== NARRATOR;
     } else if (named && !isDivineSpeaker(named)) {
       choice = { who: named.id };
