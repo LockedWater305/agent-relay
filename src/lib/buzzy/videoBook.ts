@@ -1491,21 +1491,21 @@ export interface SourceSpeechContext {
   continuation?: { tag: string; who?: string; speakers?: string[] };
 }
 
-type ExactQuotePart = { beat: Beat; say: string; quote: number; who: string; tag?: string };
+type ExactQuotePart = { beat: Beat; say: string; quote: number; who: string; tag?: string; before?: string };
 
 /** This scanner only reads the source. Keep its punctuation, including double quote marks. */
 function sourceQuotedParts(beats: Beat[], context: SourceSpeechContext): ExactQuotePart[] {
   const out: ExactQuotePart[] = [];
   let quote = context.continuation ? 0 : -1, count = context.continuation ? 1 : 0;
-  let narrative = "";
+  let narrative = "", before = (context.prefix ?? "").slice(-520);
   let tag = context.continuation?.tag ?? "";
   for (const beat of beats) {
     let start = 0;
     const emit = (end: number) => {
       const say = beat.say.slice(start, end).trim();
       if (!say) return;
-      out.push({ beat, say, quote, who: NARRATOR, tag });
-      if (quote < 0) narrative = (narrative + " " + say).slice(-260);
+      out.push({ beat, say, quote, who: NARRATOR, tag, before });
+      if (quote < 0) { narrative = (narrative + " " + say).slice(-260); before = (before + " " + say).slice(-520); }
     };
     for (const mark of beat.say.matchAll(/["“”]/g)) {
       const i = mark.index!;
@@ -1587,6 +1587,7 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
     const explicit = sceneRoles([...named].reverse().map(({role})=>role.id));
     const candidateIds = continuation?.speakers ?? hints.get(part.quote) ?? (supplied || model ? [(supplied ?? model)!] : []);
     const proposed = sceneRoles(candidateIds);
+    const suggestedDivine = candidateIds.find(id => isDivineSpeaker({ id, name: cast.find(v => v.id === id)?.name }));
     // When the source names speakers, it wins over the model. An unnamed
     // ensemble can use only validated present people or one known cast group.
     const directGroup = sceneRoles(namedMentions(subject, groups).map(({role})=>role.id));
@@ -1601,8 +1602,15 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
     } else {
       const pronoun = /^(she|he)$/i.exec(lead.trim())?.[1]?.toLowerCase();
       const previous = pronoun ? singles.find(v => v.id === previousWho && v.gender === (pronoun === "she" ? "female" : "male")) : undefined;
-      const divine = spokenDivine ? voices.find(isDivineSpeaker)?.id ??
-        (model && isDivineSpeaker({id:model}) ? model : undefined) : undefined;
+      // A singular pronoun may refer to a divine speaker if the source
+      // independently identifies the act of speaking. The words inside the quote
+      // cannot provide that evidence, and a prayer never enters this solo branch.
+      const divineContext = /\b(?:the LORD|Yahweh|Jehovah|God|the Almighty|the (?:Holy )?Spirit)(?:['’]s)?\s+(?:(?:then\s+)?(?:said|spoke|asked|answered|called|replied|declared|commanded|told)\b|word came\b|[^.!?;]{0,100}\bwhen (?:he|it) (?:said|spoke|called)\b)/i;
+      const singularTag = /^(?:(?:and|then|but)\s+)*he$/i.test(lead.trim());
+      const anchoredPronoun = !!suggestedDivine && singularTag &&
+        (!!previousWho && isDivineSpeaker({id:previousWho,name:cast.find(v=>v.id===previousWho)?.name}) ||
+          divineContext.test(part.before ?? "") || divineContext.test(tail.split(/[.!?;]/, 1)[0] ?? ""));
+      const divine = spokenDivine || anchoredPronoun ? voices.find(isDivineSpeaker)?.id ?? suggestedDivine : undefined;
       const legacy = supplied ?? model;
       const legacySolo = !cast.length && legacy && !isDivineSpeaker({id:legacy}) ? legacy : undefined;
       choice = { who: divine ?? explicit.find(v => v.speaks)?.id ?? proposed.find(v => v.speaks)?.id ??

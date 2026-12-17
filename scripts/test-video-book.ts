@@ -512,6 +512,12 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("Acts 4:24: a prayer to God is a neutral crowd, never God's voice", actsQuotes[1]?.who===VB.NEUTRAL_CROWD && !actsQuotes[1]?.speakers,actsQuotes);
   for (const line of actsQuotes) console.log("ACTS 4 " + (line.speakers?.join(" and ") || line.who) + ": " + line.say);
 
+  const unsupported = VB.splitSpeechBeats([beat('God was mentioned. He said, “It is late.”', VB.NARRATOR, 32)], {
+    exact:true,cast:actsCast,sceneCast:new Set(["god"]),
+    model:[{...beat("God was mentioned He said It is late",VB.NARRATOR,32),quoteMembers:[["god"]]}],
+  });
+  ok("a divine model hint alone does not identify a singular pronoun", unsupported.at(-1)?.who===VB.NARRATOR,unsupported);
+
   const firstVerse = divineName(web.jonah1[0]!);
   const prayer = divineName(web.jonah1[13]!);
   const expectedPrayer = "Therefore they cried to the LORD, and said, “We beg you, LORD, we beg you, don’t let us die for this man’s life, and don’t lay on us innocent blood; for you, LORD, have done as it pleased you.”";
