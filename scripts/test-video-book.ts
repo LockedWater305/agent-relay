@@ -481,10 +481,9 @@ console.log("the timeline, the captions, the storyboard on the board:");
     { text: 'Jonah said, “Listen.” “Go,” he said, “for I will return.”', who: "jonah", count: 3 },
     { text: '“Go,” Naomi said, “for I will return,” and she wept.', who: "naomi", count: 2 },
   ]) {
-    const speech = VB.splitSpeechBeats([beat(text, VB.NARRATOR, 24)], { exact: true, cast: [
-      {id:"naomi",name:"Naomi",gender:"female",speaks:true},
-      {id:"jonah",name:"Jonah",gender:"male",speaks:true},
-    ] });
+    const speech = VB.splitSpeechBeats([beat(text, VB.NARRATOR, 24)], { exact: true, cast: castFor(["Naomi", "Jonah"]).map(role => ({
+      ...role, gender: role.id === "naomi" ? "female" : "male",
+    })) });
     const quotes = speech.filter(line => line.say.startsWith("“"));
     ok("both halves keep the source speaker: " + text,
       quotes.length === count && quotes.every(line => line.who === who) &&
