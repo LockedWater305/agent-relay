@@ -51,7 +51,7 @@ import {
   NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
-  coloursFromHtml, domainIn, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
+  coloursFromHtml, domainIn, LINE_GAP, SCENE_GAP, LEAD_IN, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
   type FormatEstimate, type Pillars,
 } from "./videoBook";
 
@@ -89,6 +89,8 @@ const MAX_SEARCHES = Math.max(0, Math.min(1000, Number(env("BZ_VB_MAX_SEARCHES")
 const STARTER_SEARCHES = 8;
 const PICTURE_TRIES = 2;
 const VOICE_TRIES = 2;
+const PROVIDER_RETRY_MS = 5 * 60_000;
+const PROVIDER_FAILURE_LIMIT = 6;
 
 export function newBookId(): string {
   return `vb_${randomBytes(12).toString("base64url").replace(/[^A-Za-z0-9]/g, "").slice(0, 14)}`;
@@ -177,6 +179,7 @@ export interface QuickBrief {
 
 const QUICK_SYSTEM = `You size up a request for a video book (a narrated video of pictures that slowly pan and zoom, with character voices, music and captions) or an audiobook. Reply with ONLY one JSON object, no other words:
 {"title": "a short title", "minutes": number (how long it should be to do the idea justice, 1-20; an existing text: about 150 spoken words a minute), "characters": number of recurring people or creatures who need a character sheet, "objects": number of recurring objects or places that need their own sheet, "audience": "your best guess", "look": "your best guess: realistic cinematic photographs / storybook watercolour / …", "wants": "videobook" | "audiobook" | "movie" | null (only if their words say), "text": "the existing text to read word for word, with a public-domain edition, e.g. 'Ezekiel 1 (World English Bible)', or '' for an original script", "rules": ["at most 4 rules this subject needs, each under 15 words, e.g. for Scripture: God is never shown with a face or a human body"], "questions": [{"ask": "a question whose answer would most change the result — about who it's for, what it should do for them, length, look or budget, never technology", "guess": "the answer you will go with if they don't reply", "options": ["2-4 short answers"]}] (3 or 4 questions, each under 15 words)}
+Ask only unresolved questions, and include the concrete default you will use for each. The recipe already gives each speaking character a distinct voice; never ask whether the narrator should read every role. Never ask for an explicit format again, and never ask how long a fixed passage should be. For audio-only work do not ask about visuals.
 Keep every value short. Reply with the JSON object only.`;
 
 export async function quickBrief(words: string, opts: { signal?: AbortSignal } = {}): Promise<QuickBrief> {
@@ -245,6 +248,8 @@ export interface Started {
   canMove: boolean;
   pictures: boolean;
   music: boolean;
+  fixedSeconds: number | null;
+  questions: Question[];
 }
 
 /** Can books be made here at all? (pictures need the picture maker; voices need the voice lane). */
@@ -272,6 +277,41 @@ export function budgetInWords(words: string): number | null {
   return dollarsSaid >= 1 && dollarsSaid <= 100_000 ? dollarsSaid : null;
 }
 
+function bookQuestions(questions: Question[], format: BookFormat, fixed: boolean): Question[] {
+  return questions.flatMap((q) => {
+    const prompt = [q.ask, ...q.options].join(" ");
+    const duration = /\b(?:how long|how many minutes|longer or shorter|run\s*time|length|duration)\b/i.test(prompt);
+    const castVoices = /\bnarrator\b/i.test(prompt) && /\b(?:cast|characters?|voices?|everyone)\b/i.test(prompt)
+      && /\b(?:or|instead|versus|vs|only|all)\b/i.test(prompt);
+    const eachOwnVoice = /\b(?:different|distinct|separate|individual|shared)\s+(?:character\s+)?voices?\b/i.test(prompt)
+      && /\b(?:cast|characters?)\b/i.test(prompt);
+    const formatPick = /\bformat\b/i.test(q.ask)
+      || (/\b(?:audio|audiobook)\b/i.test(prompt) && /\b(?:video|movie|film)\b/i.test(prompt));
+    const visuals = /\b(?:illustrat\w*|visual\w*|realistic|drawings?|cartoon|pictures?|images?|photographs?|look)\b/i.test(prompt);
+    if (castVoices || eachOwnVoice || fixed && duration || formatPick || format === "audiobook" && visuals) return [];
+    const guess = questionDefault(q);
+    return guess ? [{ ...q, why: "I'm going with: " + guess }] : [];
+  });
+}
+
+function questionDefault(q: Question): string {
+  return (q.answer || q.why.replace(/^I'm going with:\s*/i, "") || q.options[0] || "").trim();
+}
+
+function applyQuestionDefaults(d: BookData): void {
+  for (const q of d.questions) {
+    const answer = questionDefault(q);
+    if (!answer) continue;
+    const ask = q.ask;
+    if (/\b(?:audience|who is it for|who.{0,20}(?:listen|watch))\b/i.test(ask)) d.brief.audience = answer;
+    else if (/\b(?:purpose|what should it do|what should.{0,30}(?:take away|learn))\b/i.test(ask)) d.brief.purpose = answer;
+    else if (/\b(?:music|soundtrack|score)\b/i.test(ask)) d.pillars.music = answer;
+    else if (/\b(?:feel|tone|mood)\b/i.test(ask)) d.pillars.feel = answer;
+    else if (/\b(?:era|time period|when is it set)\b/i.test(ask)) d.pillars.era = answer;
+    else if (/\b(?:realistic|illustrated|visual|look)\b/i.test(ask)) d.pillars.look = answer;
+  }
+}
+
 export async function startVideoBook(opts: {
   userId: string;
   sessionId: string;
@@ -288,12 +328,21 @@ export async function startVideoBook(opts: {
   const pictures = artConfigured() && (rules ? rules.imagesPerDay > 0 : true);
   const music = musicAvailable() && (rules ? rules.musicSecondsPerDay > 0 : true);
   const canMove = false;   // moving shots in a book are the next step (docs/beezilla/VIDEO-BOOK.md, "Not yet")
-  const sizing = { characters: opts.brief.characters, objects: opts.brief.objects };
-  let format = chooseFormat(estimateFormats({ minutes: opts.brief.minutes, ...sizing }, prices), said, opts.ask.wants ?? opts.brief.wants, canMove);
+  const ref = bibleRef(opts.words, true) ?? (opts.brief.text ? bibleRef(opts.brief.text) : null);
+  const source = ref ? await fetchSourceText(ref, 5_000) : null;
+  const fixedSeconds = source ? fixedTextSeconds(source.text) : null;
+  let minutes = fixedSeconds == null ? opts.brief.minutes : fixedSeconds / 60;
+  const sizing = { characters: opts.brief.characters, objects: opts.brief.objects, fixedLength: fixedSeconds != null };
+  let format = chooseFormat(estimateFormats({ minutes, ...sizing }, prices), said, opts.ask.wants ?? opts.brief.wants, canMove);
   if (!pictures) format = "audiobook";
-  let minutes = opts.brief.minutes;
-  // Their own amount sizes the book: a shorter book that fits, never a bigger bill.
-  if (said != null) minutes = fitMinutes(format, said, { minutes, ...sizing }, prices);
+  const questions = bookQuestions(opts.brief.questions, format, fixedSeconds != null);
+  if (fixedSeconds == null) {
+    const runtime = questions.find((q) => /\b(?:how long|how many minutes|run\s*time|length|duration)\b/i.test(q.ask));
+    const guess = runtime && /\b(\d+(?:\.\d+)?)\s*(?:minutes?|mins?)\b/i.exec(questionDefault(runtime));
+    if (guess) minutes = clampMinutes(guess[1]);
+  }
+  // An original script may be shortened to fit a budget. The fixed words cannot.
+  if (said != null && fixedSeconds == null) minutes = fitMinutes(format, said, { minutes, ...sizing }, prices);
   const estimates = estimateFormats({ minutes, ...sizing }, prices);
   const chosenEstimate = estimates.find((e) => e.format === format)!;
   const suggested = suggestedBudget(await earlierBudgets(sql, opts.userId), chosenEstimate.dollars);
@@ -308,25 +357,28 @@ export async function startVideoBook(opts: {
       minutes,
       format,
       language: "English",
-      source: { kind: opts.brief.text ? "text" : "original", name: opts.brief.text },
+      source: source ? { kind: "text", name: source.name, url: source.url, edition: source.edition }
+        : { kind: opts.brief.text || ref ? "text" : "original", name: opts.brief.text || ref || "" },
     },
     pillars: { brand: "", palette: [], look: opts.brief.look, feel: "", emotion: "", writing: "", music: "", era: "", rules: opts.brief.rules },
     cast: [],
     scenes: [],
-    questions: opts.brief.questions,
+    questions,
+    ...(source ? { sourceText: source.text } : {}),
     research: { notes: [], sources: [], searches: 0 },
     spend: emptySpend(),
     written: {},
     log: [],
     inbox: [],
   };
+  applyQuestionDefaults(data);
   log(data, `Started from: "${opts.words.slice(0, 200)}"`);
   await sql`
     INSERT INTO buzzy_video_books (id, user_id, session_id, title, status, stage, budget_cents, data)
     VALUES (${id}, ${opts.userId}, ${opts.sessionId}, ${opts.brief.title}, 'running', 'plan',
             ${said == null ? null : Math.round(said * 100)}, ${JSON.stringify(data)}::jsonb)`;
   kick(id);
-  return { id, estimates, format, minutes, budget: said, starter: budgetView(null, emptySpend()).ceiling, suggested, canMove, pictures, music };
+  return { id, estimates, format, minutes, budget: said, starter: budgetView(null, emptySpend()).ceiling, suggested, canMove, pictures, music, fixedSeconds, questions };
 }
 
 // ── What the model and the page are told ──────────────────────────────────────────────────────
@@ -348,12 +400,12 @@ export function statusLine(row: BookRow): string {
   const made = p.total ? `${p.done} of ${p.total} scenes made` : "planning";
   if (row.status === "done") return `Finished: ${Math.max(1, Math.round(p.madeSeconds / 60))} min, ${p.total} scenes · spent ${dollars(b.spent)}`;
   if (row.status === "stopped") return `Stopped · ${made} · spent ${money}`;
-  if (row.status === "failed") return `Stopped by a problem: ${row.error ?? "unknown"} · ${made}`;
+  if (row.status === "failed") return `Stopped by a problem: ${row.error ?? "unknown"} · ${made} · spent ${money}`;
   if (row.status === "held") {
     const why = row.held_for === "budget"
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
-      : row.held_for === "provider" ? "the picture or voice maker isn't answering; I'll try again soon"
+      : row.held_for === "provider" ? `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
       : "waiting for your answer";
     return `${made} · ${why} · spent ${money}`;
   }
@@ -395,13 +447,14 @@ export function bookContextBlock(row: BookRow): string {
   const d = row.data;
   const b = budgetOf(row);
   const open = d.questions.filter((q) => !q.answer).map((q) => `- ${q.ask}${q.why ? ` (${q.why})` : ""}`);
-  const cast = d.cast.map((c) => `${c.name}${c.voice ? ` (voice ${c.voice})` : ""}${c.sheet ? "" : " (sheet not made yet)"}`).join(", ");
+  const cast = d.cast.map((c) => `${c.name}${c.voice ? ` (voice ${c.voice})` : ""}${c.sheet || d.brief.format === "audiobook" ? "" : " (sheet not made yet)"}`).join(", ");
+  const starterWork = d.brief.format === "audiobook" ? "the first scene" : "the character sheets and the first scene";
   return [
     "",
     "",
     `THE VIDEO BOOK IN THIS CONVERSATION (id ${row.id}): "${d.brief.title}" — ${d.brief.format}, about ${d.brief.minutes} minutes, for ${d.brief.audience}.`,
     `Where it stands: ${statusLine(row)}.`,
-    `Budget: ${b.theirs ? `theirs, ${dollars(b.ceiling)}` : `not said yet — the starter ${dollars(b.ceiling)} covers the character sheets and the first minute`}; spent ${dollars(b.spent)}; left ${dollars(b.left)}; the rest would cost about ${dollars(restCost(row))}.`,
+    `Budget: ${b.theirs ? `theirs, ${dollars(b.ceiling)}` : `not said yet — the starter ${dollars(b.ceiling)} covers ${starterWork}`}; spent ${dollars(b.spent)}; left ${dollars(b.left)}; the rest would cost about ${dollars(restCost(row))}.`,
     cast ? `Cast: ${cast}.` : "",
     d.scenes.length ? `Scenes: ${d.scenes.map((s) => `${s.n}. ${s.title} (${s.state})`).join("; ")}.` : "",
     open.length ? `Questions still open (each has a guess BeeZilla is going with):\n${open.join("\n")}` : "",
@@ -412,8 +465,14 @@ export function bookContextBlock(row: BookRow): string {
 
 // ── Notes from the person ─────────────────────────────────────────────────────────────────────
 
-const STOP_WORDS = /^\s*(?:stop|pause|hold on|wait|cancel)(?:\s+(?:it|the (?:video ?book|book|video)|making it|for now))?\s*[.!]*\s*$/i;
+const STOP_WORDS = /^\s*(?:please\s+)?(?:stop|pause|hold on|wait|cancel)(?:\s+(?:it|the (?:video ?book|book|video)|making it|for now))?(?:\s+please)?\s*[.!]*\s*$/i;
 const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)\b/i;
+const GO_ONLY = /^\s*(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:with\s+)?(?:it|the (?:video ?book|book|video)))?(?:\s+please)?\s*[.!]*\s*$/i;
+const AMOUNT_ONLY = /\$\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*k\b)?|\busd\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|usd)\b|\b(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[ -]+){1,4}(?:dollars?|bucks)\b|\b\d[\d,]*(?:\.\d{1,2})?\b/gi;
+function budgetOnly(words: string): boolean {
+  const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim();
+  return /^(?:please\s+)?(?:(?:let's\s+)?(?:use|spend|add|set|increase|raise|top\s*up)(?:\s+(?:the\s+)?budget)?(?:\s+(?:to|by|up to|at most))?\s+|(?:my\s+|the\s+)?budget(?:\s+(?:is|of))?\s+|(?:up to|at most|max(?:imum)?)\s+|another\s+)?#(?:\s+(?:more|extra|on top|tops|max(?:imum)?|budget|or less|at most))?(?:\s+(?:for|on)\s+(?:it|this|(?:the|this)\s+(?:video ?book|audio ?book|book|video)))?(?:\s+please)?[.!]*$/.test(normalized);
+}
 
 /** Bare control turns stand alone; a budget on a new maker request is not a book instruction. */
 export function isBookControl(words: string): boolean {
@@ -448,13 +507,16 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
     }
   } else {
     const trimmed = words.trim();
-    if (trimmed && !isBookControl(trimmed) && !(said != null && trimmed.replace(/[$\d.,\s]|dollars?|bucks|usd|budget|spend|up to|at most|max(?:imum)?/gi, "").length < 3)) {
+    const explicitResume = GO_ONLY.test(trimmed);
+    if (trimmed && !isBookControl(trimmed) && !explicitResume && !(said != null && budgetOnly(trimmed))) {
       row.data.inbox.push({ at: new Date().toISOString(), words: trimmed.slice(0, 2000) });
       out.queued = true;
     }
     const wantsGo = GO_WORDS.test(words) || said != null || out.queued;
     // A change to a finished book makes it again where it changed (only what changed is remade).
-    if (wantsGo && (row.status === "stopped" || row.status === "held" || row.status === "failed" || (row.status === "done" && out.queued))) {
+    const exhausted = (row.data.providerFailure?.count ?? 0) >= PROVIDER_FAILURE_LIMIT;
+    if (wantsGo && (!exhausted || explicitResume) && (row.status === "stopped" || row.status === "held" || row.status === "failed" || (row.status === "done" && out.queued))) {
+      if (explicitResume) delete row.data.providerFailure;
       row.status = "running";
       row.held_for = null;
       row.resume_at = null;
@@ -538,9 +600,56 @@ export function resumeOnce(): void {
   void getSql().then((sql) => resumeBooks(sql)).catch(() => { firstResume = false; });
 }
 
+type ProviderMaker = NonNullable<BookData["providerFailure"]>["maker"];
+
+function makerWords(maker?: ProviderMaker): string {
+  switch (maker) {
+    case "writing": return "the writing model";
+    case "pictures": return "the picture maker";
+    case "voice": return "the voice maker";
+    case "music": return "the music maker";
+    default: return "a maker";
+  }
+}
 class Hold extends Error {
-  constructor(public why: HeldFor, public resumeInMs = 0, message = "") {
+  constructor(public why: HeldFor, public resumeInMs = 0, message = "", public maker?: ProviderMaker) {
     super(message || why);
+  }
+}
+
+function providerHold(maker: ProviderMaker): Hold {
+  return new Hold("provider", PROVIDER_RETRY_MS, `${makerWords(maker)} isn't answering`, maker);
+}
+
+function applyHold(row: BookRow, hold: Hold, now = Date.now()): void {
+  if (hold.why === "provider" && hold.maker) {
+    const previous = row.data.providerFailure;
+    const count = previous?.stage === row.stage && previous.maker === hold.maker ? previous.count + 1 : 1;
+    row.data.providerFailure = { stage: row.stage, maker: hold.maker, count };
+    if (count >= PROVIDER_FAILURE_LIMIT) {
+      row.status = "failed";
+      row.held_for = null;
+      row.resume_at = null;
+      row.error = `${makerWords(hold.maker)} didn't work after 6 tries over about half an hour; say keep going to try again`;
+      log(row.data, row.error);
+      return;
+    }
+  }
+  row.status = "held";
+  row.held_for = hold.why;
+  row.resume_at = hold.resumeInMs > 0 ? new Date(now + hold.resumeInMs).toISOString() : null;
+  if (hold.message && hold.message !== hold.why) log(row.data, hold.message);
+}
+
+async function attemptStep(sql: Sql, row: BookRow, step = oneStep): Promise<boolean> {
+  try {
+    const drawn = await step(sql, row);
+    delete row.data.providerFailure;
+    return drawn;
+  } catch (e) {
+    if (!(e instanceof Hold)) throw e;
+    applyHold(row, e);
+    return true;
   }
 }
 
@@ -557,20 +666,13 @@ async function runBook(id: string): Promise<void> {
       row = { ...fresh };
       let drawn = false;
       try {
-        drawn = await oneStep(sql, row);
+        drawn = await attemptStep(sql, row);
       } catch (e) {
-        if (e instanceof Hold) {
-          row.status = "held";
-          row.held_for = e.why;
-          row.resume_at = e.resumeInMs > 0 ? new Date(Date.now() + e.resumeInMs).toISOString() : null;
-          if (e.message && e.message !== e.why) log(row.data, e.message);
-        } else {
-          const msg = e instanceof Error ? e.message : String(e);
-          console.error("[video-book] step failed:", id, row.stage, msg);
-          row.status = "failed";
-          row.error = msg.slice(0, 300);
-          log(row.data, `Stopped by a problem at ${row.stage}: ${msg.slice(0, 200)}`);
-        }
+        const msg = e instanceof Error ? e.message : String(e);
+        console.error("[video-book] step failed:", id, row.stage, msg);
+        row.status = "failed";
+        row.error = msg.slice(0, 300);
+        log(row.data, `Stopped by a problem at ${row.stage}: ${msg.slice(0, 200)}`);
         drawn = true;
       }
       await mergeAndSave(sql, row);
@@ -608,6 +710,7 @@ async function mergeAndSave(sql: Sql, row: BookRow): Promise<void> {
 async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   const d = row.data;
   if (d.inbox.length) {
+    row.stage = "notes";
     await foldInbox(row);
     return true;
   }
@@ -684,7 +787,7 @@ async function thinkOnce(row: BookRow, system: string, user: string, maxTokens: 
     text = await chatCompletion([{ role: "system", content: system }, { role: "user", content: user }], { maxTokens, temperature: 0.6, timeoutMs: 120_000 });
   } catch (e) {
     await recordUsage({ userId: row.user_id, scope: "inference", units: 0, ms: Date.now() - started, status: "failed", code: "vb_plan" });
-    throw new Hold("provider", 5 * 60_000, `The writing model didn't answer (${e instanceof Error ? e.message.slice(0, 120) : "error"}); trying again in a few minutes.`);
+    throw providerHold("writing");
   }
   await recordUsage({ userId: row.user_id, scope: "inference", units: 1, ms: Date.now() - started, status: "ok" });
   row.data.spend.planningCalls++;
@@ -715,10 +818,15 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
     const ed = parseData(e.data);
     return (ed.cast ?? []).filter((c) => c.sheet || c.voice).map((c) => `${c.name} (${c.kind}${c.voice ? `, voice ${c.voice}` : ""}) from "${e.title}": ${c.look.slice(0, 160)}`);
   }).slice(0, 12);
-  const source = d.brief.source.kind === "text" && d.brief.source.name ? await fetchSourceText(d.brief.source.name) : null;
+  const source = d.brief.source.kind === "text" && d.brief.source.name
+    ? d.sourceText && d.brief.source.url && d.brief.source.edition
+      ? { name: d.brief.source.name, text: d.sourceText, url: d.brief.source.url, edition: d.brief.source.edition }
+      : await fetchSourceText(d.brief.source.name)
+    : null;
   if (source) {
     d.brief.source = { kind: "text", name: source.name, url: source.url, edition: source.edition };
-    d.brief.minutes = clampMinutes(source.text.split(/\s+/).length / 150);
+    d.sourceText = source.text;
+    d.brief.minutes = fixedTextSeconds(source.text) / 60;
     log(d, `Reading ${source.name} word for word (${source.edition}).`);
   }
   const notes = await currentTechniques(sql);
@@ -733,6 +841,7 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
     `The person's words: "${d.brief.idea}"`,
     `Voice capacity after reserving the narrator: ${caps.total} unique character voices, with ${caps.male} male-only, ${caps.female} female-only and ${caps.any} shared neutral. Neutral voices can be used only once across all groups. Multiple voices for a speaking group consume that same inventory. Make only the most important characters speak; keep other people, objects and places visual-only, and have the narrator read their words. Never plan more speaking characters than this inventory.`,
     `Quick read of it: title "${d.brief.title}", for ${d.brief.audience}, look: ${d.pillars.look}, about ${d.brief.minutes} minutes, format ${d.brief.format}.`,
+    d.questions.length ? `Decisions already being used unless the person changes them:\n${d.questions.map((q) => `- ${q.ask} → ${questionDefault(q)}`).join("\n")}` : "",
     d.pillars.rules.length ? `Rules already noted: ${d.pillars.rules.join(" ")}` : "",
     kit && kit.colors.length ? `Their brand kit: colours ${kit.colors.join(", ")}${kit.headingFont ? `, fonts ${kit.headingFont}/${kit.bodyFont ?? ""}` : ""}${kit.voice ? `, voice "${kit.voice}"` : ""}. Let everything absorb it.` : "They have no brand kit; take the colours and feel from the subject and its audience.",
     earlierCast.length ? `Characters from their earlier video books (reuse when the same character appears):\n${earlierCast.join("\n")}` : "",
@@ -754,7 +863,7 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
   const voices = enforceBookVoiceCapacity(plan.cast, plan.scenes, availableVoices, plan.narratorVoice ? { ...preferred, [NARRATOR]: plan.narratorVoice } : preferred);
   if (voices.demoted.length) log(d, `No distinct cast voice available for ${voices.demoted.join(", ")}; they stay visible and the narrator reads their lines.`);
   if (voices.shortGroups.length) log(d, `Not enough exclusive voices to make these groups an ensemble: ${voices.shortGroups.join(", ")}.`);
-  const keepQuestions = d.questions.length ? d.questions : plan.questions;
+  const keepQuestions = d.questions; // Do not add new questions behind the first reply.
   Object.assign(d, {
     brief: plan.brief,
     pillars: { ...plan.pillars, rules: [...new Set([...d.pillars.rules, ...plan.pillars.rules])].slice(0, 10) },
@@ -762,6 +871,7 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
     scenes: plan.scenes,
     questions: keepQuestions,
   });
+  applyQuestionDefaults(d);
   d.narratorVoice = voices.narrator;
   if (d.brief.format !== "audiobook" && !artConfigured()) d.brief.format = "audiobook";
   if (d.research.searches === 0 && Array.isArray(j?.research)) d.queries = (j!.research as unknown[]).map((q) => String(q).slice(0, 200)).filter(Boolean).slice(0, 8);
@@ -799,12 +909,12 @@ function preferredVoices(earlier: BookData[]): Record<string, string> {
  * Scripture from the World English Bible (bible-api.com, public domain), one chapter or a range of
  * verses. Anything else is retold originally, and the book says so.
  */
-export async function fetchSourceText(name: string): Promise<{ name: string; text: string; url: string; edition: string } | null> {
+export async function fetchSourceText(name: string, timeoutMs = 12_000): Promise<{ name: string; text: string; url: string; edition: string } | null> {
   const ref = bibleRef(name);
   if (!ref) return null;
   const url = `https://bible-api.com/${encodeURIComponent(ref)}?translation=web`;
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(12_000), headers: { accept: "application/json" } });
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: "application/json" } });
     if (!res.ok) return null;
     const j = (await res.json()) as { reference?: string; verses?: Array<{ text?: string }>; text?: string };
     const text = (j.verses?.length ? j.verses.map((v) => String(v.text ?? "")).join(" ") : String(j.text ?? ""))
@@ -838,17 +948,27 @@ export function divineName(text: string): string {
 const BOOKS = ["genesis", "exodus", "leviticus", "numbers", "deuteronomy", "joshua", "judges", "ruth", "1 samuel", "2 samuel", "1 kings", "2 kings", "1 chronicles", "2 chronicles", "ezra", "nehemiah", "esther", "job", "psalms?", "proverbs", "ecclesiastes", "song of solomon", "isaiah", "jeremiah", "lamentations", "ezekiel", "daniel", "hosea", "joel", "amos", "obadiah", "jonah", "micah", "nahum", "habakkuk", "zephaniah", "haggai", "zechariah", "malachi", "matthew", "mark", "luke", "john", "acts", "romans", "1 corinthians", "2 corinthians", "galatians", "ephesians", "philippians", "colossians", "1 thessalonians", "2 thessalonians", "1 timothy", "2 timothy", "titus", "philemon", "hebrews", "james", "1 peter", "2 peter", "1 john", "2 john", "3 john", "jude", "revelation"];
 
 /** "Ezekiel 1 (World English Bible)" → "ezekiel 1"; "the book of Jonah" → "jonah 1". */
-export function bibleRef(name: string): string | null {
-  const t = String(name ?? "").toLowerCase();
+export function bibleRef(name: string, explicit = false): string | null {
+  const t = String(name ?? "").toLowerCase().replace(/\s+/g, " ");
   for (const b of BOOKS) {
-    const m = new RegExp(String.raw`\b(${b})\b\s*(?:chapter\s*)?(\d{1,3})?(?::(\d{1,3})(?:\s*-\s*(\d{1,3}))?)?`).exec(t);
-    if (m) {
+    const syntax = new RegExp(String.raw`(?<![123] )\b(${b})\b\s*(?:chapter\s*)?(\d{1,3})?(?::(\d{1,3})(?:\s*-\s*(\d{1,3}))?)?`, "g");
+    for (const m of t.matchAll(syntax)) {
+      if (explicit && !m[2] && !/\bbook of\s*$/.test(t.slice(0, m.index))) continue;
       const book = m[1]!.replace(/^psalm$/, "psalms");
       const ch = m[2] ?? "1";
       return `${book} ${ch}${m[3] ? `:${m[3]}${m[4] ? `-${m[4]}` : ""}` : ""}`;
     }
   }
   return null;
+}
+
+/** Estimate the fixed words at 150 wpm plus the same line/scene gaps used in playback. */
+function fixedTextSeconds(text: string): number {
+  const beats = passageBeats(text, []);
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  const spoken = words * 60 / 150;
+  const scenes = Math.max(1, Math.ceil(spoken / 60));
+  return Math.max(1, Math.round(spoken + LEAD_IN + Math.max(0, beats.length - scenes) * LINE_GAP + (scenes - 1) * SCENE_GAP));
 }
 
 // ── Research ──────────────────────────────────────────────────────────────────────────────────
@@ -1038,7 +1158,6 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     if (verdict.code === "plan_required") throw new Hold("quota", 0, "Pictures aren't part of this plan, so the book can only be an audiobook here.");
     throw new Hold("quota", 45 * 60_000, `Today's pictures are used up (${verdict.used ?? "?"} of ${verdict.limit ?? "?"}); I'll carry on when the limit resets.`);
   }
-  let last = "";
   for (let attempt = 0; attempt < PICTURE_TRIES; attempt++) {
     const started = Date.now();
     const made = await generateImage(prompt, { referenceImages: refs, aspect: "16:9", size: "2K" });
@@ -1047,10 +1166,9 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
       row.data.spend.pictures++;
       return toJpeg(made.bytes, made.contentType ?? "image/png");
     }
-    last = made.error ?? made.code ?? "no picture";
-    if (made.code === "not_configured") break;
+    if (made.code === "not_configured") throw new Error("the picture maker is not configured");
   }
-  throw new Error(`the picture maker didn't make it (${last.slice(0, 160)})`);
+  throw providerHold("pictures");
 }
 
 async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
@@ -1276,7 +1394,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
         await mergeAndSave(sql, row);   // kept and counted before anything else can fail
       } catch (e) {
         if (e instanceof Hold) throw e;
-        throw new Hold("provider", 5 * 60_000, `The voice didn't come out for scene ${sc.n} (${e instanceof Error ? e.message.slice(0, 120) : "error"}); trying again in a few minutes.`);
+        throw providerHold("voice");
       }
       return false;
     }
@@ -1359,7 +1477,9 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   const made = await gatedMusic(row.user_id, prompt, seconds * 1000, { instrumental: true });
   if (!made.ok || !made.bytes) {
     if (made.code === "quota_exhausted") log(d, `Scene ${sc.n} has no music: today's music is used up.`);
-    else log(d, `Scene ${sc.n} has no music (${String(made.error ?? made.code ?? "error").slice(0, 120)}).`);
+    else if (["not_configured", "paid_plan_required", "missing_permission", "plan_required"].includes(made.code ?? "")) {
+      log(d, `Scene ${sc.n} has no music: the music maker is unavailable on this plan.`);
+    } else throw providerHold("music");
     return;
   }
   const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - music.mp3`, made.contentType ?? "audio/mpeg");
@@ -1716,4 +1836,4 @@ export async function bookSummary(sql: Sql, row: BookRow) {
 }
 
 export type { FormatEstimate };
-export const __test = { foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };
+export const __test = { applyHold, attemptStep, providerHold, budgetOnly, fixedTextSeconds, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };

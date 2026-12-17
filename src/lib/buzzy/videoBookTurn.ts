@@ -128,14 +128,22 @@ export async function bookTurnKind(opts: { userId: string; sessionId: string | n
 export interface BookTurnResult {
   /** Added to the reply's instructions. */
   note: string;
+  /** System-computed figures, separate from instructions or user/model text. */
+  quoteEvidence?: string;
   videoBook?: { id: string; title: string; status: string; started: boolean };
   refusal?: { code: string; error: string };
   /** Budget answers to tap under the reply. */
   choice?: { kind: "question"; options: ChoiceOption[]; note?: string };
 }
 
-function estimatesLine(estimates: FormatEstimate[], minutes: number): string {
-  return estimates.map((e) => `${e.label} (${e.what}): about ${dollars(e.dollars)} for ${minutes} minutes`).join("; ");
+function estimatesLine(estimates: FormatEstimate[], length: string): string {
+  return estimates.map((e) => `${e.label} (${e.what}): about ${dollars(e.dollars)} for ${length}`).join("; ");
+}
+
+function wholeLength(minutes: number, fixedSeconds: number | null): string {
+  if (fixedSeconds == null) return `${minutes} minutes`;
+  const whole = Math.floor(fixedSeconds / 60), rest = fixedSeconds % 60;
+  return [whole ? `${whole} minute${whole === 1 ? "" : "s"}` : "", rest ? `${rest} second${rest === 1 ? "" : "s"}` : ""].filter(Boolean).join(" ");
 }
 
 export async function runBookTurn(opts: {
@@ -167,35 +175,40 @@ export async function runBookTurn(opts: {
     const started = await startVideoBook({ userId: opts.userId, sessionId: opts.sessionId, words: opts.message, ask: t.ask, brief });
     const chosen = started.estimates.find((e) => e.format === started.format)!;
     const chosenCost = chosen.dollars;
-    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Video book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${started.minutes} min — the storyboard is going up on the Idea Board` });
-    const questions = brief.questions.map((q, i) => `${i + 1}. ${q.ask}${q.why ? ` (${q.why})` : ""}${q.options.length ? ` [answers: ${q.options.join(" / ")}]` : ""}`).join("\n");
+    const length = wholeLength(started.minutes, started.fixedSeconds);
+    const audioOnly = started.format === "audiobook";
+    const estimates = estimatesLine(audioOnly ? [chosen] : started.estimates, length);
+    const starterWork = audioOnly ? "the first scene so they have something to listen to" : "the character sheets and the first scene so they have something to watch";
+    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Video book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${length} — the storyboard is going up on the Idea Board` });
+    const questions = started.questions.map((q, i) => `${i + 1}. ${q.ask}${q.why ? ` (${q.why})` : ""}${q.options.length ? ` [answers: ${q.options.join(" / ")}]` : ""}`).join("\n");
     const money = started.budget != null
-      ? `Their budget, in their own words: ${dollars(started.budget)} — the book is sized to fit it (${started.minutes} minutes); it stops at that amount.`
+      ? `Their budget, in their own words: ${dollars(started.budget)} — ${started.fixedSeconds == null ? `the book is sized to fit it (${length})` : `the full fixed text takes about ${length} and would cost about ${dollars(chosenCost)}`}; it stops at that amount.`
       : started.starter > 0
-        ? `They haven't said a budget. The starter ${dollars(started.starter)} covers the character sheets and the first scene so they have something to watch; after that it waits for their amount. The whole ${started.minutes}-minute ${chosen.label.toLowerCase()} would cost about ${dollars(chosenCost)}.`
-        : `They haven't said a budget, and this deployment makes nothing before one: the plan waits for their amount. The whole ${started.minutes}-minute ${chosen.label.toLowerCase()} would cost about ${dollars(chosenCost)}.`;
+        ? `They haven't said a budget. The starter ${dollars(started.starter)} covers ${starterWork}; after that it waits for their amount. The whole ${chosen.label.toLowerCase()} of about ${length} would cost about ${dollars(chosenCost)}.`
+        : `They haven't said a budget, and this deployment makes nothing before one: the plan waits for their amount. The whole ${chosen.label.toLowerCase()} of about ${length} would cost about ${dollars(chosenCost)}.`;
     const note = [
-      skill,
-      "",
-      `A VIDEO BOOK WAS STARTED THIS TURN (id ${started.id}): "${brief.title}". It runs on its own from here; the storyboard (pillars, character sheets, Scene 1, Scene 2 …, joined with lines) is going up on their Idea Board, and the first scene will be ready to watch in a few minutes on the board's player card and at /buzzy/video-book?id=${started.id}.`,
-      `Chosen: ${chosen.label}, about ${started.minutes} minutes${started.pictures ? "" : " (pictures aren't part of their plan, so it's an audiobook — voices and music)"}.`,
-      `What each way would cost (BeeZilla's own estimate at today's prices): ${estimatesLine(started.estimates, started.minutes)}.`,
-      started.canMove ? "" : "Moving video inside a book (the full movie, or moving moments) isn't switched on yet: mention the movie's cost so they know, recommend the video book, and say plainly the movie can't be made here yet if they ask for it.",
+      audioOnly
+        ? `AN AUDIOBOOK WAS STARTED THIS TURN (id ${started.id}): "${brief.title}". It runs on its own; the first scene will be ready to listen to on the board’s player card and at /buzzy/video-book?id=${started.id}.`
+        : `${skill}\n\nA VIDEO BOOK WAS STARTED THIS TURN (id ${started.id}): "${brief.title}". It runs on its own from here; the storyboard (pillars, character sheets, Scene 1, Scene 2 …, joined with lines) is going up on their Idea Board, and the first scene will be ready to watch in a few minutes on the board's player card and at /buzzy/video-book?id=${started.id}.`,
+      `Chosen: ${chosen.label}, about ${length}${started.pictures || t.ask.wants === "audiobook" ? "" : " (pictures aren't part of their plan, so it's an audiobook — voices and music)"}.`,
+      `BeeZilla's estimate at today's prices: ${estimates}.`,
+      audioOnly || started.canMove ? "" : "Moving video inside a book (the full movie, or moving moments) isn't switched on yet: mention the movie's cost so they know, recommend the video book, and say plainly the movie can't be made here yet if they ask for it.",
       money,
+      started.fixedSeconds == null ? "" : "This is a fixed scripture text: do not ask how long it should be.",
       questions ? `Ask these (at most four), each with the guess you're going with, and say you're going ahead anyway:\n${questions}` : "",
-      "Write the reply as section 2 of the video-book skill says: short, warm, plain; never claim anything is made yet.",
+      "Write a short, warm, plain reply; never claim anything is made yet.",
     ].filter(Boolean).join("\n");
     let choice: BookTurnResult["choice"];
     if (started.budget == null) {
       const amounts = budgetChoices(chosenCost, started.suggested);
       choice = {
         kind: "question",
-        options: amounts.map((a) => ({ label: dollars(a), send: `Spend up to ${dollars(a)} on the video book.`, value: "amount" as const, suggested: a === started.suggested || undefined })),
-        note: started.starter > 0 ? "I'm making the sheets and the first scene meanwhile." : "Nothing is made until you pick an amount.",
+        options: amounts.map((a) => ({ label: dollars(a), send: `Spend up to ${dollars(a)} on the ${audioOnly ? "audiobook" : "video book"}.`, value: "amount" as const, suggested: a === started.suggested || undefined })),
+        note: started.starter > 0 ? (audioOnly ? "I'm making the first scene meanwhile." : "I'm making the sheets and the first scene meanwhile.") : "Nothing is made until you pick an amount.",
       };
       if (!choice.options.some((o) => o.suggested)) choice.options[1 < choice.options.length ? 1 : 0]!.suggested = true;
     }
-    return { note, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice };
+    return { note, quoteEvidence: `${estimates}\n${money}`, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice };
   }
   // A note for the book this conversation is making.
   const sql = await getSql();

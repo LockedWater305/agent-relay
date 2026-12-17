@@ -173,10 +173,11 @@ export function round2(n: number): number {
 
 /** What each way of making it would cost, for a book this long with this many recurring characters. */
 export function estimateFormats(
-  spec: { minutes: number; characters?: number; objects?: number },
+  spec: { minutes: number; characters?: number; objects?: number; fixedLength?: boolean },
   prices: PriceTable = priceTable(),
 ): FormatEstimate[] {
-  const minutes = clampMinutes(spec.minutes);
+  const minutes = spec.fixedLength && Number.isFinite(spec.minutes) && spec.minutes > 0
+    ? spec.minutes : clampMinutes(spec.minutes);
   const seconds = minutes * 60;
   const shots = Math.ceil(seconds / SECONDS_PER_PICTURE);
   const sheets = Math.min(14, Math.max(1, Math.round(spec.characters ?? 3)) + Math.max(0, Math.round(spec.objects ?? 1)));
@@ -494,6 +495,10 @@ export interface BookData {
   researched?: boolean;
   /** The deeper research once the person's own budget is there (sized by it, up to a thousand searches). */
   deepResearched?: boolean;
+  /** A public-domain passage already fetched before the first quote. */
+  sourceText?: string;
+  /** Persisted across worker retries/restarts; absent on older rows. */
+  providerFailure?: { stage: string; maker: "writing" | "pictures" | "voice" | "music"; count: number };
 }
 
 export const NARRATOR = "narrator";

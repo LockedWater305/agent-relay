@@ -3441,7 +3441,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // results the prompt tells the model to cite), and each tool result as it lands.
   // The reply guard treats a link as earned only if it appeared here or in the
   // owner's own words; the results themselves are gone by the time it settles.
-  const turnEvidenceText: string[] = [];
+  const turnEvidenceText: string[] = bookResult?.quoteEvidence ? [bookResult.quoteEvidence] : [];
   // H-10 (room 15720): the calculator's results for this turn. The consistency
   // guard (replyGuards.ts) pins the reply's stated figures to these — a reply
   // that misquotes a total the calculator computed ($43,000 for $43,200) is

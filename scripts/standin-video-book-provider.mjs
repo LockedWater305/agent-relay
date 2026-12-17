@@ -128,6 +128,14 @@ function chatAnswer(body) {
   const msgs = Array.isArray(body.messages) ? body.messages : [];
   const sys = msgs.filter((m) => m.role === "system").map(textOf).join("\n");
   const user = msgs.filter((m) => m.role === "user").map(textOf).join("\n");
+  if (/You size up a request for a video book/.test(sys) && /audiobook of Ruth chapter 1/i.test(user)) {
+    return { kind: "quick", text: JSON.stringify({ ...QUICK, wants: "movie", questions: [
+      { ask: "Narrator only or separate voices for each speaking character?", guess: "narrator only", options: ["Narrator only", "Different voices"] },
+      { ask: "Do you prefer audiobook or video?", guess: "video", options: ["Audiobook", "Video"] },
+      { ask: "How long should it be?", guess: "six minutes", options: ["Six minutes"] },
+      { ask: "What music should accompany it?", guess: "quiet acoustic harp", options: ["Quiet acoustic harp", "Gentle flute"] },
+    ] }) };
+  }
   if (/You size up a request for a video book/.test(sys)) return { kind: "quick", text: JSON.stringify(QUICK) };
   if (/You plan a video book for BeeZilla/.test(sys)) return { kind: "plan", text: JSON.stringify(PLAN) };
   if (/You write one scene of a video book/.test(sys)) {
