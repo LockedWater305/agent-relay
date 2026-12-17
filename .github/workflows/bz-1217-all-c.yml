@@ -20,21 +20,21 @@ jobs:
       - id: deps
         run: npm ci --no-audit --no-fund
       - run: npm run pretypecheck
-      - name: npx --no-install tsx scripts/test-video-book.ts
+      - name: npx --yes tsx@4.23.16 scripts/test-video-book.ts
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: npx --no-install tsx scripts/test-video-book.ts
-      - name: npx --no-install tsx scripts/test-vb5-book-progress-plan.ts
+        run: npx --yes tsx@4.23.16 scripts/test-video-book.ts
+      - name: npx --yes tsx@4.23.16 scripts/test-vb5-book-progress-plan.ts
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: npx --no-install tsx scripts/test-vb5-book-progress-plan.ts
-      - name: npx --no-install tsx scripts/test-delivery-claims.ts
+        run: npx --yes tsx@4.23.16 scripts/test-vb5-book-progress-plan.ts
+      - name: npx --yes tsx@4.23.16 scripts/test-delivery-claims.ts
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: npx --no-install tsx scripts/test-delivery-claims.ts
-      - name: npx --no-install tsx scripts/test-image-turn.ts
+        run: npx --yes tsx@4.23.16 scripts/test-delivery-claims.ts
+      - name: npx --yes tsx@4.23.16 scripts/test-image-turn.ts
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: npx --no-install tsx scripts/test-image-turn.ts
-      - name: npx --no-install tsx scripts/test-animate.ts
+        run: npx --yes tsx@4.23.16 scripts/test-image-turn.ts
+      - name: npx --yes tsx@4.23.16 scripts/test-animate.ts
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
-        run: npx --no-install tsx scripts/test-animate.ts
+        run: npx --yes tsx@4.23.16 scripts/test-animate.ts
       - name: node --test scripts/test-video-book-board-watch.mjs scripts/test-vb3-page-placement.mjs
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: node --test scripts/test-video-book-board-watch.mjs scripts/test-vb3-page-placement.mjs
