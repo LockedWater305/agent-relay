@@ -55,6 +55,8 @@ import {
   type FormatEstimate, type Pillars,
 } from "./videoBook";
 
+import { originalSpeakerIds, quoteRemaining, validOriginalDialogue } from "./videoBookRefit";
+
 // ── The row ───────────────────────────────────────────────────────────────────────────────────
 
 export type BookStatus = "running" | "held" | "stopped" | "done" | "failed";
@@ -429,17 +431,18 @@ function stageWords(stage: string, d: BookData): string {
 
 /** What the rest of the book would cost from here (pictures, voices and music not yet made). */
 export function restCost(row: BookRow): number {
-  const d = row.data;
-  const prices = priceTable();
-  let pics = d.cast.filter((c) => !c.sheet && d.brief.format !== "audiobook").length;
-  let secs = 0;
-  for (const s of d.scenes) {
-    if (s.state === "done") continue;
-    const est = s.beats.length ? s.beats.reduce((t, b) => t + beatSeconds(b), 0) : (d.brief.minutes * 60) / Math.max(1, d.scenes.length);
-    secs += est;
-    if (d.brief.format !== "audiobook") pics += s.shots.length ? s.shots.filter((x) => !x.picture).length : Math.ceil(est / 7);
+  return quoteRemaining(row.data, Infinity, priceTable()).fullRemaining;
+}
+
+/** Quote the same proposed fit to the chat and to the durable job, without making a provider call. */
+export function continuationBudgetNote(row: BookRow): string {
+  const budget = budgetOf(row);
+  const fit = quoteRemaining(row.data, budget.left, priceTable());
+  if (fit.scenes !== row.data.scenes) {
+    return `${dollars(budget.ceiling)} is estimated to make a ${fit.minutes}-minute book with its ending; the full ${fit.fullMinutes} minutes would cost about ${dollars(budget.spent + fit.fullRemaining)} total. Say if you want the longer version instead. Actual costs can vary; the book does not authorize another paid step beyond the cap.`;
   }
-  return round2(pics * (prices.picture + prices.look) + (secs / 60) * (prices.voicePerMinute + prices.musicPerMinute + prices.planningPerMinute));
+  if (!fit.fits) return `The rest is estimated at ${dollars(fit.fullRemaining)} (${dollars(budget.spent)} already committed). No complete version is estimated to fit this amount without changing material that is already set. Waiting before more paid work.`;
+  return `About ${dollars(fit.remaining)} left to finish, plus ${dollars(budget.spent)} already committed, within the ${dollars(budget.ceiling)} ceiling.`;
 }
 
 /** The book, as the chat model is told about it on a turn in its conversation. */
@@ -725,6 +728,20 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     d.researched = true;
     return false;
   }
+  const firstDone = d.scenes.some((s) => s.state === "done");
+  if (firstDone && row.budget_cents != null && d.scenes.some((s) => s.state !== "done")) {
+    const b = budgetOf(row);
+    const fit = quoteRemaining(d, b.left, priceTable());
+    if (fit.scenes !== d.scenes) {
+      log(d, continuationBudgetNote(row));
+      d.brief.minutes = fit.minutes;
+      d.scenes = fit.scenes;
+      // At a tighter budget the story takes priority over optional further research.
+      d.deepResearched = true;
+      return true;
+    }
+    if (!fit.fits) throw new Hold("budget", 0, continuationBudgetNote(row));
+  }
   const scene = d.scenes.find((s) => s.state !== "done");
   if (d.brief.format !== "audiobook") {
     // Every sheet is made before the first scene it is in (owner: "Generate the character sheets before
@@ -743,16 +760,19 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
   if (scene) {
     // After the first scene, nothing more is made on the starter amount alone: the person's own
     // budget is needed for the rest (the first minute is there to watch meanwhile).
-    const firstDone = d.scenes.some((s) => s.state === "done");
     if (firstDone && row.budget_cents == null && !scene.afterVoiceEdit) {
       throw new Hold("budget", 0, `The first scene is ready to watch. The rest would cost about ${dollars(restCost(row))} — waiting for the person's budget.`);
     }
-    // Their own budget is there now: the deep round of research, sized by it, before the rest is written.
+    // Deep research is optional: preserve the full ending estimate plus already committed work.
     if (firstDone && !d.deepResearched && scene.state === "planned") {
-      row.stage = "research";
       d.deepResearched = true;
-      await deepResearch(sql, row);
-      return true;
+      const spare = Math.max(0, budgetOf(row).left - restCost(row));
+      if (spare >= budgetOf(row).left * 0.2 + priceTable().planningPerMinute * 20) {
+        row.stage = "research";
+        await deepResearch(sql, row);
+        return true;
+      }
+      log(d, "No deeper research: keeping the remaining budget for the ending.");
     }
     return sceneStep(sql, row, scene);
   }
@@ -783,6 +803,7 @@ async function thinkOnce(row: BookRow, system: string, user: string, maxTokens: 
   if (!verdict.ok) throw new Hold("quota", 30 * 60_000, "The day's AI use is used up; carrying on when it resets.");
   const started = Date.now();
   let text = "";
+  row.data.spend.planningCalls++;
   try {
     text = await chatCompletion([{ role: "system", content: system }, { role: "user", content: user }], { maxTokens, temperature: 0.6, timeoutMs: 120_000 });
   } catch (e) {
@@ -790,7 +811,6 @@ async function thinkOnce(row: BookRow, system: string, user: string, maxTokens: 
     throw providerHold("writing");
   }
   await recordUsage({ userId: row.user_id, scope: "inference", units: 1, ms: Date.now() - started, status: "ok" });
-  row.data.spend.planningCalls++;
   return firstJson(text);
 }
 
@@ -1011,6 +1031,7 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
   for (const q of queries) {
     if (!canSpend(budgetOf(row), prices.search + prices.planningPerMinute)) break;   // keep enough for the notes call
     const r = await webSearch(q, { count: 5 });
+    if (r.ok || !/not configured/.test(r.error ?? "")) d.spend.searches++;
     if (!r.ok) {
       if (/not configured/.test(r.error ?? "")) break;
       continue;
@@ -1022,7 +1043,6 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
     for (const h of r.results.slice(0, 2)) sources.push(h.url);
   }
   allowed -= ran;
-  d.spend.searches += ran;
   d.research.searches += ran;
   if (snippets.length) {
     const j = await think(row, `You turn search results into notes for making one video book accurate. Reply with ONLY JSON: {"notes": ["one line each: a fact to get right, a detail of the period's clothing, buildings or objects, a pronunciation; at most 10"]}`,
@@ -1056,7 +1076,9 @@ async function deepResearch(sql: Sql, row: BookRow): Promise<void> {
   const b = budgetOf(row);
   const want = Math.max(0, Math.min(MAX_SEARCHES, Math.floor((b.left * 0.2) / Math.max(0.0001, prices.search))));
   if (want < 4) { log(d, "No deeper research: the budget left is better spent on pictures and voices."); return; }
+  if (!canSpend(budgetOf(row), prices.search)) return;
   const probe = await webSearch(`${d.brief.title} history`, { count: 1 });
+  if (probe.ok || !/not configured/.test(probe.error ?? "")) d.spend.searches++;
   if (!probe.ok && /not configured/.test(probe.error ?? "")) { log(d, "No web search here, so no deeper research; going on what I know."); return; }
   const queries: string[] = [];
   const asked = Math.min(17, Math.ceil(want / 60));
@@ -1074,9 +1096,9 @@ async function deepResearch(sql: Sql, row: BookRow): Promise<void> {
     if (!canSpend(budgetOf(row), prices.search * 4 + prices.planningPerMinute)) break;
     const batch = await Promise.all(queries.slice(i, i + 4).map((q) => webSearch(q, { count: 3 })));
     for (const r of batch) {
+      if (r.ok || !/not configured/.test(r.error ?? "")) d.spend.searches++;
       if (!r.ok) continue;
       ran++;
-      d.spend.searches++;
       for (const h of r.results.slice(0, 2)) { snippets.push(`${h.title}: ${h.snippet} (${h.url})`); sources.push(h.url); }
     }
   }
@@ -1159,11 +1181,12 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     throw new Hold("quota", 45 * 60_000, `Today's pictures are used up (${verdict.used ?? "?"} of ${verdict.limit ?? "?"}); I'll carry on when the limit resets.`);
   }
   for (let attempt = 0; attempt < PICTURE_TRIES; attempt++) {
+    if (!canSpend(budgetOf(row), prices.picture)) throw new Hold("budget", 0, continuationBudgetNote(row));
+    row.data.spend.pictures++;
     const started = Date.now();
     const made = await generateImage(prompt, { referenceImages: refs, aspect: "16:9", size: "2K" });
     await recordUsage({ userId: row.user_id, scope: "image", units: made.ok ? 1 : 0, ms: made.ms ?? Date.now() - started, status: made.ok ? "ok" : "failed", code: made.ok ? null : made.code ?? "failed", model: imageModel() });
     if (made.ok && made.bytes) {
-      row.data.spend.pictures++;
       return toJpeg(made.bytes, made.contentType ?? "image/png");
     }
     if (made.code === "not_configured") throw new Error("the picture maker is not configured");
@@ -1191,12 +1214,12 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
 async function findFocus(sql: Sql, row: BookRow, assetId: number, what: string): Promise<{ x: number; y: number; w: number; h: number } | null> {
   const prices = priceTable();
   if (!canSpend(budgetOf(row), prices.look)) return null;
+  row.data.spend.looks++;
   try {
     const look = await lookAtPicture(sql, row.user_id, { id: assetId, why: "made here" }, {
       question: `Where is ${what || "the main subject's face"} in this picture? If there is a person, give the box around their face and head (hair to chin). Answer with ONLY JSON: {"x": centre from left 0-1, "y": centre from top 0-1, "w": width 0-1, "h": height 0-1}.`,
       timeoutMs: 20_000,
     });
-    row.data.spend.looks++;
     if ("answer" in look && look.answer) return cleanFocus(firstJson(look.answer));
   } catch {
     /* the camera falls back to the upper middle */
@@ -1262,6 +1285,15 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
     let got: Buffer[] = [];
     let said = "";
     for (let attempt = 0; attempt < VOICE_TRIES; attempt++) {
+      const prices = priceTable();
+      const projectedSeconds = Math.max(1.2, part.trim().split(/\s+/).length * 0.4);
+      if (!canSpend(budgetOf(row), projectedSeconds / 60 * prices.voicePerMinute)) {
+        throw new Hold("budget", 0, continuationBudgetNote(row));
+      }
+      const secondsLeft = prices.voicePerMinute > 0 ? budgetOf(row).left / prices.voicePerMinute * 60 : Infinity;
+      const limit = Math.floor(secondsLeft * 24_000) * 2;
+      const cap = new AbortController();
+      let bytes = 0;
       got = [];
       const r = await voiceCompletion(
         [
@@ -1269,9 +1301,20 @@ async function speak(row: BookRow, text: string, voice: string, direction: strin
           { role: "assistant", content: part },
           { role: "user", content: attempt ? "Say only that message aloud, every word exactly as written, nothing before or after it." : "Say only that message aloud, exactly as written, as directed." },
         ],
-        { voice, maxTokens: 1200, temperature: 0.6, signal: AbortSignal.timeout(90_000) },
-        { onAudio: (b64, format) => { if (format === "pcm16") got.push(Buffer.from(b64, "base64")); } },
-      );
+        { voice, maxTokens: 1200, temperature: 0.6, signal: AbortSignal.any([AbortSignal.timeout(90_000), cap.signal]) },
+        { onAudio: (b64, format) => {
+          if (format !== "pcm16" || cap.signal.aborted) return;
+          const audio = Buffer.from(b64, "base64");
+          if (bytes + audio.length > limit) {
+            bytes = limit;
+            cap.abort(new Hold("budget", 0, "The voice reached the book’s budget limit before the line could be completed."));
+            return;
+          }
+          bytes += audio.length;
+          got.push(audio);
+        } },
+      ).finally(() => { row.data.spend.voiceSeconds += bytes / 48_000; });
+      if (cap.signal.aborted) throw cap.signal.reason;
       said = r.transcript || r.text;
       // Every word spoken, nothing left out: a take that drops more than an eighth of the words is made again.
       if (got.length && missingShare(part, said) <= 0.125) break;
@@ -1296,6 +1339,11 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const speakingIds = new Set(d.cast.filter((c) => c.speaks && c.voice).map((c) => c.id));
   const castList = d.cast.map((c) => `${c.id}: ${c.name} (${c.kind}${speakingIds.has(c.id) ? ", has a speaking voice" : ", visual only"}) — ${c.look.slice(0, 200)}`).join("\n");
   const prev = d.scenes.filter((s) => s.n < sc.n && s.beats.length).slice(-1)[0];
+  const original = d.brief.source.kind === "original";
+  const speakers = originalSpeakerIds(d, sc);
+  const dialogue = original && speakers.size
+    ? `Write 1–3 short spoken lines attributed with "who" to these present speaking cast IDs only: ${[...speakers].join(", ")}. Use their own words, and use a well-known genuine quotation when apt (Caesar at the Rubicon: "The die is cast"). Label all other beats "narrator".`
+    : original ? 'No speaking cast is present in this scene. All beats are "narrator".' : "";
   const exact = Boolean(sc.passage) && d.brief.source.kind === "text";
   const user = [
     `Book: "${d.brief.title}" for ${d.brief.audience}. Writing: ${d.pillars.writing}. Feel: ${d.pillars.feel}. Look: ${d.pillars.look}. Era: ${d.pillars.era}.`,
@@ -1306,10 +1354,25 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
     `Scene ${sc.n} of ${d.scenes.length}: "${sc.title}" — ${sc.summary} Feeling: ${sc.emotion}. In it: ${sc.cast.join(", ") || "anyone needed"}.`,
     exact
       ? `Read this passage WORD FOR WORD: split all of it, in order, into beats; every word appears exactly once and none is added, changed or left out. A character's own quoted words are "who": that character only when the cast says they have a speaking voice (including the divine voice if assigned); for everyone else use "narrator". Passage:\n${sc.passage}`
-      : `About ${Math.round(((d.brief.minutes * 60) / Math.max(1, d.scenes.length)) * 2.5)} words of narration in all. Spoken to one person, natural, concrete.`,
+      : `About ${Math.round((sc.plannedSeconds ?? (d.brief.minutes * 60) / Math.max(1, d.scenes.length)) * 2.5)} words of narration in all. Spoken to one person, natural, concrete.`,
+    dialogue,
+    original && sc.n === d.scenes.length ? "This is the final scene. Resolve the story on screen; show the ending from the outline, not a promise of another part." : "",
     d.inboxApplied?.length ? `The person asked: ${d.inboxApplied.slice(-3).join(" / ")}` : "",
   ].filter(Boolean).join("\n\n");
-  let beats = cleanBeats(await think(row, SCENE_SYSTEM, user, 8000), castIds);
+  const write = async (prompt: string) => {
+    const raw = await think(row, SCENE_SYSTEM, prompt, 8000);
+    const beats = cleanBeats(raw, castIds);
+    const allowed = !original || (validOriginalDialogue(beats, speakers) &&
+      (!Array.isArray(raw?.beats) || raw.beats.every((b) => {
+        const id = typeof b?.who === "string" && b.who.trim() ? slug(b.who, 24) : NARRATOR;
+        return id === NARRATOR || speakers.has(id);
+      })));
+    return { beats, allowed };
+  };
+  let result = await write(user);
+  if (!result.allowed) result = await write(`${user}\n\nRewrite: the last scene did not follow the required speaker IDs or the number of character lines. ${dialogue}`);
+  if (!result.allowed) throw new Error(`scene ${sc.n} could not produce the requested cast dialogue`);
+  let beats = result.beats;
   if (exact) {
     const said = beats.map((b) => b.say).join(" ");
     if (said !== sc.passage!.replace(/\s+/g, " ").trim()) {
@@ -1390,7 +1453,6 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
         const kept = await keepFile(sql, row, wav, `Scene ${sc.n} - line ${sc.beats.indexOf(b) + 1} - ${who?.name ?? "Narrator"}.wav`, "audio/wav");
         const seconds = round2(pcm.length / 2 / 24_000);
         b.voice = { ...kept, seconds, transcript: takes[0]!.transcript.slice(0, 600), incomplete: takes.some((take) => missingShare(b.say, take.transcript) > 0.125) };
-        d.spend.voiceSeconds += round2(takes.reduce((n, take) => n + take.pcm.length / 2 / 24_000, 0));
         await mergeAndSave(sql, row);   // kept and counted before anything else can fail
       } catch (e) {
         if (e instanceof Hold) throw e;
@@ -1474,6 +1536,7 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   }
   const earlier = d.scenes.filter((s) => s.n < sc.n && s.music).map((s) => s.music!.prompt.slice(0, 80));
   const prompt = musicPrompt(sc, d.pillars, seconds, earlier);
+  d.spend.musicSeconds += seconds;
   const made = await gatedMusic(row.user_id, prompt, seconds * 1000, { instrumental: true });
   if (!made.ok || !made.bytes) {
     if (made.code === "quota_exhausted") log(d, `Scene ${sc.n} has no music: today's music is used up.`);
@@ -1484,7 +1547,6 @@ async function sceneMusic(sql: Sql, row: BookRow, sc: Scene): Promise<void> {
   }
   const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - music.mp3`, made.contentType ?? "audio/mpeg");
   sc.music = { ...kept, seconds, prompt: `${sc.emotion}; ${d.pillars.music}`.slice(0, 200) };
-  d.spend.musicSeconds += seconds;
 }
 
 // ── The person's changes ──────────────────────────────────────────────────────────────────────

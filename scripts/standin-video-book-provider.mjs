@@ -111,6 +111,38 @@ const PLAN = {
   questions: [{ ask: "Who is it for?", why: "I'm going with: adults", options: ["Adults", "Children"] }],
   research: ["Babylonian exile clothing 6th century BC"],
 };
+const romanScenes = [
+  ["Rome Divided", "Debt and inequality set the Roman Republic against itself."],
+  ["The Gracchi", "Land reform breaks a political taboo."],
+  ["Marius and Sulla", "Generals bring rival armies into politics."],
+  ["Sulla Marches on Rome", "A Roman army enters its own city."],
+  ["The First Triumvirate", "Caesar, Pompey and Crassus make a private alliance."],
+  ["Caesar in Gaul", "Conquest gives Caesar money, troops and fame."],
+  ["Crassus Falls", "The alliance fractures after the disaster at Carrhae."],
+  ["A Senate Ultimatum", "The Senate demands Caesar give up his command."],
+  ["The Rubicon", "Caesar brings his legion across into Italy."],
+  ["Pompey's Flight", "Pompey gives up Rome and regroups in Greece."],
+  ["Pharsalus", "Caesar defeats Pompey and wins the civil war."],
+  ["Pardons and Power", "Caesar pardons old rivals while building personal power."],
+  ["Dictator for Life", "A perpetual dictatorship alarms senators including Brutus."],
+  ["The Ides of March", "The conspirators assassinate Caesar; senators fail to restore the Republic."],
+];
+const romanPlan = {
+  ...PLAN,
+  brief: { ...PLAN.brief, title: "The End of the Roman Republic", minutes: 14 },
+  cast: [{ ...PLAN.cast[0], id: "caesar", name: "Caesar" }],
+  scenes: romanScenes.map(([title, summary]) => ({ title, summary, cast: ["caesar"], emotion: "tense" })),
+};
+function romanBeats(user) {
+  const end = /"The Ides of March"/.test(user);
+  const saw = /present speaking cast IDs only: caesar/.test(user);
+  const quote = /"The Rubicon"/.test(user);
+  if (!saw || !/1–3 short spoken lines/.test(user)) throw Error("missing bounded cast dialogue instruction");
+  return [
+    { say: end ? "On the Ides of March, the senators stabbed Caesar and failed to restore the Republic." : "Civil strife forced the people of Rome to ask who held the real power.", who: "narrator", picture: "A public Roman building", cast: [] },
+    { say: quote ? "The die is cast." : "Rome is still ours to govern.", who: quote && !/Rewrite:/.test(user) ? "not-in-this-scene" : "caesar", picture: "Caesar on a Roman road", cast: ["caesar"] },
+  ];
+}
 function beats(n) {
   const a = [
     { say: "In the thirtieth year, by the river Kebar, the heavens opened and I saw visions of God.", who: "ezekiel", picture: "Ezekiel sitting by a wide river at dawn, looking up as the sky opens", cast: ["ezekiel"], focus: "Ezekiel's face", move: "pull" },
@@ -119,7 +151,7 @@ function beats(n) {
   ];
   const b = [
     { say: "Beside each living creature stood a wheel on the earth, a wheel within a wheel.", who: "narrator", picture: "A great wheel within a wheel standing on the earth beside the river", cast: ["the-wheels"], focus: "the wheel's rim", move: "pull" },
-    { say: "Their rims were high and dreadful, and full of eyes all around.", who: "narrator", picture: "The rims of the wheels covered in eyes, Ezekiel small in the foreground", cast: ["the-wheels", "ezekiel"], focus: "the eyes on the rim", move: "push" },
+    { say: "Their rims were high and dreadful, and full of eyes all around.", who: "ezekiel", picture: "The rims of the wheels covered in eyes, Ezekiel small in the foreground", cast: ["the-wheels", "ezekiel"], focus: "the eyes on the rim", move: "push" },
   ];
   return n === 1 ? a : b;
 }
@@ -137,10 +169,10 @@ function chatAnswer(body) {
     ] }) };
   }
   if (/You size up a request for a video book/.test(sys)) return { kind: "quick", text: JSON.stringify(QUICK) };
-  if (/You plan a video book for BeeZilla/.test(sys)) return { kind: "plan", text: JSON.stringify(PLAN) };
+  if (/You plan a video book for BeeZilla/.test(sys)) return { kind: "plan", text: JSON.stringify(/Roman Republic/i.test(user) ? romanPlan : PLAN) };
   if (/You write one scene of a video book/.test(sys)) {
     const n = /Scene (\d+) of/.exec(user);
-    return { kind: "scene", text: JSON.stringify({ beats: beats(n ? Number(n[1]) : 1) }) };
+    return { kind: "scene", text: JSON.stringify({ beats: /End of the Roman Republic/i.test(user) ? romanBeats(user) : beats(n ? Number(n[1]) : 1) }) };
   }
   if (/You apply a person's note to their video book/.test(sys)) {
     if (/(?:Make the narrator a woman[’']s voice|would rather hear a female narrator)/i.test(user)) return { kind: "fold", text: JSON.stringify({
@@ -171,9 +203,8 @@ const server = createServer((req, res) => {
   let raw = "";
   req.on("data", (c) => { raw += c; });
   req.on("end", async () => {
-    const url = req.url || "";
-    if (req.method === "GET" && url === "/probe-config") return sendJson(res, 200, { videoBookStandin: true, delayMs: DELAY });
     if (DELAY) await new Promise((r) => setTimeout(r, DELAY));
+    const url = req.url || "";
     if (req.method === "GET" && /\/models$/.test(url)) return sendJson(res, 200, { data: [{ id: "stand-in" }] });
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }

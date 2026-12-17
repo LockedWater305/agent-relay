@@ -15,7 +15,7 @@ import { chatCompletion } from "./llm";
 import { videoBookAsk, dollars, budgetChoices, type BookAsk, type FormatEstimate } from "./videoBook";
 import { videoBookSkillBlock } from "./videoBookSkill";
 import {
-  bookContextBlock, bookInSession, getBook, noteFromPerson, quickBrief, resumeOnce, isBookControl, startVideoBook, videoBooksConfigured, type BookRow,
+  bookContextBlock, continuationBudgetNote, bookInSession, getBook, noteFromPerson, quickBrief, resumeOnce, isBookControl, startVideoBook, videoBooksConfigured, type BookRow,
 } from "./videoBookJob";
 import type { ChoiceOption } from "./oneMode";
 
@@ -215,7 +215,7 @@ export async function runBookTurn(opts: {
   const applied = await noteFromPerson(sql, t.row, opts.message);
   const row = (await getBook(sql, t.row.id)) ?? t.row;
   const what = [
-    applied.budget != null ? `Their budget is now ${dollars(applied.budget)} (their own words); the rest is being made up to that amount.` : "",
+    applied.budget != null ? `Their budget is now ${dollars(applied.budget)} (their own words). ${continuationBudgetNote(row)}` : "",
     applied.stopped ? "They asked to stop: the book is stopped. Say so; it continues when they say keep going." : "",
     applied.resumed ? "The book is going again." : "",
     applied.queued ? "Their words were passed to the book; it folds them in at its next step (a change to a character remakes the pictures with that character in them)." : "",

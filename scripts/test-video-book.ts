@@ -79,6 +79,15 @@ delete process.env.DATABASE_URL;
 delete process.env.BRAVE_API_KEY;
 delete process.env.BZ_VB_VOICES;
 
+// Only the local stand-in may receive a request. Chapter scenarios below replace this guard
+// temporarily with their in-memory WEB responses, falling back to the same offline allowlist.
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = (input, init) => {
+  const url = new URL(input instanceof Request ? input.url : String(input));
+  if (url.origin === base || url.protocol === "data:") return nativeFetch(input, init);
+  throw new Error(`Blocked non-fixture URL in the offline video-book suite: ${url.origin}`);
+};
+
 const VB = await import("../src/lib/buzzy/videoBook");
 await import("../public/buzzy/videobook-motion.js");
 type Crop = { x: number; y: number; w: number; h: number };
@@ -812,6 +821,55 @@ row = (await job.getBook(sql, started.id))!;
   } finally {
     globalThis.fetch = oldFetch;
   }
+}
+
+{
+  const prices = { ...VB.priceTable(), look: 0.004 };
+  const spend = { ...VB.emptySpend(), looks: 1 };
+  ok("fractional accumulated cost is checked before another provider authorization", !VB.canSpend(VB.budgetView(0.01, spend, prices), 0.007));
+}
+
+// The original $10 continuation finishes its actual ending rather than part-way through the outline.
+{
+  const w = "Make a video book on the end of the Roman Republic";
+  const sid = `${sessionId}roman`;
+  await sql`INSERT INTO buzzy_sessions (id, user_id) VALUES (${sid}, ${userId}) ON CONFLICT DO NOTHING`;
+  const start = await job.startVideoBook({userId, sessionId:sid, words:w, ask:VB.videoBookAsk(w)!, brief:{...brief, title:"The End of the Roman Republic", minutes:14, text:"", wants:null,
+    questions:brief.questions.filter((q)=>!/how long|duration|length/i.test(q.ask))}});
+  await job.settled(start.id);
+  const before = (await job.getBook(sql,start.id))!;
+  ok("Roman Republic: fourteen planned, starter opening ready and held", before.data.brief.minutes === 14 && before.data.scenes.length === 14 && before.data.scenes[0]?.state === "done" && before.held_for === "budget", before.data.log.slice(-4));
+  const pre = structuredClone(before);
+  pre.budget_cents = 1000;
+  const note = job.continuationBudgetNote(pre);
+  const { quoteRemaining } = await import("../src/lib/buzzy/videoBookRefit");
+  const quote = quoteRemaining(pre.data, 10 - VB.spentDollars(pre.data.spend), VB.priceTable());
+  const unfit = quoteRemaining(pre.data, 0.001, VB.priceTable());
+  const exact = structuredClone(pre.data);
+  exact.brief.source.kind = "text";
+  const exactQuote = quoteRemaining(exact, 0.001, VB.priceTable());
+  ok("Roman Republic: planning keeps the cap, rejects an impossible cap and never cuts exact-source text",
+    quote.remaining + VB.spentDollars(pre.data.spend) <= 10 && quote.scenes.at(-1)?.title === "The Ides of March" &&
+    !unfit.fits && unfit.scenes === pre.data.scenes && !exactQuote.fits && exactQuote.scenes === exact.scenes,
+    {full:quote.fullRemaining,remaining:quote.remaining,minutes:quote.minutes});
+
+  ok("Roman Republic: quote explains both lengths, both costs and the ending before any continuation", /estimated to make a [\d.]+-minute book with its ending.*full 14 minutes.*cost about/.test(note), note);
+  await job.noteFromPerson(sql,before,"$10");
+  await job.settled(start.id);
+  const after = (await job.getBook(sql,start.id))!;
+  const last = after.data.scenes.at(-1);
+  ok("Roman Republic: $10 finishes the ending and every retained scene, without remaking the opener",
+    after.status === "done" && after.data.scenes.length < 14 && after.data.scenes.every((s)=>s.state === "done") &&
+    last?.title === "The Ides of March" && last.beats.some((b)=>b.say.includes("failed to restore")) &&
+    after.data.scenes[0]?.beats[0]?.voice?.assetId === before.data.scenes[0]?.beats[0]?.voice?.assetId &&
+    VB.spentDollars(after.data.spend) <= 10, {spent:VB.spentDollars(after.data.spend),log:after.data.log.slice(-9)});
+  ok("Roman Republic: actual cast ID is retained and voiced separately from narrator",
+    after.data.scenes.every((s)=>s.beats.filter((b)=>b.who === "caesar" && b.voice).length === 1) &&
+    after.data.cast.find((c)=>c.id === "caesar")?.voice !== after.data.narratorVoice, after.data.scenes.map((s)=>s.beats.map((b)=>b.who)));
+  ok("Roman Republic: rejects an invented speaker and retries the Rubicon quote with Caesar's own voice",
+    after.data.scenes.find((s)=>s.title === "The Rubicon")?.beats.some((b)=>b.who === "caesar" && b.say === "The die is cast.") === true);
+  console.log(`Roman Republic quote: ${note}`);
+  console.log(`Roman Republic plan: ${after.data.brief.minutes} estimated min, fixture ${VB.spentDollars(after.data.spend)} dollars, scenes: ${after.data.scenes.map((s)=>`${s.title} (${s.plannedSeconds == null ? "starter" : (s.plannedSeconds / 60).toFixed(2) + " min planned"})`).join(" | ")}`);
 }
 
 standin.kill();

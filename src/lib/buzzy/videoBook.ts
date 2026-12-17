@@ -275,15 +275,17 @@ export function emptySpend(): SpendLine {
 
 /** Dollars spent so far, from what was made (each piece counted once, at the table's price). */
 export function spentDollars(s: SpendLine, prices: PriceTable = priceTable()): number {
-  return round2(
-    s.pictures * prices.picture +
+  return round2(committedDollars(s, prices));
+}
+
+function committedDollars(s: SpendLine, prices: PriceTable): number {
+  return s.pictures * prices.picture +
       s.looks * prices.look +
       (s.voiceSeconds / 60) * prices.voicePerMinute +
       (s.musicSeconds / 60) * prices.musicPerMinute +
       s.clipSeconds * prices.clipPerSecond +
       s.searches * prices.search +
-      s.planningCalls * (prices.planningPerMinute / 2),
-  );
+      s.planningCalls * (prices.planningPerMinute / 2);
 }
 
 export interface BudgetView {
@@ -298,8 +300,9 @@ export interface BudgetView {
 
 export function budgetView(budget: number | null, spend: SpendLine, prices: PriceTable = priceTable(), env = process.env): BudgetView {
   const ceiling = budget != null && budget > 0 ? budget : starterBudget(env);
-  const spent = spentDollars(spend, prices);
-  const left = round2(Math.max(0, ceiling - spent));
+  const charged = committedDollars(spend, prices);
+  const spent = round2(charged);
+  const left = Math.max(0, ceiling - charged);
   return { ceiling, theirs: budget != null && budget > 0, spent, left, held: left <= 0 };
 }
 
@@ -427,6 +430,8 @@ export interface Scene {
   state: SceneState;
   /** Return here after replacing speech; keep this scene's existing pictures and music. */
   afterVoiceEdit?: "voiced" | "pictured" | "done";
+  /** Estimate assigned to a merged scene before its lines are written. */
+  plannedSeconds?: number;
   /** When it starts in the finished book (seconds), once its voices are made. */
   start?: number;
   seconds?: number;
