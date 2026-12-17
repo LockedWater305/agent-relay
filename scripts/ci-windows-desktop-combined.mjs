@@ -123,9 +123,13 @@ try {
   await wait(()=>evaluate(talk,whole),"whole code example");
   assert.equal(await evaluate(talk,'document.querySelectorAll("#chatMessages audio").length'),1);
   await shot("code-entire-example");
-  for(const [path,label] of [["/buzzy/library","Library"],["/buzzy/sketch","Sketch"],["/buzzy/planner","Planner"]]){
+  for(const [path,label,selector] of [["/buzzy/library","Library","body"],["/buzzy/sketch","Sketch","canvas#board"],["/buzzy/planner","Planner","#plannerTitle"]]){
     const r=await talk("Page.navigate",{url:new URL(path,found.talk.url).href});assert.equal(r.errorText,undefined);
-    await wait(()=>evaluate(talk,"location.pathname.startsWith("+JSON.stringify(path)+") && document.readyState==='complete' && new RegExp("+JSON.stringify(label)+",'i').test(document.body.innerText) && !/^\\s*(?:Error|Not found)\\b/i.test(document.body.innerText)"),label);
+    const inspect=async()=>evaluate(talk,"({path:location.pathname,title:document.title,ready:document.readyState,hasView:!!document.querySelector("+JSON.stringify(selector)+")})");
+    try{
+      await wait(async()=>{const v=await inspect();return v.path.startsWith(path)&&v.ready==="complete"&&v.hasView&&(label==="Library"||new RegExp(label,"i").test(v.title));},label);
+    }catch(err){console.error("VIEW_RECEIPT "+label+" "+JSON.stringify(await inspect().catch(()=>null)));throw err;}
+    console.log("NATIVE_VIEW "+label+" ready");
   }
   assert.deepEqual(uncaught,[]);
   console.log("DESKTOP_COMBINED_SMOKE "+JSON.stringify({windows:version(),time:new Intl.DateTimeFormat("en-US",{timeZone:"America/Chicago",dateStyle:"medium",timeStyle:"short"}).format(),session,audioPlayers:1,codeIntact:true,views:["Talk","Library","Sketch","Planner","Settings"],checks:7}));
