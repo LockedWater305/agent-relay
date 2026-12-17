@@ -189,6 +189,7 @@ import { quoteComparisonChecks } from "./quoteComparison";
 import { meetingChecks, meetingSourceText } from "./meetingCapture";
 import { ownerWordsFromJobData } from "./ownerWords";
 import { resolveActingAccount, guard, canPerform, denialReason, TEAM_ACTIONS, DELEGATABLE, authorize, type MemberRole } from "./team";
+import { teamInspirationRoute, TEAM_INSPIRATION_REQUEST_BYTES } from "./teamInspiration";
 import { STATEMENT_IDS, DEEPENING_IDS } from "./questions";
 import { createHash } from "node:crypto";
 import { transcribeAudio, formatFromContentType, ASR_MAX_BYTES, normalizeVocab } from "./asr";
@@ -5729,6 +5730,51 @@ export default defineEventHandler(async (event) => {
       firstQuestion: "Same kind of job as before — what time period is this for, who is it for, and what's changed?",
       note: "The structure came across. The old approval, draft and files did not — this run needs your fresh answers and a new approval.",
     };
+  }
+
+  // A dormant, signed-in-only Team text pilot. No privacy-mode or public-share side effects.
+  const teamInspiration = path.match(/^\/api\/buzzy\/team\/inspiration(?:\/(preview|ti_[a-f0-9]{32}))?$/);
+  if (teamInspiration) {
+    setResponseHeader(event, "Cache-Control", "private, no-store");
+    if (process.env.BZ_TEAM_INSPIRATION_PRIVATE !== "1") {
+      setResponseStatus(event, 404);
+      return { ok: false, code: "team_item_unavailable" };
+    }
+    const user = await getSessionUserFromHeaders(headersFromEvent(event), { includeEmailVerification: true });
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, code: "signed_out" };
+    }
+    if (method === "POST" || method === "DELETE") {
+      const origin = getHeader(event, "origin");
+      const fetchSite = getHeader(event, "sec-fetch-site");
+      let sameOrigin = !origin;
+      if (origin) {
+        try { sameOrigin = new URL(event.req.url).origin === origin; } catch { /* refuse */ }
+      }
+      if (!sameOrigin || (fetchSite && fetchSite !== "same-origin")) {
+        setResponseStatus(event, 403);
+        return { ok: false, code: "same_origin_required" };
+      }
+    }
+
+    let body: unknown = null;
+    if (method === "POST") {
+      if (!/^application\/json(?:\s*;|$)/i.test(getHeader(event, "content-type") ?? "")) {
+        setResponseStatus(event, 415);
+        return { ok: false, code: "json_required" };
+      }
+      try {
+        body = await readChatBody(event.req);
+        if (Buffer.byteLength(JSON.stringify(body), "utf8") > TEAM_INSPIRATION_REQUEST_BYTES) throw new ChatBodyTooLarge();
+      } catch (e) {
+        setResponseStatus(event, e instanceof ChatBodyTooLarge ? 413 : 400);
+        return { ok: false, code: e instanceof ChatBodyTooLarge ? "request_too_large" : "bad_json" };
+      }
+    }
+    const out = await teamInspirationRoute(await getSql(), user, queryValue(fullPath, "owner") ?? "", method, teamInspiration[1] ?? "", body);
+    setResponseStatus(event, out.status);
+    return out.body;
   }
 
   // ── Team (BZ-F041): invitations, membership, scoped access ────────────

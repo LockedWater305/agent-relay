@@ -75,7 +75,7 @@ export class ForbiddenError extends Error {
   }
 }
 
-export type VerifiedUser = { id: string; email: string | null };
+export type VerifiedUser = { id: string; email: string | null; emailVerified?: boolean };
 
 /**
  * Resolve session user from arbitrary request headers (agent API / Nitro path).
@@ -83,6 +83,7 @@ export type VerifiedUser = { id: string; email: string | null };
  */
 export async function getSessionUserFromHeaders(
   headers: Headers,
+  options: { includeEmailVerification?: boolean } = {},
 ): Promise<VerifiedUser | null> {
   if (!authConfigured) return null;
   try {
@@ -95,7 +96,8 @@ export async function getSessionUserFromHeaders(
     } catch {
       /* board store unavailable — fail open only if import fails mid-boot */
     }
-    return { id: session.user.id, email: session.user.email ?? null };
+    return { id: session.user.id, email: session.user.email ?? null,
+      ...(options.includeEmailVerification ? { emailVerified: session.user.emailVerified === true } : {}) };
   } catch {
     return null;
   }
