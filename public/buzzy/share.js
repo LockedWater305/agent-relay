@@ -30,6 +30,7 @@
 
   var session = null;   // the open window: { token, close, minimise, restore }
   var tokens = 0;
+  var teamGuideOffered = false;
 
   // ---- DOM helpers: elements and text only ------------------------------------------------
 
@@ -475,6 +476,90 @@
     } };
   }
 
+  // This optional walkthrough is help text, not a simulated share. Its first showing
+  // is local to this page; it never writes storage, requests a resource, or changes Team state.
+  function makeTeamGuide(uid) {
+    var steps = [
+      ["Open your saved History",
+        "Open a saved conversation from History. If private Team sharing is available and you own the workspace, look for Review for My team."],
+      ["Choose the team and messages",
+        "Click Review for My team, or drag that control onto the My team icon at the lower left. Choose My team (the workspace you own) and select only the saved messages you want to share."],
+      ["Preview first, then decide",
+        "Choose Preview selected text and check the exact excerpt. Only Yes, share with My team in the real review shares it with that team. Leave out anything you don’t want them to read."]
+    ];
+    var at = -1;
+    var root = make("section", "sh-team-guide");
+    root.setAttribute("aria-label", "My team walkthrough");
+    var replay = make("button", "sh-btn", "Show My team walkthrough");
+    replay.type = "button";
+    replay.setAttribute("aria-controls", uid + "-team-guide");
+    replay.setAttribute("aria-expanded", "false");
+
+    var panel = make("div", "sh-team-guide-panel");
+    panel.id = uid + "-team-guide";
+    panel.hidden = true;
+    var count = make("p", "sh-team-guide-step");
+    var heading = make("h3", "sh-team-guide-title");
+    heading.tabIndex = -1;
+    heading.setAttribute("aria-describedby", uid + "-team-guide-step");
+    count.id = uid + "-team-guide-step";
+    var words = make("p", "sh-note");
+    var note = make("p", "sh-team-guide-note", "This guide doesn’t share anything.");
+    var controls = make("div", "sh-team-guide-controls");
+    var skip = make("button", "sh-btn", "Skip walkthrough");
+    var back = make("button", "sh-btn", "Back");
+    var next = make("button", "sh-btn sh-btn-primary", "Next");
+    skip.type = back.type = next.type = "button";
+    controls.append(skip, back, next);
+    panel.append(count, heading, words, note, controls);
+    root.append(replay, panel);
+
+    function paint(moveFocus) {
+      if (at === -1) {
+        say(count, "My team");
+        say(heading, "Want a quick walkthrough?");
+        say(words, "See how to review something from your saved History and share it with your team.");
+        back.hidden = true;
+        say(next, "Walk me through it");
+        return;
+      }
+      say(count, "Step " + (at + 1) + " of " + steps.length);
+      say(heading, steps[at][0]);
+      say(words, steps[at][1]);
+      back.hidden = at === 0;
+      say(next, at < steps.length - 1 ? "Next" : "Done");
+      if (moveFocus) heading.focus();
+    }
+
+    function start(moveFocus) {
+      at = moveFocus ? 0 : -1;
+      replay.hidden = true;
+      replay.setAttribute("aria-expanded", "true");
+      panel.hidden = false;
+      paint(moveFocus);
+    }
+
+    function end() {
+      panel.hidden = true;
+      replay.hidden = false;
+      replay.setAttribute("aria-expanded", "false");
+      replay.focus();
+    }
+
+    replay.addEventListener("click", function () { start(true); });
+    skip.addEventListener("click", end);
+    back.addEventListener("click", function () { if (at > 0) { at--; paint(true); } });
+    next.addEventListener("click", function () {
+      if (at >= steps.length - 1) end();
+      else { at++; paint(true); }
+    });
+    if (!teamGuideOffered) {
+      teamGuideOffered = true;
+      start(false);
+    }
+    return root;
+  }
+
   function open(options) {
     options = options || {};
     if (window.beezilla) { openOnDesktop(options); return; }
@@ -552,6 +637,7 @@
     teamPanel.appendChild(make("p", "sh-note", teamOnly
       ? "Invite specific people to your workspace. Teammates sign in with the email you invited and can open your work. This does not make your work public."
       : "Teammates you invite sign in with their own email and can open your work; nothing becomes public."));
+    if (teamOnly) teamPanel.appendChild(makeTeamGuide(uid));
     var teamStatus = make("p", "sh-status");
     teamStatus.setAttribute("role", "status");
     var memberList = make("ul", "sh-members");

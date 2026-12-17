@@ -487,3 +487,12 @@ html[data-theme="light"] .sh-pill {
 .sh-team-feed-meta { color: var(--sh-muted); font-size: .82rem; }
 .sh-team-feed-part { min-width: 0; margin: .45rem 0 .8rem; }
 .sh-team-feed-part pre { margin: .25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+
+/* Optional My team guide; it shares the existing dialog and focus order. */
+.sh-team-guide { min-width: 0; }
+.sh-team-guide-panel { padding: .75rem; border: 1px solid var(--sh-border); border-radius: 10px; }
+.sh-team-guide-title { margin: .15rem 0 .45rem; overflow-wrap: anywhere; }
+.sh-team-guide-title:focus { outline: none; }
+.sh-team-guide-step, .sh-team-guide-note { margin: .3rem 0; color: var(--sh-muted); font-size: .83rem; }
+.sh-team-guide-controls { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .65rem; }
+.sh-team-guide-controls button { max-width: 100%; min-height: 44px; white-space: normal; }
