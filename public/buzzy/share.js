@@ -175,6 +175,7 @@
   // team link made there would point at a machine nobody else can reach, so the
   // window says how sharing works instead of making a link that cannot work.
   function openOnDesktop(options) {
+    var teamOnly = options.teamOnly === true;
     var title = typeof options.title === "string" && options.title.trim() ? options.title.trim() : "this document";
     var returnTo = options.returnFocus || document.activeElement || null;
     var root = make("div", "sh-root");
@@ -182,10 +183,10 @@
     var dialog = make("div", "sh-dialog");
     dialog.setAttribute("role", "dialog");
     dialog.setAttribute("aria-modal", "true");
-    dialog.setAttribute("aria-label", "Share");
+    dialog.setAttribute("aria-label", teamOnly ? "My team" : "Share");
     dialog.tabIndex = -1;
     var head = make("header", "sh-head");
-    head.appendChild(make("h2", "sh-title", "Share “" + title + "”"));
+    head.appendChild(make("h2", "sh-title", teamOnly ? "My team" : "Share “" + title + "”"));
     var closeBtn = make("button", "sh-icon", "✕");
     closeBtn.type = "button";
     closeBtn.title = "Close";
@@ -194,9 +195,10 @@
     actions.appendChild(closeBtn);
     head.appendChild(actions);
     var body = make("div", "sh-body");
-    body.appendChild(make("p", "sh-hint",
-      "Sharing works on the BeeZilla website. In the desktop app your documents stay on this computer and nothing is uploaded."));
-    body.appendChild(make("p", "sh-hint",
+    body.appendChild(make("p", "sh-hint", teamOnly
+      ? "Team invitations are available on the BeeZilla website. Nothing from this app is uploaded."
+      : "Sharing works on the BeeZilla website. In the desktop app your documents stay on this computer and nothing is uploaded."));
+    if (!teamOnly) body.appendChild(make("p", "sh-hint",
       "To share this one, download it and send the file yourself."));
     dialog.appendChild(head);
     dialog.appendChild(body);
@@ -220,7 +222,9 @@
     if (window.beezilla) { openOnDesktop(options); return; }
     if (session) session.close();
 
-    var docId = options.docId === undefined || options.docId === null ? "" : String(options.docId);
+    // The rail opens team management, not a document share. Do not create or even list public links here.
+    var teamOnly = options.teamOnly === true;
+    var docId = teamOnly || options.docId === undefined || options.docId === null ? "" : String(options.docId);
     var title = typeof options.title === "string" && options.title.trim() ? options.title.trim() : "Untitled";
     var returnTo = options.returnFocus || document.activeElement || null;
     var token = ++tokens;
@@ -248,7 +252,7 @@
     dialog.tabIndex = -1;
 
     var head = make("header", "sh-head");
-    var heading = make("h2", "sh-title", "Share “" + title + "”");
+    var heading = make("h2", "sh-title", teamOnly ? "My team" : "Share “" + title + "”");
     heading.id = uid + "-title";
     var actions = make("div", "sh-head-actions");
     var minimiseBtn = make("button", "sh-icon", "–");
@@ -285,10 +289,11 @@
 
     // Selected team: the team list, and the invite form for the owner.
     var teamPanel = make("section", "sh-panel sh-panel-team");
-    teamPanel.setAttribute("aria-label", "Selected team");
+    teamPanel.setAttribute("aria-label", teamOnly ? "Team members" : "Selected team");
     teamPanel.hidden = true;
-    teamPanel.appendChild(make("p", "sh-note",
-      "Teammates you invite sign in with their own email and can open your work; nothing becomes public."));
+    teamPanel.appendChild(make("p", "sh-note", teamOnly
+      ? "Invite specific people to your workspace. Teammates sign in with the email you invited and can open your work. This does not make your work public."
+      : "Teammates you invite sign in with their own email and can open your work; nothing becomes public."));
     var teamStatus = make("p", "sh-status");
     teamStatus.setAttribute("role", "status");
     var memberList = make("ul", "sh-members");
@@ -296,6 +301,12 @@
     noMembers.hidden = true;
     var ownerNote = make("p", "sh-note", "Only the owner can invite teammates.");
     ownerNote.hidden = true;
+    var showInviteBtn = make("button", "sh-btn sh-btn-primary", "Invite a teammate");
+    showInviteBtn.type = "button";
+    showInviteBtn.hidden = true;
+    var showingInviteForm = false;
+    var joinedNote = make("p", "sh-note");
+    joinedNote.hidden = true;
 
     var inviteForm = make("form", "sh-invite");
     inviteForm.noValidate = true;
@@ -349,6 +360,16 @@
     teamPanel.appendChild(memberList);
     teamPanel.appendChild(noMembers);
     teamPanel.appendChild(ownerNote);
+    if (teamOnly) {
+      teamPanel.appendChild(joinedNote);
+      teamPanel.appendChild(showInviteBtn);
+      showInviteBtn.addEventListener("click", function () {
+        showingInviteForm = true;
+        showInviteBtn.hidden = true;
+        inviteForm.hidden = false;
+        emailInput.focus();
+      });
+    }
     teamPanel.appendChild(inviteForm);
 
     // Public: the warning first, then the link once it exists.
@@ -397,16 +418,16 @@
     publicPanel.appendChild(pubStatus);
     publicPanel.appendChild(linkBox);
 
-    body.appendChild(choices);
+    if (!teamOnly) body.appendChild(choices);
     body.appendChild(teamPanel);
-    body.appendChild(publicPanel);
+    if (!teamOnly) body.appendChild(publicPanel);
     dialog.appendChild(head);
     dialog.appendChild(body);
     root.appendChild(scrim);
     root.appendChild(dialog);
 
     // The pill that stands in for the window while it is minimised (bottom-left).
-    var pill = make("button", "sh-pill", "Share “" + title + "”");
+    var pill = make("button", "sh-pill", teamOnly ? "My team" : "Share “" + title + "”");
     pill.type = "button";
     pill.title = "Show the share window";
     pill.hidden = true;
@@ -456,7 +477,15 @@
         say(teamStatus, "");
         renderMembers(res.data.members);
         var owner = !!(res.data.acting && res.data.acting.isOwner);
-        inviteForm.hidden = !owner;
+        var joined = Array.isArray(res.data.memberOf) ? res.data.memberOf.length : 0;
+        var hasTeam = res.data.members.some(function (m) { return m && (m.status === "active" || m.status === "invited"); });
+        if (teamOnly) {
+          joinedNote.hidden = !joined;
+          say(joinedNote, joined === 1 ? "You’re a member of one team." : "You’re a member of " + joined + " teams.");
+          noMembers.hidden = !owner || res.data.members.length !== 0;
+          showInviteBtn.hidden = !owner || hasTeam || showingInviteForm;
+        }
+        inviteForm.hidden = !owner || (teamOnly && !hasTeam && !showingInviteForm);
         ownerNote.hidden = owner;
       });
     }
@@ -694,7 +723,8 @@
         });
       });
     }
-    loadPublicLinks();
+    if (teamOnly) chooseMode("team");
+    else loadPublicLinks();
 
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("focusin", onFocusIn, true);
@@ -703,7 +733,9 @@
 
   window.BeeZillaShare = {
     open: open,
+    openTeam: function (returnFocus) { open({ teamOnly: true, returnFocus: returnFocus }); },
     close: function () { if (session) session.close(); },
     isOpen: function () { return session !== null; }
   };
+  document.documentElement.classList.add("bz-team-entry");
 })();

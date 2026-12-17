@@ -365,6 +365,60 @@ html.bz-agents-open #bzAgents .bzag-edge { display: block; }
    the rail exists only under 700px and the handle is display:none above it.
    Gate: scripts/probe-drawer-tab.mjs (zero text/handle intersections at 360, 390,
    430 and 1280; measured 0 at every one, and the places row still wraps in 4 lines). */
+/* My team uses the existing sidebar lane. Show only where the Talk share window is loaded. */
+#bzAgents .bzag-team, #bzTeamPhone { display: none; }
+html.bz-on-talk.bz-team-entry #bzAgents .bzag-team {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 10px;
+  min-height: 44px;
+  width: 100%;
+  padding: 0 8px;
+  color: #e8e8e8;
+  background: #0b0b0b;
+  border: 0;
+  border-top: 1px solid #232323;
+  cursor: pointer;
+}
+.bzag-team svg { width: 24px; height: 24px; flex: 0 0 24px; }
+.bzag-team-text { display: none; }
+html.bz-agents-open #bzAgents .bzag-team-text,
+html.bz-agents-drawer #bzAgents .bzag-team-text { display: inline; }
+html.bz-on-talk.bz-team-entry #bzAgents .bzag-team:hover,
+html.bz-on-talk.bz-team-entry #bzTeamPhone:hover { color: var(--bz-accent, #ffc107); }
+.bzag-team:focus-visible { outline: 2px solid var(--bz-accent, #ffc107); outline-offset: -3px; }
+@media (max-width: 700px) {
+  html.bz-on-talk.bz-team-entry:not(.bz-agents-drawer) #bzTeamPhone {
+    position: fixed;
+    box-sizing: border-box;
+    left: 0;
+    bottom: max(0px, env(safe-area-inset-bottom));
+    z-index: 44;
+    width: var(--bz-phone-rail, 34px);
+    height: 44px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-right: 1px solid #232323;
+    border-top: 1px solid #232323;
+    color: #e8e8e8;
+    background: #0b0b0b;
+    cursor: pointer;
+  }
+}
+html.bz-on-talk.bz-team-entry.bz-has-agents .sh-pill {
+  left: calc(var(--bzag-w, 72px) + max(16px, env(safe-area-inset-left)));
+}
+@media (max-width: 700px) {
+  html.bz-on-talk.bz-team-entry.bz-has-agents .sh-pill {
+    left: calc(40px + max(16px, env(safe-area-inset-left)));
+  }
+}
+@media print { #bzTeamPhone { display: none !important; } }
 #bzAgentsTab { display: none; }
 @media (max-width: 700px) {
   html.bz-has-agents { padding-left: 40px !important; scroll-padding-left: 40px; }
