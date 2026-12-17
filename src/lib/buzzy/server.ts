@@ -3840,7 +3840,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         model: spoken.model,
         finishReason: spoken.finishReason,
       };
-    } else if (!bookOwnsTurn && typeof req.onText === "function" && !(turnTools && turnTools.length)) {
+    } else if (typeof req.onText === "function" && !bookOwnsTurn && !(turnTools && turnTools.length)) {
       // Typed turns stream too. Buffered, a 489-char answer arrived 12.6s after
       // the question with nothing on screen; the same answer streams its first
       // words at ~1s. Tool turns stay buffered — a tool call needs the whole

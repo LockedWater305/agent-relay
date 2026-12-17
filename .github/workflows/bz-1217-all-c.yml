@@ -44,6 +44,9 @@ jobs:
       - name: npx --no-install tsc --noEmit
         if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
         run: npx --no-install tsc --noEmit
+      - name: Verify ordinary Talk streaming and buffered stages
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npx --yes tsx@4.23.16 scripts/test-turn-stage.ts
   full:
     runs-on: ubuntu-latest
     timeout-minutes: 60
