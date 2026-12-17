@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { confirmBoardLink, previewBoardLink, readBoardLink, revokeBoardLink } from "../src/lib/buzzy/boardLinkText.ts";
+import { confirmBoardLink, previewBoardLink, readBoardLink, revokeBoardLink, scrubUnavailableBoardLinkText } from "../src/lib/buzzy/boardLinkText.ts";
 
 const migrations = ["0016_buzzy_chat.sql", "0017_buzzy_sessions.sql", "0057_buzzy_privacy_mode.sql",
   "0061_buzzy_whiteboards.sql", "0064_buzzy_page_shares.sql", "0101_buzzy_board_link_text.sql"];
@@ -221,4 +221,80 @@ test("owner can scrub in Lockdown; deletion and reinsertion of privacy or board 
   await w.query("INSERT INTO buzzy_sessions (id,user_id) VALUES ('alpha_board', 'alpha')");
   assert.deepEqual(await readBoardLink(w.sql, session.capability, env, epoch), denied);
   assert.deepEqual(await w.query("SELECT id FROM buzzy_board_link_text"), []);
+});
+
+const scrubEnv = { ...env, BZ_BOARD_LINK_SCRUB: "1" };
+
+test("scrubbing requires both internal flags, nonlocal runtime and a trusted valid clock", async () => {
+  let queries = 0;
+  const sql = { query: async (): Promise<never> => { queries++; throw new Error("should not query"); } };
+  for (const [configuration, time] of [
+    [off, epoch], [env, epoch], [{ BZ_BOARD_LINK_SCRUB: "1" }, epoch],
+    [{ ...scrubEnv, BZ_RUNTIME: "local" }, epoch],
+    [scrubEnv, NaN], [scrubEnv, -1], [scrubEnv, epoch + 0.2],
+  ] as const) {
+    assert.equal(await scrubUnavailableBoardLinkText(sql, configuration, time), 0);
+  }
+  assert.equal(queries, 0);
+});
+
+test("scrubs expiry at the boundary without reopening the consumed review or disturbing a different fresh link", async (t) => {
+  const w = await world(t);
+  const expired = await w.publish();
+  const fresh = await w.publish({ board: "alpha_other", cards: ["good_a"] });
+  await w.query("UPDATE buzzy_board_link_text SET expires_at_ms=$1 WHERE id=$2", [epoch + 1, expired.input.id]);
+  assert.equal(await scrubUnavailableBoardLinkText(w.sql, scrubEnv, epoch), 0);
+  assert.equal((await readBoardLink(w.sql, expired.capability, env, epoch)).status, 200);
+  assert.deepEqual(await readBoardLink(w.sql, expired.capability, env, epoch + 1), denied);
+  assert.equal(await scrubUnavailableBoardLinkText(w.sql, scrubEnv, epoch + 1), 1);
+  assert.equal(await scrubUnavailableBoardLinkText(w.sql, scrubEnv, epoch + 1), 0);
+  const [tombstone] = await w.query("SELECT snapshot, revoked_at IS NOT NULL AS revoked FROM buzzy_board_link_text WHERE id=$1", [expired.input.id]);
+  assert.deepEqual(tombstone, { snapshot: [], revoked: true });
+  assert.deepEqual(await confirmBoardLink(w.sql, alpha, expired.input, env, epoch + 1), conflict);
+  const newReview = await w.prepare();
+  assert.equal((await confirmBoardLink(w.sql, alpha, newReview.input, env, epoch + 1)).status, 201);
+  assert.equal((await readBoardLink(w.sql, fresh.capability, env, epoch + 1)).status, 200);
+  assert.deepEqual(await w.query("SELECT token FROM buzzy_page_shares"), [{ token: "legacy_item_unchanged" }]);
+});
+
+test("scrubs privacy-invalidation, including one-microsecond same-mode changes; unaffected owner remains active", async (t) => {
+  const w = await world(t);
+  const old = await w.publish();
+  const otherScope = { board: "bravo_board", cards: ["good_a"] };
+  const other = await previewBoardLink(w.sql, bravo, otherScope, env, epoch);
+  const input = { ...otherScope, ...other.body.review as object, confirm: true };
+  const active = await confirmBoardLink(w.sql, bravo, input, env, epoch);
+  assert.equal(active.status, 201);
+  await w.query("UPDATE buzzy_privacy_mode SET updated_at=$1 WHERE user_id='alpha'", [newStamp]);
+  assert.equal(await scrubUnavailableBoardLinkText(w.sql, scrubEnv, epoch + 1), 1);
+  await w.query("UPDATE buzzy_privacy_mode SET updated_at=$1 WHERE user_id='alpha'", [oldStamp]);
+  assert.deepEqual(await readBoardLink(w.sql, old.capability, env, epoch + 1), denied);
+  assert.equal((await readBoardLink(w.sql, active.body.capability, env, epoch + 1)).status, 200);
+});
+
+test("one maintenance sweep changes at most 100 matching rows, not an active or legacy link", async (t) => {
+  const w = await world(t);
+  const live = await w.publish();
+  await w.query(`
+    INSERT INTO buzzy_sessions (id, user_id, title)
+    SELECT 'test_board_' || n, 'alpha', 'Synthetic board' FROM generate_series(1, 101) n
+  `);
+  await w.query(`
+    INSERT INTO buzzy_whiteboards (user_id, session_id, state)
+    SELECT 'alpha', id, '{"v":2,"cards":[],"links":[]}' FROM buzzy_sessions WHERE id LIKE 'test_board_%'
+  `);
+  await w.query(`
+    INSERT INTO buzzy_board_link_text
+      (id, owner_user_id, board_id, capability_hash, privacy_mode, privacy_updated_at, snapshot, expires_at_ms)
+    SELECT 'test_' || b.session_id, 'alpha', b.session_id, lpad(split_part(b.session_id,'_',3),64,'0'),
+      p.mode, p.updated_at, '[{"title":"Synthetic","text":"Temporary only"}]', 1
+    FROM buzzy_whiteboards b JOIN buzzy_privacy_mode p ON p.user_id=b.user_id
+    WHERE b.session_id LIKE 'test_board_%'
+  `);
+  assert.equal(await scrubUnavailableBoardLinkText(w.sql, scrubEnv, epoch), 100);
+  assert.equal(await scrubUnavailableBoardLinkText(w.sql, scrubEnv, epoch), 1);
+  assert.equal(await scrubUnavailableBoardLinkText(w.sql, scrubEnv, epoch), 0);
+  const [count] = await w.query("SELECT CAST(count(*) AS INTEGER) AS n FROM buzzy_board_link_text WHERE revoked_at IS NOT NULL AND snapshot='[]'");
+  assert.deepEqual(count, { n: 101 });
+  assert.equal((await readBoardLink(w.sql, live.capability, env, epoch)).status, 200);
 });

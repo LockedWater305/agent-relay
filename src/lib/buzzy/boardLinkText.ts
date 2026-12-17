@@ -192,3 +192,38 @@ export async function revokeBoardLink(sql: Store, actor: Actor | null, board: un
   `, [actor.id, board]);
   return reply(200, { ok: true, revoked: rows.length > 0 });
 }
+
+/**
+ * Internal, bounded maintenance only; deliberately not registered and no public lookups
+ * mutate storage. Scrub unreachable text and retain the confirmation ID so cleanup
+ * cannot resurrect a previously consumed review. A future job needs explicit rollout.
+ */
+export async function scrubUnavailableBoardLinkText(
+  sql: Store, env: Environment, now = Date.now(),
+): Promise<number> {
+  if (!enabled(env) || env.BZ_BOARD_LINK_SCRUB !== "1" ||
+      !Number.isSafeInteger(now) || now < 0) return 0;
+
+  const rows = await sql.query<{ removed: number }>(`
+    WITH stale AS (
+      SELECT l.id
+      FROM buzzy_board_link_text l
+      WHERE l.revoked_at IS NULL AND (
+        l.expires_at_ms <= CAST($1 AS BIGINT)
+        OR NOT EXISTS (
+          SELECT 1 FROM buzzy_privacy_mode p
+          WHERE p.user_id = l.owner_user_id
+            AND p.mode = l.privacy_mode AND p.updated_at = l.privacy_updated_at
+        )
+      )
+      ORDER BY l.expires_at_ms, l.id
+      LIMIT 100
+      FOR UPDATE OF l SKIP LOCKED
+    ), scrubbed AS (
+      UPDATE buzzy_board_link_text l SET revoked_at = now(), snapshot = '[]'::jsonb
+      FROM stale WHERE l.id = stale.id AND l.revoked_at IS NULL
+      RETURNING 1
+    ) SELECT CAST(count(*) AS INTEGER) AS removed FROM scrubbed
+  `, [now]);
+  return Number(rows[0]?.removed ?? 0);
+}
