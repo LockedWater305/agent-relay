@@ -438,6 +438,32 @@ console.log("the timeline, the captions, the storyboard on the board:");
     ruthAudio.some(line => line.say.includes("No, but we will return") && line.who === VB.NARRATOR && line.speakers?.join("+") === "ruth+orpah") &&
     ruthAudio.some(line => line.say.endsWith("They said to her,") && line.who === VB.NARRATOR && !line.speakers));
 
+  const followThrough = VB.splitSpeechBeats([beat('Still with you.” She replied, “Here is my reply.”', VB.NARRATOR, 21)], {
+    exact: true, source: { continuation: { tag: "", who: "ruth" } },
+    model: [{ ...beat("Still with you. She replied, Here is my reply.", VB.NARRATOR, 22), quoteSpeakers: ["orpah"] }],
+  });
+  ok("a carried quote leaves the first local model speaker hint for the new quotation",
+    followThrough[0]?.who === "ruth" && followThrough[1]?.who === VB.NARRATOR && followThrough[2]?.who === "orpah", followThrough);
+
+  const names = castFor(["Mary", "Mary Magdalene", "Jane", "Mary Jane", "Ruth"]);
+  const namedLines = VB.splitSpeechBeats([beat('Mary Magdalene said, “The first.” Mary Jane and Ruth said, “Together.” Jane said, “Mine next.”', VB.NARRATOR, 23)],
+    { exact: true, cast: names }).filter(line => line.say.startsWith("“"));
+  ok("longer names outrank nested cast names without swallowing distinct group members",
+    namedLines[0]?.who === "mary-magdalene" && namedLines[1]?.speakers?.slice().sort().join("+") === "mary-jane+ruth" && namedLines[2]?.who === "jane", namedLines);
+
+  const postTag = VB.splitSpeechBeats([beat('“We will go,”', VB.NARRATOR, 24), beat("said Orpah and Ruth.", VB.NARRATOR, 25)],
+    { exact: true, cast: ruthCast });
+  ok("a following inverted reporting tag names both shared speakers without model hints, and the tag stays narration",
+    postTag[0]?.speakers?.slice().sort().join("+") === "orpah+ruth" && postTag[1]?.who === VB.NARRATOR && !postTag[1]?.speakers, postTag);
+
+  const pronounCast = castFor(["Naomi", "Jonah"]).map(role => ({ ...role, gender: role.id === "naomi" ? "female" as const : "male" as const }));
+  const pronounLines = VB.splitSpeechBeats([beat('Naomi said, “First.” She said to them, “Second.” Jonah said, “Third.” She said, “Unknown.”', VB.NARRATOR, 26)],
+    { exact: true, cast: pronounCast });
+  const pronounQuotes = pronounLines.filter(line => line.say.startsWith("“"));
+  ok("an unhinted singular pronoun keeps the previous speaker only when the cast metadata fits",
+    pronounQuotes.map(line => line.who).join(",") === ["naomi", "naomi", "jonah", VB.NARRATOR].join(",") &&
+    pronounLines.filter(line => !line.say.startsWith("“")).every(line => line.who === VB.NARRATOR), pronounLines);
+
   const firstVerse = divineName(web.jonah1[0]!);
   const prayer = divineName(web.jonah1[13]!);
   const expectedPrayer = "Therefore they cried to the LORD, and said, “We beg you, LORD, we beg you, don’t let us die for this man’s life, and don’t lay on us innocent blood; for you, LORD, have done as it pleased you.”";

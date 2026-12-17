@@ -1475,7 +1475,7 @@ function quotedParts(beats: Beat[], plainNarration: boolean) {
   return parts;
 }
 
-type SpeechRole = Pick<CastMember, "id" | "name" | "group" | "speaks">;
+type SpeechRole = Pick<CastMember, "id" | "name" | "group" | "speaks"> & Partial<Pick<CastMember, "gender">>;
 
 export interface SourceSpeechContext {
   prefix?: string;
@@ -1531,24 +1531,46 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
   const groups = voices.filter(v => v.group);
   const singles = voices.filter(v => !v.group);
   const namedPeople = cast.filter(v => !v.group && !isNarratorAlias(v.id));
-  const namedAt = (text: string, role: SpeechRole) => {
-    const normal = " " + speechWords(text).join(" ") + " ";
-    const name = " " + speechWords(role.name).join(" ") + " ";
-    return name.trim() ? normal.lastIndexOf(name) : -1;
+  const namedMentions = (text: string, roles: SpeechRole[]) => {
+    const words = speechWords(text);
+    const occupied = new Set<number>();
+    const found: Array<{ role: SpeechRole; at: number }> = [];
+    for (const { role, name } of roles.map(role => ({ role, name: speechWords(role.name) })).filter(v => v.name.length).sort((a, b) => b.name.length - a.name.length)) {
+      for (let at = words.length - name.length; at >= 0; at--) {
+        if (!name.every((word, i) => words[at + i] === word && !occupied.has(at + i))) continue;
+        name.forEach((_, i) => occupied.add(at + i));
+        if (!found.some(v => v.role.id === role.id)) found.push({ role, at });
+      }
+    }
+    return found.sort((a, b) => b.at - a.at);
   };
+  const report = /\b(?:said|asked|answered|replied|cried|called|shouted|sang|prayed|added|told)\b/gi;
+  // An inverted reporting clause ("…," said Maya.) belongs to the preceding
+  // quote. Read only the immediately following narrative, never another quote.
+  const trailing = new Map<number, string>();
+  let prior = -1;
+  for (const part of parts) {
+    if (part.quote >= 0) prior = part.quote;
+    else if (prior >= 0) trailing.set(prior, ((trailing.get(prior) ?? "") + " " + part.say).slice(0, 240));
+  }
   for (const part of parts) {
     if (part.quote < 0 || choices.has(part.quote)) continue;
     const continuation = part.quote === 0 ? source.continuation : undefined;
     const tag = (part.tag ?? "").split(/[.!?;]\s+/).at(-1) ?? "";
-    const report = /\b(?:said|asked|answered|replied|cried|called|shouted|sang|prayed|added|told)\b/gi;
     const verbs = [...tag.matchAll(report)];
-    const subject = verbs.length ? tag.slice(0, verbs.at(-1)!.index) : "";
-    const named = singles.map(role => ({ role, at: namedAt(subject, role) })).filter(v => v.at >= 0).sort((a, b) => b.at - a.at);
+    const lead = verbs.length ? tag.slice(0, verbs.at(-1)!.index) : "";
+    const tail = (trailing.get(part.quote) ?? "").trim();
+    const attached = [...tail.matchAll(report)][0];
+    const after = attached?.index === 0 ? tail.slice(attached[0].length).split(/[.!?;,:]|\bto\b/i, 1)[0]!.trim() : "";
+    // A concrete source name outranks a pronoun or a model hint. Ignore trailing
+    // prose without a reporting verb immediately after a closing quotation.
+    const subject = after && namedMentions(after, [...namedPeople, ...groups]).length ? after : lead;
+    const named = namedMentions(subject, namedPeople);
     const plural = /\b(?:they|both|all|the (?:men|women|sailors|crew|daughters(?:-in-law)?|people|villagers|soldiers|crowd|companions))\b/i.test(subject) ||
       (named.length >= 2 && /\band\b/i.test(subject));
     const model = aligned.get(part.quote);
     const supplied = continuation?.who && continuation.who !== NARRATOR ? continuation.who : undefined;
-    const existingGroup = groups.find(v => namedAt(subject, v) >= 0) ?? groups.find(v => v.id === (supplied ?? model));
+    const existingGroup = namedMentions(subject, groups)[0]?.role ?? groups.find(v => v.id === (supplied ?? model));
     let choice: { who: string; speakers?: string[] };
     if (continuation?.speakers?.length) {
       choice = { who: NARRATOR, speakers: continuation.speakers };
@@ -1557,10 +1579,10 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
       if (group) choice = { who: group.id };
       else if (!cast.length && (supplied || model)) choice = { who: supplied ?? model! };
       else {
-        const namedMembers = namedPeople.filter(role => namedAt(subject, role) >= 0);
-        const members = namedMembers.length >= 2 ? namedMembers.map(role => role.id) : namedPeople
+        const mentioned = new Map(namedMentions((part.context ?? "") + " " + subject, namedPeople).map(({ role, at }) => [role.id, at]));
+        const members = named.length >= 2 ? [...named].reverse().map(({ role }) => role.id) : namedPeople
           .filter(v => v.id !== previousWho || v.id === model)
-          .map(v => ({ v, at: namedAt((part.context ?? "") + " " + subject, v) }))
+          .map(v => ({ v, at: mentioned.get(v.id) ?? -1 }))
           .filter(v => v.at >= 0 || v.v.id === model)
           .sort((a, b) => Number(b.v.id === model) - Number(a.v.id === model) || b.at - a.at)
           .map(v => v.v.id);
@@ -1568,8 +1590,10 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
       }
     } else {
       const selfName = /(?:don['’]t|do not)\s+call me\s+([^.!?,]+)[.!?,]/i.exec(part.say)?.[1];
-      const self = selfName ? singles.find(v => namedAt(selfName, v) === 0)?.id : undefined;
-      choice = { who: named[0]?.role.id ?? self ?? supplied ?? model ?? NARRATOR };
+      const self = selfName ? namedMentions(selfName, singles).find(v => v.at === 0)?.role.id : undefined;
+      const pronoun = /^(she|he)$/i.exec(lead.trim())?.[1]?.toLowerCase();
+      const previous = pronoun ? singles.find(v => v.id === previousWho && v.gender === (pronoun === "she" ? "female" : "male")) : undefined;
+      choice = { who: named.find(v => v.role.speaks)?.role.id ?? self ?? supplied ?? model ?? existingGroup?.id ?? previous?.id ?? NARRATOR };
     }
     choices.set(part.quote, choice);
     if (choice.who !== NARRATOR && !groups.some(v => v.id === choice.who)) previousWho = choice.who;
@@ -1584,7 +1608,7 @@ function speechWords(text: string): string[] {
 /** Fallback quotes borrow their cue by word position, not from a dictionary of common words.
  * Maximum scene/model size is bounded before this alignment (600 chars x 40 model beats). */
 function alignedQuoteSpeakers(
-  parts: Array<{ say: string; quote: number }>, model: Beat[],
+  parts: Array<{ say: string; quote: number }>, model: Beat[], continuing = false,
 ): Map<number, string> {
   const exact = parts.flatMap((part) => speechWords(part.say).map((word) => ({ word, quote: part.quote })));
   // Model text is useful for alignment and candidate voices only. Only source words can open a quote.
@@ -1607,7 +1631,7 @@ function alignedQuoteSpeakers(
       if (a.quote >= 0) {
         const hints = modelHints.get(b.beat) ?? new Map<number, string>();
         if (!hints.has(a.quote)) {
-          const opens = !seenSourceQuotes.has(a.quote);
+          const opens = !(continuing && a.quote === 0) && !seenSourceQuotes.has(a.quote);
           const opener = modelOpeners.get(b.beat) ?? 0;
           hints.set(a.quote, (opens ? b.beat.quoteSpeakers?.[opener] : undefined) ?? b.beat.who);
           if (opens) modelOpeners.set(b.beat, opener + 1);
@@ -1634,7 +1658,7 @@ export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; mode
   const source = options.source ?? {};
   const parts = options.exact ? sourceQuotedParts(beats, source) : quotedParts(beats, false);
   const cues = options.model ?? (options.exact ? beats : []);
-  const aligned = cues.length ? alignedQuoteSpeakers(parts, cues) : new Map<number, string>();
+  const aligned = cues.length ? alignedQuoteSpeakers(parts, cues, !!(options.exact && source.continuation)) : new Map<number, string>();
   const attributed = options.exact ? sourceQuoteRoles(parts, aligned, options.cast ?? [], source) : new Map();
   const ids = new Map<string, number>();
   for (const part of parts) ids.set(part.beat.id, (ids.get(part.beat.id) ?? 0) + 1);
