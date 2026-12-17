@@ -1597,6 +1597,8 @@ function reportingSubject(text: string, after: boolean, roles: readonly SpeechRo
     const inherited = !subject || /\band\s*$/i.test(last);
     if (!subject) subject = cleanSubject(segments.slice(0, -1).reverse().find(s => s.trim()) ?? "");
     if (!subject || /^(?:when|while|if|as|because|although|since|after|before|when at last)\b/i.test(subject)) continue;
+    // A later sentence that merely mentions speaking is not a trailing tag.
+    if (after && /\b(?:when|while|because|although|since|after|before)\b/i.test(subject)) continue;
     // "the speaker lifted ... and said" / "Naomi saw Ruth and said":
     // only the subject at the start of the clause can carry into the next verb.
     if (inherited || /\band\s*$/i.test(before)) {
@@ -1648,9 +1650,11 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
     if (part.quote >= 0) prior = part.quote;
     else if (prior >= 0) trailing.set(prior, ((trailing.get(prior) ?? "") + " " + part.say).slice(0, 240));
   }
-  // A previous source anchor, unlike a model prediction, can license a divine pronoun.
+  // Without an earlier speaker, a singular pronoun may use the model’s hint.
+  // Once any speaker has been established, do not introduce a divine voice by guesswork.
   // The listener is useful for a true call and response ("X spoke to him ... He replied").
   let previousWho = source.previousWho;
+  let hadSpeaker = Boolean(previousWho && previousWho !== NARRATOR);
   let previousFromSource = Boolean(source.previousWho);
   let listener: string | undefined;
   let exchange: { first: string; second: string } | undefined;
@@ -1706,9 +1710,17 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
       const hint = ids.find(v => genderFits(v, pronoun) && (v === exchange?.first || v === exchange?.second));
       const known = genderFits(listener, pronoun) ? listener
         : hint && exchange && (prev === exchange.first || prev === exchange.second) ? hint
-          : genderFits(prev, pronoun) && (!isDivine(prev) || previousFromSource) ? prev : undefined;
-      const fallback = proposed.find(v => !v.group && (!v.gender || v.gender === "any" || genderFits(v.id, pronoun)))?.id ??
-        (!cast.length ? ids.find(id => !isDivine(id) && !isNarratorAlias(id)) : undefined);
+          : genderFits(prev, pronoun) ? prev : undefined;
+      // Keep the model’s order, but relax divine eligibility solely for an
+      // unanchored singular pronoun. Named and plural subjects never use this.
+      const fallback = ids.find(id => {
+        const candidate = byId(id);
+        if (isNarratorAlias(id) || (hadSpeaker && isDivine(id))) return false;
+        if (!cast.length) return true;
+        return !!candidate && candidate.speaks && !candidate.group &&
+          (!sceneCast || sceneCast.has(id)) &&
+          (!candidate.gender || candidate.gender === "any" || genderFits(id, pronoun));
+      });
       choice = { who: known ?? fallback ?? NARRATOR };
       fromSource = Boolean(known && (!isDivine(known) || previousFromSource || exchange && [exchange.first, exchange.second].includes(known)));
     } else if (plural || proposed.length > 1 || proposed.some(v => v.group)) {
@@ -1718,6 +1730,7 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
         (!cast.length ? ids.find(id => !isDivine(id) && !isNarratorAlias(id)) : undefined) ?? NARRATOR };
     }
     choices.set(part.quote, choice);
+    if (choice.who !== NARRATOR || choice.speakers?.length) hadSpeaker = true;
     if (choice.speakers || choice.who === NEUTRAL_CROWD || byId(choice.who)?.group) {
       previousWho = listener = undefined;
       previousFromSource = false;

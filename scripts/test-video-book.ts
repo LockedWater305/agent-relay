@@ -283,7 +283,7 @@ console.log("the timeline, the captions, the storyboard on the board:");
     { id: "b2", say: "“Son of man, stand on your feet, and I will speak with you.”", who: "the-lord", picture: "p", cast: [], focus: "" },
     { id: "b3", say: "The Spirit entered into me", who: "narrator", picture: "p", cast: [], focus: "" },
   ];
-  const kept = passageBeats(spoken, modelSplit, { source: { previousWho: "the-lord", prefix: "The LORD spoke to me." } });
+  const kept = passageBeats(spoken, modelSplit);
   ok("the sentence split keeps a quoted speaker's words in their voice, narration in the narrator's", kept.some((b) => b.who === "the-lord" && /Son of man/.test(b.say)) && kept.some((b) => b.who === "narrator" && /Spirit entered/.test(b.say)), kept.map((b) => [b.who, b.say]));
 }
 
@@ -531,7 +531,15 @@ console.log("the timeline, the captions, the storyboard on the board:");
     exact:true,cast:actsCast,sceneCast:new Set(["god"]),
     model:[{...beat("God was mentioned He said It is late",VB.NARRATOR,32),quoteMembers:[["god"]]}],
   });
-  ok("a divine model hint alone does not identify a singular pronoun", unsupported.at(-1)?.who===VB.NARRATOR,unsupported);
+  ok("a singular pronoun with no earlier speaker can use an eligible divine model hint", unsupported.at(-1)?.who==="god",unsupported);
+  const angelCast = [...actsCast, ...castFor(["Angel"]).map(c=>({...c,gender:"male" as const}))];
+  const angelLine = 'The angel said, “First.” He said, “Second.”';
+  const angelFollowup = VB.splitSpeechBeats([beat(angelLine,VB.NARRATOR,33)], {
+    exact:true,cast:angelCast,sceneCast:new Set(["angel","god"]),
+    model:[{...beat(bare(angelLine),VB.NARRATOR,33),quoteMembers:[["angel"],["god"]]}],
+  }).filter(b => b.say.startsWith("“"));
+  ok("a divine model hint does not replace an earlier source-identified angel",
+    angelFollowup.length===2 && angelFollowup.every(b=>b.who==="angel"),angelFollowup);
 
   const firstVerse = divineName(web.jonah1[0]!);
   const prayer = divineName(web.jonah1[13]!);
