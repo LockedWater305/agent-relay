@@ -217,6 +217,264 @@
     closeBtn.focus();
   }
 
+  // Read-only private Team feed. An explicit roster-derived selection scopes every request.
+  // Keep it out of both document Share and the public/personal inspiration surfaces.
+  function makeTeamInspiration(uid, isCurrent) {
+    var ownerId = /^[A-Za-z0-9_-]{1,120}$/;
+    var itemId = /^ti_[a-f0-9]{32}$/;
+    var privateApi = "/api/buzzy/team/inspiration";
+    var choices = [];
+    var active = null;
+    var request = null;
+    var version = 0;
+    var locked = typeof window.bzPrivacy === "function" && window.bzPrivacy() === "lockdown";
+
+    var root = make("section", "sh-team-feed");
+    root.setAttribute("aria-label", "Team inspiration");
+    root.hidden = true;
+
+    var opener = make("button", "sh-btn", "Team inspiration");
+    opener.type = "button";
+    opener.setAttribute("aria-controls", uid + "-team-inspiration");
+    opener.setAttribute("aria-expanded", "false");
+    var panel = make("div", "sh-team-feed-panel");
+    panel.id = uid + "-team-inspiration";
+    panel.hidden = true;
+
+    var label = make("label", "sh-field");
+    label.appendChild(make("span", "sh-field-label", "Choose one team"));
+    var chooser = make("select", "sh-input");
+    label.appendChild(chooser);
+    var openTeam = make("button", "sh-btn sh-btn-primary", "Open team inspiration");
+    openTeam.type = "button";
+    openTeam.disabled = true;
+
+    var heading = make("h4", "sh-team-feed-title");
+    heading.hidden = true;
+    heading.tabIndex = -1;
+    var status = make("p", "sh-status");
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+
+    var list = make("ol", "sh-team-feed-list");
+    list.hidden = true;
+    var detail = make("section", "sh-team-feed-detail");
+    detail.setAttribute("aria-label", "Selected shared text");
+    detail.hidden = true;
+    var parts = make("div", "sh-team-feed-parts");
+    var back = make("button", "sh-btn", "Back to team list");
+    back.type = "button";
+    detail.append(parts, back);
+    var target = null;
+
+    panel.append(
+      make("p", "sh-note", "Read saved text shared with one team. No public or personal suggestions are mixed into this list."),
+      label, openTeam, heading, status, list, detail
+    );
+    root.append(opener, panel);
+
+    function stop() {
+      version++;
+      if (request) request.abort();
+      request = null;
+    }
+
+    function reset() {
+      stop();
+      active = null;
+      target = null;
+      clear(list);
+      clear(parts);
+      list.hidden = true;
+      detail.hidden = true;
+      heading.hidden = true;
+      say(heading, "");
+      say(status, "");
+    }
+
+    function collapse() {
+      reset();
+      panel.hidden = true;
+      chooser.selectedIndex = 0;
+      openTeam.disabled = true;
+      opener.setAttribute("aria-expanded", "false");
+    }
+
+    function dateLabel(value) {
+      if (typeof value !== "string" || value.length > 45) return "";
+      var date = new Date(value);
+      if (Number.isNaN(date.getTime())) return "";
+      return date.toLocaleDateString(undefined, { dateStyle: "medium", timeZone: "UTC" });
+    }
+
+    function setRoster(data) {
+      collapse();
+      choices = [];
+      var seen = new Set();
+      var acting = data.acting;
+      if (acting && acting.isOwner === true && acting.role === "owner" &&
+          typeof acting.accountId === "string" && ownerId.test(acting.accountId)) {
+        choices.push({ id: acting.accountId, label: "My team (you own it)" });
+        seen.add(acting.accountId);
+      }
+      var otherTeams = (Array.isArray(data.memberOf) ? data.memberOf : []).filter(function (m) {
+        return m && m.status === "active" && typeof m.owner_user_id === "string" && ownerId.test(m.owner_user_id) &&
+          (m.role === "admin" || m.role === "member" || m.role === "reviewer");
+      }).slice().sort(function (a, b) { return a.owner_user_id.localeCompare(b.owner_user_id); });
+      var joined = 0;
+      otherTeams.forEach(function (m) {
+        if (seen.has(m.owner_user_id)) return;
+        seen.add(m.owner_user_id);
+        var when = dateLabel(m.accepted_at);
+        choices.push({ id: m.owner_user_id,
+          label: "Joined team " + (++joined) + " (" + ROLE_NAMES[m.role] + (when ? ", joined " + when : "") + ")" });
+      });
+
+      clear(chooser);
+      var blank = make("option", null, "Select a team");
+      blank.value = "";
+      chooser.appendChild(blank);
+      choices.forEach(function (c, i) {
+        var opt = make("option", null, c.label);
+        opt.value = String(i + 1); // this dialog's index, never the account ID
+        chooser.appendChild(opt);
+      });
+      root.hidden = locked || !choices.length;
+    }
+
+    async function read(team, item) {
+      stop();
+      var mine = version;
+      var abort = new AbortController();
+      request = abort;
+      var url = privateApi + (item ? "/" + encodeURIComponent(item) : "") + "?owner=" + encodeURIComponent(team.id);
+      var result = { status: 0, data: null };
+      try {
+        var res = await fetch(url, { method: "GET", credentials: "same-origin", cache: "no-store",
+          headers: { Accept: "application/json" }, signal: abort.signal });
+        result = { status: res.status, data: res.ok ? await res.json() : null };
+      } catch (_) { /* cancelled or unavailable */ }
+      finally { if (request === abort) request = null; }
+      return isCurrent() && mine === version && active === team && !panel.hidden ? result : null;
+    }
+
+    function unavailable(result, isDetail) {
+      return result.status === 401 || result.status === 403 || result.status === 404
+        ? (isDetail ? "That text is no longer available to you in this team."
+          : "Team inspiration isn’t available for this team right now.")
+        : "Couldn’t load team inspiration. Try again.";
+    }
+
+    function showDetail(item, returnTo) {
+      var team = active;
+      if (!team || !isCurrent() || panel.hidden) return;
+      target = returnTo;
+      list.hidden = true;
+      detail.hidden = false;
+      clear(parts);
+      say(status, "Loading shared text…");
+      back.focus();
+      read(team, item.id).then(function (result) {
+        if (!result) return;
+        var data = result.data;
+        var messages = data && data.ok === true && data.item && data.item.id === item.id && data.item.messages;
+        if (result.status !== 200 || !Array.isArray(messages) || messages.length !== item.messages ||
+            !messages.every(function (m) {
+              return m && (m.role === "user" || m.role === "assistant") && typeof m.text === "string" &&
+                m.text.trim() && new TextEncoder().encode(m.text).length <= 4096 &&
+                !/(?:https?:\/\/|\/api\/|\b(?:data|blob):)/i.test(m.text);
+            })) {
+          say(status, unavailable(result, true));
+          return;
+        }
+        say(status, "");
+        messages.forEach(function (m) {
+          var line = make("article", "sh-team-feed-part");
+          line.append(make("strong", null, m.role === "user" ? "Author" : "Assistant"), make("pre", null, m.text));
+          parts.appendChild(line);
+        });
+      });
+    }
+
+    chooser.addEventListener("change", function () {
+      reset();
+      openTeam.disabled = !choices[chooser.selectedIndex - 1];
+    });
+    opener.addEventListener("click", function () {
+      if (!isCurrent() || root.hidden) return;
+      if (!panel.hidden) { collapse(); return; }
+      panel.hidden = false;
+      opener.setAttribute("aria-expanded", "true");
+      chooser.focus();
+    });
+    back.addEventListener("click", function () {
+      if (!active) return;
+      stop();
+      clear(parts);
+      detail.hidden = true;
+      list.hidden = false;
+      say(status, "");
+      if (target && target.isConnected) target.focus();
+      target = null;
+    });
+    openTeam.addEventListener("click", function () {
+      var selected = choices[chooser.selectedIndex - 1];
+      if (!selected || !isCurrent() || panel.hidden) return;
+      reset();
+      active = selected;
+      say(heading, "Shared text in " + selected.label);
+      heading.hidden = false;
+      heading.focus();
+      say(status, "Loading team inspiration…");
+      read(selected, "").then(function (result) {
+        if (!result) return;
+        var data = result.data;
+        var items = data && data.ok === true && data.items;
+        var ids = new Set();
+        if (result.status !== 200 || !Array.isArray(items) || items.length > 40 || !items.every(function (item) {
+          if (!item || typeof item.id !== "string" || !itemId.test(item.id) || ids.has(item.id) ||
+              !Number.isInteger(item.messages) || item.messages < 1 || item.messages > 8) return false;
+          ids.add(item.id);
+          return true;
+        })) {
+          say(status, unavailable(result, false));
+          return;
+        }
+        if (!items.length) { say(status, "No saved text has been shared with this team yet."); return; }
+        say(status, "");
+        list.hidden = false;
+        items.forEach(function (item, index) {
+          var row = make("li");
+          var button = make("button", "sh-btn", "View shared text " + (index + 1));
+          button.type = "button";
+          button.addEventListener("click", function () {
+            if (active === selected && list.contains(button)) showDetail(item, button);
+          });
+          var when = dateLabel(item.createdAt);
+          row.append(button, make("span", "sh-team-feed-meta", item.messages +
+            (item.messages === 1 ? " message" : " messages") + (when ? " · " + when : "")));
+          list.appendChild(row);
+        });
+      });
+    });
+
+    function privacyChanged(event) {
+      locked = !!event.detail && event.detail.mode === "lockdown";
+      var focused = root.contains(document.activeElement);
+      if (locked) collapse();
+      root.hidden = locked || !choices.length;
+      if (locked && focused && !root.parentElement.hidden) {
+        var dialog = root.closest('[role="dialog"]');
+        if (dialog) dialog.focus();
+      }
+    }
+    window.addEventListener("bz:privacy", privacyChanged);
+    return { root: root, setRoster: setRoster, collapse: collapse, dispose: function () {
+      collapse();
+      window.removeEventListener("bz:privacy", privacyChanged);
+    } };
+  }
+
   function open(options) {
     options = options || {};
     if (window.beezilla) { openOnDesktop(options); return; }
@@ -371,6 +629,8 @@
       });
     }
     teamPanel.appendChild(inviteForm);
+    var teamInspiration = teamOnly ? makeTeamInspiration(uid, current) : null;
+    if (teamInspiration) teamPanel.appendChild(teamInspiration.root);
 
     // Public: the warning first, then the link once it exists.
     var publicPanel = make("section", "sh-panel sh-panel-public");
@@ -466,6 +726,7 @@
     function loadTeam() {
       if (teamLoading) return;
       teamLoading = true;
+      if (teamInspiration) teamInspiration.setRoster({});
       say(teamStatus, "Loading your team…");
       api("GET", "/api/buzzy/team").then(function (res) {
         teamLoading = false;
@@ -484,6 +745,7 @@
           say(joinedNote, joined === 1 ? "You’re a member of one team." : "You’re a member of " + joined + " teams.");
           noMembers.hidden = !owner || res.data.members.length !== 0;
           showInviteBtn.hidden = !owner || hasTeam || showingInviteForm;
+          teamInspiration.setRoster(res.data);
         }
         inviteForm.hidden = !owner || (teamOnly && !hasTeam && !showingInviteForm);
         ownerNote.hidden = owner;
@@ -606,6 +868,8 @@
     function minimise() {
       if (minimised || !current()) return;
       lastFocus = dialog.contains(document.activeElement) ? document.activeElement : null;
+      if (teamInspiration && teamInspiration.root.contains(lastFocus)) lastFocus = null;
+      if (teamInspiration) teamInspiration.collapse();
       minimised = true;
       root.hidden = true;
       pill.hidden = false;
@@ -626,6 +890,7 @@
     function close() {
       if (!current()) return;
       session = null;
+      if (teamInspiration) teamInspiration.dispose();
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("focusin", onFocusIn, true);
       if (root.parentNode) root.parentNode.removeChild(root);

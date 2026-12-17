@@ -476,3 +476,14 @@ html[data-theme="light"] .sh-pill {
   outline: 3px solid var(--sh-accent);
   outline-offset: 2px;
 }
+
+/* Read-only Team inspiration: never style public/share cards as team items. */
+.sh-team-feed { min-width: 0; padding-top: .7rem; border-top: 1px solid var(--sh-border); }
+.sh-team-feed-panel { min-width: 0; }
+.sh-team-feed-panel select { width: 100%; min-width: 0; max-width: 100%; margin-bottom: .55rem; }
+.sh-team-feed-title { margin: .7rem 0; overflow-wrap: anywhere; }
+.sh-team-feed-list { list-style: none; margin: 0; padding: 0; }
+.sh-team-feed-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; margin: .35rem 0; }
+.sh-team-feed-meta { color: var(--sh-muted); font-size: .82rem; }
+.sh-team-feed-part { min-width: 0; margin: .45rem 0 .8rem; }
+.sh-team-feed-part pre { margin: .25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
