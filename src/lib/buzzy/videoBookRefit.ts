@@ -20,9 +20,9 @@ export function quoteRemaining(data: BookData, left: number, prices: PriceTable)
   const eligible = data.brief.source.kind === "original" && tailStart > 0 &&
     scenes.slice(tailStart).every((s) => s.state === "planned" && !s.passage && !s.beats.length && !s.shots.length && !s.music);
   const groupCount = new Map(data.cast.map((c) => [c.id, Math.max(1, c.groupVoices?.length ?? 0)]));
-  const eligible = new Set(data.cast.filter(c => !c.group && (c.kind === "person" || c.kind === "creature")).map(c => c.id));
+  const ensembleMembers = new Set(data.cast.filter(c => !c.group && (c.kind === "person" || c.kind === "creature")).map(c => c.id));
   const takesFor = (b: Beat) => b.speakers?.length
-    ? Math.max(1, new Set(b.speakers.filter(id => eligible.has(id))).size)
+    ? Math.max(1, new Set(b.speakers.filter(id => ensembleMembers.has(id))).size)
     : groupCount.get(b.who) ?? 1;
   const rawCost = (plan: Scene[], target: number) => {
     const needsSheets = data.brief.format !== "audiobook";
