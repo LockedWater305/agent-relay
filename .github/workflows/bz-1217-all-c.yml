@@ -1,0 +1,64 @@
+name: Verify the combined video-book fixes
+on:
+  push:
+    branches: ['slack/BZ-1217-ALL-C']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: development
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - id: deps
+        run: npm ci --no-audit --no-fund
+      - run: npm run pretypecheck
+      - name: npx --no-install tsx scripts/test-video-book.ts
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npx --no-install tsx scripts/test-video-book.ts
+      - name: npx --no-install tsx scripts/test-vb5-book-progress-plan.ts
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npx --no-install tsx scripts/test-vb5-book-progress-plan.ts
+      - name: npx --no-install tsx scripts/test-delivery-claims.ts
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npx --no-install tsx scripts/test-delivery-claims.ts
+      - name: npx --no-install tsx scripts/test-image-turn.ts
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npx --no-install tsx scripts/test-image-turn.ts
+      - name: npx --no-install tsx scripts/test-animate.ts
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npx --no-install tsx scripts/test-animate.ts
+      - name: node --test scripts/test-video-book-board-watch.mjs scripts/test-vb3-page-placement.mjs
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node --test scripts/test-video-book-board-watch.mjs scripts/test-vb3-page-placement.mjs
+      - name: node scripts/test-one-style.mjs
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: node scripts/test-one-style.mjs
+      - name: npx --no-install tsc --noEmit
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' }}
+        run: npx --no-install tsc --noEmit
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NODE_ENV: development
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - id: deps
+        run: npm ci --no-audit --no-fund
+      - run: npm run build
+        env:
+          NODE_ENV: production
+      - run: npm run test:ci
