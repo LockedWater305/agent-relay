@@ -3800,7 +3800,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const toolTurnNeeded = explicitDocumentRequest || browserTurn || diagramIntent || arithmeticTool;
     const useVoiceLane =
       surface === "voice" && !!req.speech && voiceAvailable() && !toolTurnNeeded;
-    if (useVoiceLane) { spokeThisTurn = true; lane = "audio"; }
+    if (useVoiceLane && !bookResult?.replyText) { spokeThisTurn = true; lane = "audio"; }
     if (surface === "voice" && !useVoiceLane) {
       // Say WHY the audio lane was skipped — otherwise a slow text turn looks
       // like a slow voice model.
@@ -3811,7 +3811,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       );
     }
     const llmStarted = Date.now();
-    if (useVoiceLane) {
+    if (bookResult?.replyText) {
+      // The worker's receipt, not a second model, states what the book actually started.
+      reply = { content: bookResult.replyText, toolCalls: [], usage: null, usageLedger: [], unreportedCalls: 0, latencyMs: 0, model: "", finishReason: "stop" };
+    } else if (useVoiceLane) {
       const spoken = await voiceCompletion(
         messages,
         { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400 },
@@ -5750,7 +5753,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       finalReply = kept || deliveryDisclaimer(reason);
     }
   }
-  finalReply = bookProgress.restore(finalReply);
+  finalReply = bookResult?.replyText ?? bookProgress.restore(finalReply);
   // A 3D turn's reply went through checks written for audio and pictures: "a 3D
   // model of a race track" is not a song, and "a 3D logo" is not a drawing. When one
   // of them rewrote it, say the one sentence that is true instead.

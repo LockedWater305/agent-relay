@@ -62,3 +62,29 @@ jobs:
         env:
           NODE_ENV: production
       - run: npm run test:ci
+  postgres-picture-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: beezilla_video_book_fixture
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres -d beezilla_video_book_fixture" --health-interval 5s --health-timeout 3s --health-retries 15
+    env:
+      NODE_ENV: development
+      BZ_VB_POSTGRES_PROBE: '1'
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/beezilla_video_book_fixture?sslmode=disable
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: node scripts/migrate.mjs
+      - run: npx --yes tsx@4.23.16 scripts/test-video-book.ts

@@ -87,58 +87,66 @@ export async function generateImage(prompt: string, opts?: { referenceImages?: s
     };
   }
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    return {
-      ok: false,
-      code: res.status === 402 ? "provider_plan_required" : "provider_error",
-      error: `provider ${res.status}: ${text.slice(0, 300)}`,
-      ms: Date.now() - started,
-    };
-  }
+  try {
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      return {
+        ok: false,
+        code: res.status === 402 ? "provider_plan_required" : "provider_error",
+        error: `provider ${res.status}: ${text.slice(0, 300)}`,
+        ms: Date.now() - started,
+      };
+    }
 
-  const body = (await res.json().catch(() => null)) as unknown;
-  const picked = pickImageUrl(body);
-  if (!picked.url) {
-    // The shape is logged, never the payload: an image response is megabytes of
-    // base64 and printing it is both useless and a leak. Key names and part types
-    // are what tell the next reader whether the provider changed its envelope.
-    console.warn(
-      "[buzzy/art] no image in the provider payload:",
-      JSON.stringify(describePayload(body)).slice(0, 800),
-      picked.reason ? `(reason: ${picked.reason})` : "",
-    );
+    const body = (await res.json().catch(() => null)) as unknown;
+    const picked = pickImageUrl(body);
+    if (!picked.url) {
+      // The shape is logged, never the payload: an image response is megabytes of
+      // base64 and printing it is both useless and a leak. Key names and part types
+      // are what tell the next reader whether the provider changed its envelope.
+      console.warn(
+        "[buzzy/art] no image in the provider payload:",
+        JSON.stringify(describePayload(body)).slice(0, 800),
+        picked.reason ? `(reason: ${picked.reason})` : "",
+      );
+      return {
+        ok: false,
+        code: "no_image",
+        error: picked.reason || "the provider answered without an image",
+        ms: Date.now() - started,
+      };
+    }
+
+    // Only the data URL header needs a pattern; the payload can be many megabytes.
+    const inline = /^data:(image\/[a-z0-9.+-]+);base64,/i.exec(picked.url.slice(0, 96));
+    if (inline) {
+      const bytes = Buffer.from(picked.url.slice(inline[0].length), "base64");
+      if (!bytes.byteLength) {
+        return { ok: false, code: "no_image", error: "decoded image was empty", ms: Date.now() - started };
+      }
+      return { ok: true, bytes, contentType: inline[1]!, ms: Date.now() - started, model: IMAGE_MODEL };
+    }
+
+    // Not every deployment inlines the bytes. A signed or plain https URL is just
+    // as much an image; fetch it now, because the provider's links expire and the
+    // Library must hold the bytes, not a link that dies tomorrow.
+    if (/^https?:\/\//i.test(picked.url)) {
+      const got = await fetchImageUrl(picked.url, started);
+      return got;
+    }
+
     return {
       ok: false,
       code: "no_image",
-      error: picked.reason || "the provider answered without an image",
+      error: `image arrived in an unsupported form: ${picked.url.slice(0, 24)}…`,
       ms: Date.now() - started,
     };
+  } catch (cause) {
+    const error = cause instanceof Error ? cause : new Error("Could not process the image response");
+    const redact = (value: string) => value.replace(/data:image\/[^\s)]+/gi, "[image data]");
+    console.error("[buzzy/art] could not process the image response", redact(error.stack ?? error.message));
+    return { ok: false, code: "response_error", error: redact(error.message).slice(0, 200), ms: Date.now() - started };
   }
-
-  const inline = /^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i.exec(picked.url);
-  if (inline) {
-    const bytes = Buffer.from(inline[2]!, "base64");
-    if (!bytes.byteLength) {
-      return { ok: false, code: "no_image", error: "decoded image was empty", ms: Date.now() - started };
-    }
-    return { ok: true, bytes, contentType: inline[1]!, ms: Date.now() - started, model: IMAGE_MODEL };
-  }
-
-  // Not every deployment inlines the bytes. A signed or plain https URL is just
-  // as much an image; fetch it now, because the provider's links expire and the
-  // Library must hold the bytes, not a link that dies tomorrow.
-  if (/^https?:\/\//i.test(picked.url)) {
-    const got = await fetchImageUrl(picked.url, started);
-    return got;
-  }
-
-  return {
-    ok: false,
-    code: "no_image",
-    error: `image arrived in an unsupported form: ${picked.url.slice(0, 24)}…`,
-    ms: Date.now() - started,
-  };
 }
 
 /** The image URL inside a chat-completions payload, whatever envelope it used. */

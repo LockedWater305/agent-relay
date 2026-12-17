@@ -408,7 +408,7 @@ export function statusLine(row: BookRow): string {
     const why = row.held_for === "budget"
       ? `waiting for your budget (the rest costs about ${dollars(restCost(row))})`
       : row.held_for === "quota" ? "today's picture or music limit is used up; I'll carry on when it resets"
-      : row.held_for === "provider" ? `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
+      : row.held_for === "provider" ? (d.pictureFailures ?? 0) >= 2 ? PICTURE_PAUSE : `${makerWords(d.providerFailure?.maker)} isn't answering; I'll try again soon`
       : "waiting for your answer";
     return `${made} · ${why} · spent ${money}`;
   }
@@ -474,7 +474,11 @@ const GO_WORDS = /\b(?:keep going|carry on|continue|go ahead|resume|finish it|ma
 const GO_ONLY = /^\s*(?:(?:please|let['’]s)\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:with\s+)?(?:it|the (?:video ?book|book|video)))?(?:\s+please)?\s*[.!]*\s*$/i;
 const AMOUNT_ONLY = /\$\s*\d[\d,]*(?:\.\d{1,2})?(?:\s*k\b)?|\busd\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|usd)\b|\b(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)[ -]+){1,4}(?:dollars?|bucks)\b|\b\d[\d,]*(?:\.\d{1,2})?\b/gi;
 function budgetOnly(words: string): boolean {
-  const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim();
+  const normalized = words.toLowerCase().replace(/’/g, "'").replace(AMOUNT_ONLY, "#").trim()
+    .replace(/^(?:(?:okay|ok|yes|sure)[,\s]+)+/, "")
+    .replace(/^go ahead(?:,\s*|\s+with\s+)/, "")
+    .replace(/^(?:you can\s+|i'll give (?:it|this)\s+)/, "")
+    .replace(/^#\s+(?:is fine|is good|works)[.!]*$/, "#");
   return /^(?:please\s+)?(?:(?:let's\s+)?(?:use|spend|add|set|increase|raise|top\s*up)(?:\s+(?:the\s+)?budget)?(?:\s+(?:to|by|up to|at most))?\s+|(?:my\s+|the\s+)?budget(?:\s+(?:is|of))?\s+|(?:up to|at most|max(?:imum)?)\s+|another\s+)?#(?:\s+(?:more|extra|on top|tops|max(?:imum)?|budget|or less|at most))?(?:\s+(?:for|on)\s+(?:it|this|(?:the|this)\s+(?:video ?book|audio ?book|book|video)))?(?:\s+please)?[.!]*$/.test(normalized);
 }
 
@@ -484,6 +488,7 @@ export function isBookControl(words: string): boolean {
   const text = words.trim().replace(/[.!?]+$/, "").trim();
   if (/^(?:please\s+)?(?:keep going|carry on|continue|go ahead|resume|finish it|make the rest|do the rest|go on)(?:\s+(?:please|with (?:it|the book|the video book)))?$/i.test(text)) return true;
   if (budgetInWords(text) == null) return false;
+  if (budgetOnly(text)) return true;
   return /^(?:please\s+)?(?:(?:go ahead|keep going|continue|resume|carry on)\s+(?:with\s+)?|(?:spend|add|set (?:the )?budget(?: to)?|make it|use|budget(?: is|:)?)\s*|(?:up to|at most|maximum|max|another)\s+)*(?:(?:\$\s*|USD\s*)\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s*(?:dollars?|bucks|USD))(?:\s+(?:more|extra|on top|please))?$/i.test(text);
 }
 
@@ -518,9 +523,12 @@ export async function noteFromPerson(sql: Sql, row: BookRow, words: string): Pro
     }
     const wantsGo = GO_WORDS.test(words) || said != null || out.queued;
     // A change to a finished book makes it again where it changed (only what changed is remade).
-    const exhausted = (row.data.providerFailure?.count ?? 0) >= PROVIDER_FAILURE_LIMIT;
+    const exhausted = (row.data.providerFailure?.count ?? 0) >= PROVIDER_FAILURE_LIMIT || (row.data.pictureFailures ?? 0) >= 2;
     if (wantsGo && (!exhausted || explicitResume) && (row.status === "stopped" || row.status === "held" || row.status === "failed" || (row.status === "done" && out.queued))) {
-      if (explicitResume) delete row.data.providerFailure;
+      if (explicitResume) {
+        delete row.data.providerFailure;
+        delete row.data.pictureFailures;
+      }
       row.status = "running";
       row.held_for = null;
       row.resume_at = null;
@@ -615,6 +623,28 @@ function makerWords(maker?: ProviderMaker): string {
     default: return "a maker";
   }
 }
+const PICTURE_PAUSE = "Pictures aren't coming through right now, so I've paused before spending more.";
+class FailedPictureAttempt extends Error {}
+
+function pictureFailed(row: BookRow, context: string, cause: unknown): string {
+  const error = cause instanceof Error ? cause : new Error(String(cause));
+  const stack = (error.stack ?? error.message).replace(/data:image\/[^\s)]+/gi, "[image data]");
+  console.error("[video-book] " + context, row.id, stack);
+  if (!(cause instanceof FailedPictureAttempt)) row.data.pictureFailures = (row.data.pictureFailures ?? 0) + 1;
+  const frames = stack.split("\n").slice(1).flatMap(frame => {
+    const hit = /^\s*at\s+(?:(.+?)\s+\()?(.+?):(\d+):(\d+)\)?$/.exec(frame);
+    if (!hit) return [];
+    const path = hit[2]!.replaceAll("\\", "/");
+    const file = path.split("/").at(-1) ?? "";
+    if (!path.includes("/src/lib/") && !/(?:videoBook|pictureChange|entitlements|^art[.-]|^server[.-])/i.test(file)) return [];
+    return [(hit[1] || "<anonymous>") + " (" + file + ":" + hit[3] + ")"];
+  }).slice(0, 2);
+  const message = error.message.replace(/data:image\/[^\s)]+/gi, "[image data]").slice(0, 160);
+  log(row.data, context + " (" + message + ")" + (frames.length ? "; " + frames.join("; ") : "") + ".");
+  if ((row.data.pictureFailures ?? 0) >= 2) throw new Hold("provider", 0, PICTURE_PAUSE);
+  return message;
+}
+
 class Hold extends Error {
   constructor(public why: HeldFor, public resumeInMs = 0, message = "", public maker?: ProviderMaker) {
     super(message || why);
@@ -1196,9 +1226,13 @@ async function paidPicture(sql: Sql, row: BookRow, prompt: string, refs: string[
     if (made.ok && made.bytes) {
       return toJpeg(made.bytes, made.contentType ?? "image/png");
     }
-    if (made.code === "not_configured") throw new Error("the picture maker is not configured");
+    row.data.pictureFailures = (row.data.pictureFailures ?? 0) + 1;
+    if (made.code === "not_configured" || (row.data.pictureFailures ?? 0) >= 2) {
+      throw new FailedPictureAttempt(made.code === "response_error" ? made.error
+        : made.code ? "Image provider result: " + made.code : "The picture maker didn't return a picture");
+    }
   }
-  throw providerHold("pictures");
+  throw new FailedPictureAttempt("The picture maker didn't return a picture");
 }
 
 async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
@@ -1208,12 +1242,13 @@ async function makeSheet(sql: Sql, row: BookRow, c: CastMember): Promise<void> {
     const made = await paidPicture(sql, row, sheetPrompt(c, d.pillars), []);
     const kept = await keepFile(sql, row, made.bytes, `Sheet - ${c.name.replace(/[\\/]+/g, " ")}.jpg`, made.contentType);
     c.sheet = { ...kept, w: made.w, h: made.h, prompt: "sheet", version: (c.sheet?.version ?? 0) + 1 };
+    delete d.pictureFailures;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     log(d, `Made the ${c.kind === "object" || c.kind === "place" ? "object" : "character"} sheet for ${c.name}.`);
   } catch (e) {
     if (e instanceof Hold) throw e;
+    pictureFailed(row, `Couldn't make the sheet for ${c.name}`, e);
     c.sheetFailed = true;
-    log(d, `Couldn't make the sheet for ${c.name} (${e instanceof Error ? e.message.slice(0, 120) : "error"}); the scenes will describe them instead.`);
   }
 }
 
@@ -1472,7 +1507,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
       delete sc.afterVoiceEdit;
     } else {
       sc.state = "voiced";
-      sc.shots = shotsFromBeats(sc, sc.shots);
+      sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1));
     }
     timeScenes(d.scenes);
     return true;
@@ -1480,7 +1515,7 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
   if (sc.state === "voiced") {
     row.stage = `scene:${sc.n}:pictures`;
     if (d.brief.format === "audiobook") { sc.state = "pictured"; return false; }
-    if (!sc.shots.length) sc.shots = shotsFromBeats(sc, sc.shots);
+    if (!sc.shots.length) sc.shots = shotsFromBeats(sc, sc.shots, d.scenes[d.scenes.indexOf(sc) - 1]?.shots.at(-1));
     const i = sc.shots.findIndex((s) => !s.picture && !s.failed);
     if (i >= 0) {
       const shot = sc.shots[i]!;
@@ -1504,32 +1539,32 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
 
 async function pictureShot(sql: Sql, row: BookRow, sc: Scene, shot: Shot, i: number): Promise<void> {
   const d = row.data;
-  const refs: string[] = [];
-  const roles: Array<{ role: "sheet" | "previous"; name?: string }> = [];
-  for (const id of shot.cast.slice(0, 3)) {
-    const c = d.cast.find((x) => x.id === id);
-    if (!c?.sheet) continue;
-    const url = await assetDataUrl(sql, row.user_id, c.sheet.assetId);
-    if (url) { refs.push(url); roles.push({ role: "sheet", name: c.name }); }
-  }
-  const prevShot = i > 0 ? sc.shots[i - 1] : d.scenes.find((s) => s.n === sc.n - 1)?.shots.slice(-1)[0];
-  if (prevShot?.picture && refs.length < 4) {
-    const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
-    if (url) { refs.push(url); roles.push({ role: "previous" }); }
-  }
-  const words = shot.beats.map((id) => sc.beats.find((b) => b.id === id)?.say ?? "").join(" ") ||
-    sc.beats.find((b) => b.id === sc.shots[i - 1]?.beats[0])?.say || sc.summary;
   try {
+    const refs: string[] = [];
+    const roles: Array<{ role: "sheet" | "previous"; name?: string }> = [];
+    for (const id of shot.cast.slice(0, 3)) {
+      const c = d.cast.find((x) => x.id === id);
+      if (!c?.sheet) continue;
+      const url = await assetDataUrl(sql, row.user_id, c.sheet.assetId);
+      if (url) { refs.push(url); roles.push({ role: "sheet", name: c.name }); }
+    }
+    const prevShot = i > 0 ? sc.shots[i - 1] : d.scenes.find((s) => s.n === sc.n - 1)?.shots.slice(-1)[0];
+    if (prevShot?.picture && refs.length < 4) {
+      const url = await assetDataUrl(sql, row.user_id, prevShot.picture.assetId);
+      if (url) { refs.push(url); roles.push({ role: "previous" }); }
+    }
+    const words = shot.beats.map((id) => sc.beats.find((b) => b.id === id)?.say ?? "").join(" ") ||
+      sc.beats.find((b) => b.id === sc.shots[i - 1]?.beats[0])?.say || sc.summary;
     const made = await paidPicture(sql, row, shotPrompt(shot, sc, d.pillars, roles, words), refs);
     const kept = await keepFile(sql, row, made.bytes, `Scene ${sc.n} - picture ${i + 1}.jpg`, made.contentType);
     shot.picture = { ...kept, w: made.w, h: made.h };
+    delete d.pictureFailures;
     await mergeAndSave(sql, row);   // kept and counted before anything else can fail
     const focus = await findFocus(sql, row, kept.assetId, shot.focusWords);
     shot.move = { ...shot.move, focus };
   } catch (e) {
     if (e instanceof Hold) throw e;
-    shot.failed = e instanceof Error ? e.message.slice(0, 200) : "error";
-    log(d, `Scene ${sc.n}, picture ${i + 1} didn't work (${shot.failed}); the one before stays on screen.`);
+    shot.failed = pictureFailed(row, `Scene ${sc.n}, picture ${i + 1} didn't work`, e);
   }
 }
 

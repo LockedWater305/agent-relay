@@ -58,8 +58,15 @@ async function freePort(): Promise<number> {
 // The stand-in for every model, started before any module reads its settings.
 const dir = mkdtempSync(join(tmpdir(), "vb-test-"));
 const LOG = join(dir, "standin.jsonl");
+const postgresProbe = process.env.BZ_VB_POSTGRES_PROBE === "1";
+if (postgresProbe) {
+  const db = new URL(process.env.DATABASE_URL ?? "");
+  if (db.protocol !== "postgresql:" || db.hostname !== "127.0.0.1" || db.port !== "5432" ||
+      db.username !== "postgres" || db.password || db.pathname !== "/beezilla_video_book_fixture" ||
+      db.search !== "?sslmode=disable") throw new Error("Postgres probe requires the disposable loopback fixture");
+}
 const port = await freePort();
-const standin: ChildProcess = spawn(process.execPath, ["scripts/standin-video-book-provider.mjs", "--port", String(port), "--log", LOG], { stdio: ["ignore", "pipe", "inherit"] });
+const standin: ChildProcess = spawn(process.execPath, ["scripts/standin-video-book-provider.mjs", "--port", String(port), "--log", LOG, ...(postgresProbe ? ["--large-picture-probe", "1"] : [])], { stdio: ["ignore", "pipe", "inherit"] });
 await new Promise<void>((resolve) => standin.stdout!.once("data", () => resolve()));
 process.on("exit", () => standin.kill());
 const base = `http://127.0.0.1:${port}`;
@@ -75,7 +82,7 @@ Object.assign(process.env, {
   BZ_DEFAULT_PLAN: "pro",
   BZ_VB_STARTER_BUDGET: "3",
 });
-delete process.env.DATABASE_URL;
+if (!postgresProbe) delete process.env.DATABASE_URL;
 delete process.env.BRAVE_API_KEY;
 delete process.env.BZ_VB_VOICES;
 
@@ -183,6 +190,11 @@ console.log("one picture per spoken beat, 4.5 to 9 seconds:");
   ok("a short beat shares the picture before it; a long one gets a closer second picture", sc.shots.length === 5 && sc.shots[0]!.beats.join() === "b1,b2" && sc.shots[1]!.closer === true && sc.shots[3]!.closer === true && sc.shots[4]!.beats.join() === "b4", sc.shots.map((s) => [s.beats, s.closer]));
   const lone = { n: 2, id: "s2", title: "t", summary: "", emotion: "", cast: [], beats: [beat("c1", 3), beat("c2", 8.5)], shots: [] as import("../src/lib/buzzy/videoBook").Shot[], state: "voiced" as const };
   lone.shots = VB.shotsFromBeats(lone);
+  const pair = VB.shotsFromBeats({ id: "same-subject", beats: [
+    { id: "p1", say: "From the deck Jonah watches the sea and turns to the sailors around him.", who: "narrator", picture: "Jonah looks up.", cast: ["jonah"], focus: "Jonah’s upturned face", visualBeat: "p1" },
+    { id: "p2", say: "Across the deck Jonah hears the crew calling from the bow of the ship.", who: "narrator", picture: "A nearer portrait.", cast: ["jonah"], focus: "Jonah's upturned face", visualBeat: "p2" },
+  ] });
+  ok("consecutive shots with the same intended subject switch to a real cutaway", pair.length === 2 && pair[0]!.focusWords !== pair[1]!.focusWords && pair[1]!.cast.length === 0 && pair[1]!.prompt.includes("Do not center the prior subject"), pair);
   ok("a short first beat joins the one after it (and the long result gets its closer picture)", lone.shots.length === 2 && lone.shots[0]!.beats.join() === "c1,c2" && lone.shots[0]!.prompt === "picture c2" && lone.shots[1]!.closer === true, lone.shots);
   VB.timeScenes([lone]);
   const lone2 = lone.shots.map((s) => (s.end ?? 0) - (s.start ?? 0));
@@ -487,6 +499,14 @@ ok("scene 1 made, scene 2 not", row.data.scenes[0]?.state === "done" && row.data
   ok("bare animation continuation and stop do not go to a held book", continued === null && stopped === null);
   const heldBudget = await bookTurnKind({ ...opts, message, otherMaker: true, continuationOnly: true });
   const named = await bookTurnKind({ ...opts, message: "Continue the video book", otherMaker: true, continuationOnly: true });
+  for (const [words, dollars] of [
+    ["Let’s use $5 for it", 5], ["Let’s spend $10 on it", 10], ["OK, $10 is fine", 10], ["You can spend $20", 20],
+    ["Sure, use $3", 3], ["Spend up to $10 on this", 10], ["Yes go ahead, $10", 10], ["I’ll give it $5", 5],
+  ] as const) {
+    const next = await bookTurnKind({ ...opts, message: words, otherMaker: true, continuationOnly: true });
+    ok("natural budget keeps its amount and reaches the held book: " + words,
+      next?.kind === "note" && next.row.id === started.id && next.row.status === "held" && job.budgetInWords(words) === dollars);
+  }
   ok("explicit budget and a named book still reach the held book during animation continuation",
     heldBudget?.kind === "note" && heldBudget.row.status === "held" && heldBudget.row.id === started.id && named?.kind === "note");
   for (const offline of [false, true]) {
@@ -604,6 +624,13 @@ ok("their rewrite of scene 2's card reached the book as their words", row.data.i
 
 // A change of character: only that character's pictures are made again.
 const before = calls().filter((x) => x.kind === "image").length;
+if (postgresProbe) {
+  const pictures = calls().filter(c => c.kind === "image");
+  ok("Postgres and the delayed large gateway envelope store consecutive successful images",
+    row.status === "done" && pictures.length >= 5 && row.data.scenes.flatMap(sc => sc.shots).every(shot => !!shot.picture)
+      && pictures.every(image => Number(image.refs) <= 4), { pictures: pictures.length, status: row.status });
+  process.exit(failures ? 1 : 0);
+}
 const wheelPicsBefore = row.data.scenes.flatMap((s) => s.shots.filter((x) => !x.cast.includes("ezekiel")).map((x) => x.picture?.assetId));
 await job.noteFromPerson(sql, row, "make Ezekiel older, with a grey beard");
 await job.settled(started.id);
@@ -751,6 +778,9 @@ row = (await job.getBook(sql, started.id))!;
     const quote = VB.dollars(prices.find((e) => e.format === "videobook")!.dollars);
     const movie = VB.dollars(prices.find((e) => e.format === "movie")!.dollars);
     ok("fixed chapter is quoted at 3 minutes 29 seconds from 491 WEB words and realistic pauses, not the fallback", !!sent?.note.includes("3 minutes 29 seconds") && !!sent.note.includes(quote) && requested === 1, sent?.quoteEvidence);
+    ok("Jonah's displayed receipt uses the exact source estimate and adds no intro or effects",
+      !!sent?.replyText?.includes("3 minutes 29 seconds") && sent.replyText.includes(quote) &&
+      !/[\x60*_]|single narrator|storm sounds|full series|30-second intro|I am going with this/i.test(sent.replyText), sent?.replyText);
     ok("fixed-text runtime is not a follow-up question", !!sent && !sent.note.includes("How long should it be?") && sent.note.includes("Who is it for?"));
     const first = "The video book costs about " + quote + " for 3 minutes 29 seconds. A movie would cost " + movie + ". The starter amount is $3.";
     const verified = verifyReply(first, { toolResults: [sent?.quoteEvidence] }, "enforce");
@@ -838,6 +868,10 @@ row = (await job.getBook(sql, started.id))!;
     ok("Ruth's first reply uses the requested audiobook format and says the starter covers the first scene", !!started?.note.includes("AN AUDIOBOOK") && !!started.note.includes("covers the first scene") && !/sheet|full movie/i.test(started.note));
     ok("Ruth's first reply never asks against the recipe but includes the music question and actual default",
       !!started && !/Narrator only|separate voices|prefer audiobook or video|How long should it be/.test(started.note) && started.note.includes("What music should accompany it?") && started.note.includes("quiet acoustic harp"));
+    const displayed = started?.replyText ?? "";
+    ok("Ruth's displayed receipt is plain and audio-only, with no invented scenes or movie price",
+      displayed.includes("audiobook") && displayed.includes("starter amount covers the first scene") &&
+      !/[\x60*_]|sheet|watch|storyboard|movie|single narrator|sound effects|full series|30-second intro|I am going with this/i.test(displayed), displayed);
     ok("Ruth's budget choices do not promise sheets", !!started?.choice?.note?.includes("first scene") && !/sheet/i.test(started.choice.note));
     if (started?.videoBook) await job.settled(started.videoBook.id);
     const ruth = started?.videoBook ? await job.getBook(sql, started.videoBook.id) : null;
@@ -897,6 +931,69 @@ row = (await job.getBook(sql, started.id))!;
     after.data.scenes.find((s)=>s.title === "The Rubicon")?.beats.some((b)=>b.who === "caesar" && b.say === "The die is cast.") === true);
   console.log(`Roman Republic quote: ${note}`);
   console.log(`Roman Republic plan: ${after.data.brief.minutes} estimated min, fixture ${VB.spentDollars(after.data.spend)} dollars, scenes: ${after.data.scenes.map((s)=>`${s.title} (${s.plannedSeconds == null ? "starter" : (s.plannedSeconds / 60).toFixed(2) + " min planned"})`).join(" | ")}`);
+}
+
+// Exercise post-fetch stack containment and the exact manual spending pause without calling a provider.
+{
+  const { generateImage } = await import("../src/lib/buzzy/art");
+  const priorFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+    if (url.startsWith(base + "/v1/") && body.modalities?.includes("image")) {
+      requests++;
+      const response = new Response("{}");
+      response.json = async () => ({ get choices() { throw new RangeError("Maximum call stack size exceeded"); } });
+      return response;
+    }
+    return priorFetch(input, init);
+  };
+  let heldId: string | null = null;
+  try {
+    const handled = await generateImage("Synthetic stack failure");
+    ok("an exception after image fetch returns a typed failure, not a bare RangeError",
+      !handled.ok && handled.code === "response_error" && /call stack/i.test(handled.error ?? ""));
+    requests = 0;
+    const start = await job.startVideoBook({ userId, sessionId: sessionId + "-image-hold", words, ask: VB.videoBookAsk(words)!, brief });
+    heldId = start.id;
+    await job.settled(start.id);
+    const paused = (await job.getBook(sql, start.id))!;
+    ok("two failed image attempts hold the book with no retry time or subsequent picture spend",
+      requests === 2 && paused.status === "held" && paused.held_for === "provider" && paused.resume_at === null
+      && paused.data.pictureFailures === 2 && paused.data.spend.pictures === 2
+      && paused.data.log.some(line => JSON.stringify(line).includes("paused before spending more"))
+      && paused.data.log.some(line => JSON.stringify(line).includes("paidPicture")), { requests, status: paused.status, resume: paused.resume_at, log: paused.data.log.slice(-4) });
+    await job.noteFromPerson(sql, paused, "Let's use $10 for it");
+    await job.settled(start.id);
+    ok("changing the budget does not bypass the picture failure pause", requests === 2 && (await job.getBook(sql, start.id))?.status === "held");
+  } finally {
+    globalThis.fetch = priorFetch;
+  }
+  if (heldId) {
+    const paused = (await job.getBook(sql, heldId))!;
+    const resumed = await job.noteFromPerson(sql, paused, "keep going");
+    await job.settled(heldId);
+    const advanced = (await job.getBook(sql, heldId))!;
+    ok("explicit continuation retries the image and clears the streak after a successful picture",
+      resumed.resumed === true && !advanced.data.pictureFailures && advanced.data.cast.some(role => !!role.sheet),
+      { status: advanced.status, streak: advanced.data.pictureFailures });
+  }
+}
+
+{
+  const { runInNewContext } = await import("node:vm");
+  const events: string[] = [];
+  const localWindow = { BeeZillaMotion: { cropAt: () => ({ x: 0, y: 0, w: 40, h: 30 }) }, BeeZillaVideoBook: undefined as unknown as { drawFrame: (ctx: unknown, timeline: unknown, images: unknown, time: number, w: number, h: number) => void } };
+  runInNewContext(readFileSync("public/buzzy/videobook.js", "utf8"), { window: localWindow });
+  const ctx = { save() {}, restore() {}, fillRect() {}, drawImage() { events.push("picture"); }, fillText(title: string) { events.push(title); } };
+  const sim = { title: "Jonah", palette: {}, chapters: [{ start: 0, title: "At the port" }, { start: 5, title: "The storm" }],
+    shots: [{ id: "first", start: 0, end: 12, motionEnd: 3, fade: 0.6 }, { id: "later", start: 10, end: 12, fade: 0.6 }] };
+  localWindow.BeeZillaVideoBook.drawFrame(ctx, sim, { first: { width: 40, height: 30 } }, 6, 640, 360);
+  ok("the last good picture stays up through a missing scene", events.join() === "picture", events);
+  events.length = 0;
+  localWindow.BeeZillaVideoBook.drawFrame(ctx, sim, {}, 6, 640, 360);
+  ok("a scene with no available pictures draws its chapter title instead of black", events.join() === "The storm", events);
 }
 
 standin.kill();

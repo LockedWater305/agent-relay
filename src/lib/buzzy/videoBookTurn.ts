@@ -129,6 +129,8 @@ export interface BookTurnResult {
   note: string;
   /** System-computed figures, separate from instructions or user/model text. */
   quoteEvidence?: string;
+  /** Plain, verified first reply. Never send the sizing model's guesses to Talk. */
+  replyText?: string;
   videoBook?: { id: string; title: string; status: string; started: boolean };
   refusal?: { code: string; error: string };
   mediaProgress?: BookMediaProgress;
@@ -170,7 +172,7 @@ export async function runBookTurn(opts: {
         refusal: { code: "not_configured", error: "Video books aren't switched on here yet." },
       };
     }
-    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Video book maker", parent: "agent", state: "running", detail: "starting your video book — the storyboard goes up here" });
+    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Book maker", parent: "agent", state: "running", detail: "Sizing your book" });
     const brief = await quickBrief(opts.message);
     const started = await startVideoBook({ userId: opts.userId, sessionId: opts.sessionId, words: opts.message, ask: t.ask, brief });
     const chosen = started.estimates.find((e) => e.format === started.format)!;
@@ -179,7 +181,15 @@ export async function runBookTurn(opts: {
     const audioOnly = started.format === "audiobook";
     const estimates = estimatesLine(audioOnly ? [chosen] : started.estimates, length);
     const starterWork = audioOnly ? "the first scene so they have something to listen to" : "the character sheets and the first scene so they have something to watch";
-    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Video book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${length} — the storyboard is going up on the Idea Board` });
+    opts.onFlow?.({ kind: "skill", id: "skill:video-book", title: "Book maker", parent: "agent", state: "done", detail: `${chosen.label}, about ${length}` });
+    const kind = audioOnly ? "audiobook" : "video book";
+    const replyText = [
+      `I started your ${kind}. The full ${kind} is about ${length} and is estimated to cost ${dollars(chosenCost)}.`,
+      started.fixedSeconds != null ? "The narration uses the source text without an added introduction." : "",
+      started.budget != null ? `Your spending limit is ${dollars(started.budget)}.`
+        : started.starter > 0 ? `The ${dollars(started.starter)} starter amount covers the first scene. Choose a budget to continue after that.`
+        : "Choose a budget to start making it.",
+    ].filter(Boolean).join(" ");
     const questions = started.questions.map((q, i) => `${i + 1}. ${q.ask}${q.why ? ` (${q.why})` : ""}${q.options.length ? ` [answers: ${q.options.join(" / ")}]` : ""}`).join("\n");
     const money = started.budget != null
       ? `Their budget, in their own words: ${dollars(started.budget)} — ${started.fixedSeconds == null ? `the book is sized to fit it (${length})` : `the full fixed text takes about ${length} and would cost about ${dollars(chosenCost)}`}; it stops at that amount.`
@@ -209,7 +219,7 @@ export async function runBookTurn(opts: {
       if (!choice.options.some((o) => o.suggested)) choice.options[1 < choice.options.length ? 1 : 0]!.suggested = true;
     }
     return {
-      note, quoteEvidence: `${estimates}\n${money}`, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice,
+      note, replyText, quoteEvidence: `${estimates}\n${money}`, videoBook: { id: started.id, title: brief.title, status: "running", started: true }, choice,
       mediaProgress: { pictures: started.pictures && (started.budget ?? started.starter) > 0, pendingScenes: [] },
     };
   }
