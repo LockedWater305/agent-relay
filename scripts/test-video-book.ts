@@ -410,6 +410,7 @@ console.log("the timeline, the captions, the storyboard on the board:");
 
   const ruth = divineName(web.ruth1.join(" "));
   const ruthCast = castFor(["Naomi", "Ruth", "Orpah", "Bethlehem women"], "Bethlehem women");
+  ruthCast.find(role => role.id === "orpah")!.speaks = false; // The source still identifies a line shared with Ruth.
   const expectedVoices = ["naomi", "ruth+orpah", "naomi", "naomi", "ruth", "bethlehem-women", "naomi"];
   const ruthModel: ReturnType<typeof beat>[] = [];
   const expectedRuth: Array<{ words: string; who: string }> = [];
@@ -842,7 +843,7 @@ row = (await job.getBook(sql, started.id))!;
   const ensemble = structuredClone(row);
   const actors = [
     { id: "ruth-fixture", name: "Ruth", kind: "person" as const, speaks: true, gender: "female" as const, look: "", head: "", age: "", voice: "marin" },
-    { id: "orpah-fixture", name: "Orpah", kind: "person" as const, speaks: true, gender: "female" as const, look: "", head: "", age: "", voice: "coral" },
+    { id: "orpah-fixture", name: "Orpah", kind: "person" as const, speaks: false, gender: "female" as const, look: "", head: "", age: "" },
   ];
   ensemble.data.cast.push(...actors);
   ensemble.budget_cents = 500;
@@ -859,7 +860,7 @@ row = (await job.getBook(sql, started.id))!;
   sc.state = "done";
   const timeline = VB.buildTimeline(ensemble.id, ensemble.data);
   ok("Ruth and Orpah render two distinct voice takes mixed into one timed line with both names",
-    JSON.stringify(recorded.map(c => c.voice)) === JSON.stringify(actors.map(actor => actor.voice)) &&
+    recorded.length === 2 && recorded[0]?.voice === "marin" && recorded[1]?.voice !== recorded[0]?.voice &&
     !!audio && audio.spokenBy?.length === 2 && timeline.voice[0]?.speaker === "Ruth and Orpah" &&
     ensemble.data.spend.voiceSeconds > audio.seconds, { recorded, speaker: timeline.voice[0]?.speaker });
 }

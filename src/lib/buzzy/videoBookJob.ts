@@ -1491,7 +1491,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   if (exact) {
     const said = beats.map((b) => b.say).join(" ");
     const source = passageSpeechContext(d, sc);
-    const cast = d.cast.filter(role => speakingIds.has(role.id));
+    const cast = d.cast;
     // Even if the model preserves words, its quotation marks do not set scene state or voice.
     beats = passageBeats(sc.passage!, beats, { source, cast });
     if (said !== sc.passage!.replace(/\s+/g, " ").trim()) {
@@ -1532,8 +1532,10 @@ export function passageBeats(passage: string, model: Beat[] = [], options: {
   };
   for (const sentence of sentences) {
     const words = sentence.split(/\s+/);
-    for (let i = 0; i < words.length; i += 24) {
-      const part = words.slice(i, i + 24).join(" ");
+    // Do not add timing breaks to normal sentences. Split only unusually long runs.
+    const max = words.length > 40 ? 24 : words.length;
+    for (let i = 0; i < words.length; i += max) {
+      const part = words.slice(i, i + max).join(" ");
       if (cur && `${cur} ${part}`.split(/\s+/).length > 25) flush();
       cur = cur ? `${cur} ${part}` : part;
       if (cur.split(/\s+/).length >= 12) flush();
@@ -1558,10 +1560,17 @@ async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
       const prices = priceTable();
       const secs = beatSeconds(b);
       const sharedIds = new Set(b.speakers ?? []);
-      const members = d.cast.filter(c => sharedIds.has(c.id) && c.speaks && !c.group);
+      const members = d.cast.filter(c => sharedIds.has(c.id) && !c.group && (c.kind === "person" || c.kind === "creature"));
       const who = d.cast.find(c => c.id === b.who);
-      if ((who && (!who.voice || who.group && !who.groupVoices?.length)) || members.some(c => !c.voice)) recast(d);
+      if ((who && (!who.voice || who.group && !who.groupVoices?.length)) || members.some(c => c.speaks && !c.voice)) recast(d);
+      const reserved = new Set<string>([narratorVoice, ...d.cast.flatMap(c => [c.voice, ...(c.groupVoices ?? [])])].filter((v): v is string => Boolean(v)));
       const distinctMembers = [...new Map(members.filter(c => c.voice).map(c => [c.voice!, c])).values()];
+      // A minor role may be marked visual-only by the planner even though the source
+      // puts them in this line. Use a free voice for the joint take, never someone else's.
+      for (const member of members.filter(c => !c.voice)) {
+        const voice = resolveRoleVoice(member, voiceList(), reserved, "character", member.gender);
+        if (voice) { reserved.add(voice); distinctMembers.push({ ...member, voice }); }
+      }
       const mixed = distinctMembers.length >= 2;
       // A speaking group costs one take per distinct voice. Never turn a shared line into a solo.
       const voices = mixed ? distinctMembers.map(c => c.voice!)

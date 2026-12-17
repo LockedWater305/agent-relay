@@ -1530,6 +1530,7 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
   let previousWho = source.previousWho;
   const groups = voices.filter(v => v.group);
   const singles = voices.filter(v => !v.group);
+  const namedPeople = cast.filter(v => !v.group && !isNarratorAlias(v.id));
   const namedAt = (text: string, role: SpeechRole) => {
     const normal = " " + speechWords(text).join(" ") + " ";
     const name = " " + speechWords(role.name).join(" ") + " ";
@@ -1556,7 +1557,8 @@ function sourceQuoteRoles(parts: ExactQuotePart[], aligned: Map<number, string>,
       if (group) choice = { who: group.id };
       else if (!cast.length && (supplied || model)) choice = { who: supplied ?? model! };
       else {
-        const members = named.length >= 2 ? named.map(v => v.role.id) : singles
+        const namedMembers = namedPeople.filter(role => namedAt(subject, role) >= 0);
+        const members = namedMembers.length >= 2 ? namedMembers.map(role => role.id) : namedPeople
           .filter(v => v.id !== previousWho || v.id === model)
           .map(v => ({ v, at: namedAt((part.context ?? "") + " " + subject, v) }))
           .filter(v => v.at >= 0 || v.v.id === model)
