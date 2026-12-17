@@ -133,7 +133,7 @@
     highlight: null,      // the ids of the bots lit up for the folder in view (null: none)
     folderSeq: 0,
   };
-  var rail = null, scroll = null, inner = null, list = null, addRow = null, addBtn = null, toggleBtn = null, edge = null, msgEl = null, tab = null;
+  var rail = null, scroll = null, inner = null, list = null, addRow = null, addBtn = null, toggleBtn = null, edge = null, msgEl = null, tab = null, teamPhone = null;
   var modal = null, modalOpener = null;
   var panel = null, panelHead = null, panelBody = null, panelEdge = null;
   var retryTimer = 0, msgTimer = 0;
@@ -1032,6 +1032,20 @@
   }
 
   // ── the strip: build, open, size ─────────────────────────────────────────
+  function teamEntry(id) {
+    var b = el("button", "bzag-team", { id: id, type: "button", "aria-label": "My team", title: "My team", "aria-haspopup": "dialog" });
+    var mark = svg('<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" d="M12 1.5 21 6.75v10.5L12 22.5l-9-5.25V6.75z"/><circle fill="currentColor" cx="9" cy="9" r="2.2"/><circle fill="currentColor" cx="15.4" cy="9.5" r="1.8"/><path fill="currentColor" d="M5.5 16.4v-1a3.5 3.5 0 0 1 7 0v1zm8 0v-1a4.4 4.4 0 0 0-.7-2.4 2.8 2.8 0 0 1 5.4 1.4v2z"/></svg>');
+    mark.setAttribute("aria-hidden", "true");
+    b.appendChild(mark);
+    var label = el("span", "bzag-team-text");
+    label.textContent = "My team";
+    b.appendChild(label);
+    b.addEventListener("click", function () {
+      if (window.BeeZillaShare && typeof window.BeeZillaShare.openTeam === "function") window.BeeZillaShare.openTeam(b);
+    });
+    return b;
+  }
+
   function build() {
     if (rail) return;
     rail = el("aside", "", { id: "bzAgents", "aria-label": "Your Zilla agents" });
@@ -1067,6 +1081,7 @@
     toggleBtn.appendChild(tt);
     foot.appendChild(toggleBtn);
     rail.appendChild(foot);
+    rail.appendChild(teamEntry("bzTeamRail"));
 
     edge = el("div", "bzag-edge", { role: "separator", "aria-orientation": "vertical", "aria-label": "Make the agents sidebar wider or narrower", tabindex: "0" });
     rail.appendChild(edge);
@@ -1081,6 +1096,8 @@
     tab = el("button", "", { id: "bzAgentsTab", type: "button", "aria-label": "Show your Zilla agents", title: "Your Zilla agents" });
     tab.appendChild(beeFace(el("img", "", { alt: "", draggable: "false" })));
     document.body.appendChild(tab);
+    teamPhone = teamEntry("bzTeamPhone");
+    document.body.appendChild(teamPhone);
 
     wire(close);
   }
@@ -1330,6 +1347,7 @@
   function drop() {
     if (rail) { rail.remove(); rail = null; }
     if (tab) { tab.remove(); tab = null; }
+    if (teamPhone) { teamPhone.remove(); teamPhone = null; }
     root.classList.remove("bz-has-agents", "bz-agents-open", "bz-agents-anim", "bz-agents-drawer");
     root.style.removeProperty("--bzag-w");
   }

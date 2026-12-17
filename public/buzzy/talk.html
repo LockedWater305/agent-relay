@@ -492,6 +492,19 @@
       gap: 0.75rem;
       min-width: 0;
     }
+    #bzTeamTextActions:empty { display: none; }
+    .talk-sub-right:has(#bzTeamTextActions > button) { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+    #bzTeamTextActions { min-width: 0; max-width: 100%; }
+    #bzTeamTextActions > button { min-height: 36px; max-width: 100%; padding: .2rem .65rem; border-radius: 999px; white-space: normal; font-size: .8rem; cursor: pointer; }
+    .bz-team-text-dialog { max-width: min(36rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); color: #f2f2f2; background: #171717; border: 1px solid #565656; border-radius: 12px; }
+    .bz-team-text-dialog::backdrop { background: rgba(0, 0, 0, .64); }
+    .bz-team-text-dialog fieldset { margin: .7rem 0; }
+    .bz-team-text-dialog label { display: flex; gap: .5rem; align-items: flex-start; }
+    .bz-team-text-dialog fieldset input { margin-top: .25rem; flex: none; }
+    .bz-team-text-dialog .bz-team-text-part { min-width: 0; margin: .45rem 0; }
+    .bz-team-text-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+    .bz-team-text-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
     /* Hero utilities: Speak replies stays visible; Recent work / History / New
        session fold into one menu so the company name owns the line. */
     .hero-actions {
@@ -1816,6 +1829,7 @@
              dropped on the bar; this link is for a phone or a pasted letter. -->
         <span class="talk-sub-right">
           <button type="button" id="privacyChip" class="privacy-chip hidden"></button>
+          <span id="bzTeamTextActions"></span>
         </span>
       </div>
       <p id="voiceStatus" class="voice-status hidden" role="status"></p>
@@ -2615,6 +2629,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     let chatEpoch = 0;
     function advanceChatEpoch() {
       chatEpoch++;
+      if (window.BeeZillaTeamText) window.BeeZillaTeamText.clear();
       if (window.__bzStopThinkingClock) window.__bzStopThinkingClock();
       if (window.__bzStageTimer) { clearInterval(window.__bzStageTimer); window.__bzStageTimer = null; }
       var oldThinking = document.getElementById("thinkingIndicator");
@@ -9194,7 +9209,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             '<button type="button" class="sc-summarize">Summarize</button>' +
             "</div>";
           fillTalkFaces(card);
-          card.querySelector(".sc-open").addEventListener("click", function () { openSession(s); });
+          card.querySelector(".sc-open").addEventListener("click", function () { openSession(s, null, true); });
           card.querySelector(".sc-rename").addEventListener("click", function () { renameSession(s, card); });
           card.querySelector(".sc-summarize").addEventListener("click", function () { summarizeSession(s); });
           list.appendChild(card);
@@ -9236,7 +9251,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     };
 
     let openSeq = 0;
-    async function openSession(s, stillWanted) {
+    async function openSession(s, stillWanted, fromHistory) {
+      if (!stillWanted && window.BeeZillaTeamText) window.BeeZillaTeamText.clear();
       // An open from History is a new request; a quiet refresh (stillWanted) never cancels
       // one: it gives way to any open started after it.
       const mine = stillWanted ? openSeq : ++openSeq, ep = chatEpoch;
@@ -9293,6 +9309,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         renderChatMessages();
         renderSlotChecklist();
         closeSessionsDrawer();
+        if (fromHistory && window.BeeZillaTeamText) window.BeeZillaTeamText.showSaved(s.id);
       } catch (e) {
         sessionsError("Couldn't open that session. Try again in a moment.");
       }
@@ -9569,6 +9586,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
 <script src="/buzzy/open-boards.js"></script>
 <script src="/buzzy/qr.js"></script>
 <script src="/buzzy/share.js"></script>
+<script src="/buzzy/team-text.js"></script>
 <script src="/buzzy/page-share.js"></script>
 <script src="/buzzy/waveform.js"></script>
 <script src="/buzzy/orchestration.js"></script>

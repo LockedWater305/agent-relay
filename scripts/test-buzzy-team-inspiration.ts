@@ -7,14 +7,15 @@ const migration = readFileSync(new URL("../migrations/0100_buzzy_team_inspiratio
 const fixtures = `
   CREATE TABLE buzzy_sessions (id TEXT PRIMARY KEY, user_id TEXT NOT NULL);
   CREATE TABLE buzzy_chat_messages (
-    id BIGINT PRIMARY KEY, user_id TEXT NOT NULL, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL
+    id BIGINT PRIMARY KEY, user_id TEXT NOT NULL, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
   CREATE TABLE buzzy_privacy_mode (user_id TEXT PRIMARY KEY, mode TEXT NOT NULL);
   CREATE TABLE buzzy_team_members (
     owner_user_id TEXT NOT NULL, member_user_id TEXT NOT NULL, email TEXT NOT NULL, role TEXT NOT NULL, status TEXT NOT NULL
   );
   INSERT INTO buzzy_sessions VALUES ('alpha_session', 'alpha'), ('bravo_session', 'bravo');
-  INSERT INTO buzzy_chat_messages VALUES
+  INSERT INTO buzzy_chat_messages (id, user_id, session_id, role, content) VALUES
     (101, 'alpha', 'alpha_session', 'user', 'First saved selection'),
     (102, 'alpha', 'alpha_session', 'assistant', 'Second saved selection'),
     (103, 'alpha', 'alpha_session', 'assistant', 'Not selected'),
@@ -137,7 +138,7 @@ test("valid reviewed snapshot is scoped to one Team; the other active Team stays
   assert.equal((await w.route(null, "alpha", "GET", item)).status, 401);
   assert.equal((await w.route(w.who("stranger"), "alpha", "GET", item)).status, 404);
   assert.equal((await w.route(w.who("mod"), "alpha", "DELETE", item)).status, 404);
-  await w.query("INSERT INTO buzzy_chat_messages VALUES (108, 'alpha', 'alpha_session', 'user', 'Later unshared turn')");
+  await w.query("INSERT INTO buzzy_chat_messages (id, user_id, session_id, role, content) VALUES (108, 'alpha', 'alpha_session', 'user', 'Later unshared turn')");
   assert.deepEqual((await w.route(w.who("member"), "alpha", "GET", item)).body, { ok: true, item: { id: item, messages: w.excerpt } });
 });
 
@@ -184,4 +185,85 @@ test("source deletion and changed ownership hide all of the item, not a partial 
   assert.deepEqual((await w.route(w.who("member"))).body.items, []);
   await w.query("DELETE FROM buzzy_sessions WHERE id = 'alpha_session'");
   assert.equal((await w.query("SELECT item_id FROM buzzy_team_inspiration_parts")).length, 0);
+});
+
+test("the owner's source picker returns exact, previewable saved text with no extra metadata", async (t) => {
+  const w = await world(); t.after(w.close);
+  await w.query("INSERT INTO buzzy_sessions VALUES ('second_session', 'alpha'), ('empty_session', 'alpha')");
+  await w.query(`INSERT INTO buzzy_chat_messages
+    (id, user_id, session_id, role, content, created_at) VALUES
+    (999999999999999991, 'alpha', 'alpha_session', 'user', '  Exact bytes stay  ', '2040-01-01 12:00:00'),
+    (122, 'alpha', 'alpha_session', 'assistant', '   ', '2040-01-01 12:00:00'),
+    (123, 'alpha', 'alpha_session', 'user', 'Attachment data:image/png;base64,fixture', '2040-01-01 12:00:00'),
+    (124, 'alpha', 'second_session', 'assistant', 'Elsewhere stays out', '2040-01-01 12:00:00'),
+    (125, 'alpha', 'bravo_session', 'assistant', 'Crossed session owner stays out', '2040-01-01 12:00:00'),
+    (126, 'alpha', 'alpha_session', 'tool', 'A non-conversation event', '2040-01-01 12:00:00')`);
+  const reply = await w.route(w.who("alpha"), "alpha", "GET", "source", "alpha_session");
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body, { ok: true, owner: "alpha", sessionId: "alpha_session", messages: [
+    { id: "101", role: "user", text: "First saved selection" },
+    { id: "102", role: "assistant", text: "Second saved selection" },
+    { id: "103", role: "assistant", text: "Not selected" },
+    { id: "999999999999999991", role: "user", text: "  Exact bytes stay  " },
+  ] });
+  const preview = await w.route(w.who("alpha"), "alpha", "POST", "preview", {
+    session: "alpha_session", messages: ["101", "102", "103", "999999999999999991"],
+  });
+  assert.equal(preview.status, 200, "every offered ID is an eligible exact saved selection");
+  assert.deepEqual((await w.route(w.who("alpha"), "alpha", "GET", "source", "empty_session")).body,
+    { ok: true, owner: "alpha", sessionId: "empty_session", messages: [] });
+  assert.deepEqual(await w.query("SELECT item_id FROM buzzy_team_inspiration_parts"), []);
+});
+
+test("the source picker fails closed for foreign accounts, foreign sessions, missing scope, and Lockdown", async (t) => {
+  const w = await world(); t.after(w.close);
+  const source = (who: TeamInspirationPrincipal | null, owner: string, session: unknown) =>
+    w.route(who, owner, "GET", "source", session);
+  assert.deepEqual(await source(null, "alpha", "alpha_session"), { status: 401, body: { ok: false, code: "signed_out" } });
+  assert.deepEqual(await source(w.who("alpha", false), "alpha", "alpha_session"),
+    { status: 403, body: { ok: false, code: "verified_sign_in_required" } });
+  const unavailable = { status: 404, body: { ok: false, code: "team_item_unavailable" } };
+  // These include active member/admin, active reviewer of Bravo, pending invite and outsider.
+  for (const id of ["member", "mod", "pending", "stranger"]) {
+    assert.deepEqual(await source(w.who(id), "alpha", "alpha_session"), unavailable);
+  }
+  assert.deepEqual(await source(w.who("member"), "bravo", "bravo_session"), unavailable);
+  assert.deepEqual(await source(w.who("bravo"), "alpha", "alpha_session"), unavailable);
+  assert.deepEqual(await source(w.who("alpha"), "alpha", "bravo_session"), unavailable);
+  assert.deepEqual(await source(w.who("alpha"), "", "alpha_session"), unavailable);
+  assert.deepEqual(await source(w.who("alpha"), "alpha", "unknown_session"), unavailable);
+  assert.deepEqual(await source(w.who("alpha"), "alpha", "alpha/session"), unavailable);
+  assert.deepEqual(await source(w.who("alpha"), "alpha", undefined), unavailable);
+  assert.deepEqual(await w.route(w.who("alpha"), "alpha", "POST", "source", { session: "alpha_session" }), unavailable);
+  await w.query("INSERT INTO buzzy_privacy_mode VALUES ('alpha', 'lockdown')");
+  assert.deepEqual(await source(w.who("alpha"), "alpha", "alpha_session"), unavailable);
+  const bravo = await source(w.who("bravo"), "bravo", "bravo_session");
+  assert.deepEqual(bravo.body, { ok: true, owner: "bravo", sessionId: "bravo_session",
+    messages: [{ id: "106", role: "user", text: "Other owner saved text" }] });
+});
+
+test("the source picker uses the latest bounded rows, oldest first, with stable numeric ties and byte bounds", async (t) => {
+  const w = await world(); t.after(w.close);
+  await w.query("INSERT INTO buzzy_sessions VALUES ('bounded_session', 'alpha')");
+  for (let i = 200; i < 245; i++) {
+    await w.query(`INSERT INTO buzzy_chat_messages
+      (id, user_id, session_id, role, content, created_at)
+      VALUES ($1, 'alpha', 'bounded_session', 'user', $2, '2040-01-01 12:00:00')`, [i, "Line " + i]);
+  }
+  // A later timestamp with a lower ID comes after the numeric tie group.
+  const maxBytes = "é".repeat(2048);
+  await w.query(`INSERT INTO buzzy_chat_messages
+    (id, user_id, session_id, role, content, created_at) VALUES
+    (199, 'alpha', 'bounded_session', 'assistant', $1, '2040-01-01 12:00:01'),
+    (246, 'alpha', 'bounded_session', 'assistant', $2, '2040-01-01 12:00:02'),
+    (0, 'alpha', 'bounded_session', 'assistant', 'No selectable zero', '2040-01-01 12:00:03'),
+    (1000000000000000000, 'alpha', 'bounded_session', 'assistant', 'Too many id digits', '2040-01-01 12:00:03')`, [maxBytes, maxBytes + "é"]);
+  const source = () => w.route(w.who("alpha"), "alpha", "GET", "source", "bounded_session");
+  const reply = await source();
+  assert.equal(reply.status, 200);
+  const rows = reply.body.messages as { id: string; role: string; text: string }[];
+  assert.deepEqual(rows.map((r) => r.id), [...Array.from({ length: 39 }, (_, i) => String(i + 206)), "199"]);
+  assert.equal(rows.at(-1)?.text, maxBytes);
+  assert.equal(Buffer.byteLength(rows.at(-1)?.text ?? "", "utf8"), 4096);
+  assert.deepEqual((await source()).body, reply.body);
 });

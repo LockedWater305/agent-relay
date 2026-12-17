@@ -304,6 +304,12 @@ Each rule is a lesson the owner taught on a game; the quote is theirs.
     2026-11-21). `npm run test:mode-colors` holds the stylesheet to it and
     `scripts/probe-mode-colors.mjs` draws it in a real browser.
 
+## Joined actions in a small space
+
+When related actions sit next to each other, draw them as one compact group, not as three unrelated buttons. Match the weight and focus treatment of **Talk to BeeZilla**. In the privacy cluster, keep the outer cut on the left of Advocate and the right of Open. Use the inside joins for the shallow interlocking edge next to Lockdown; do not repeat a cut on the outside of each segment.
+
+Keep each action a real, separately named control with its own hit target, focus ring and selected state. Keep the existing mode colors and pair them with visible labels, so color and shape are never the only cues. A joined silhouette does not join the actions: choosing a mode never substitutes for confirmation when an action shares work. Keep the labels usable at narrow widths, and verify touch, keyboard and focus when the group wraps or changes layout.
+
 ## Miro's ways, used by default
 
 From about 550 searches on Miro and node-based AI canvases (2026-11-18).

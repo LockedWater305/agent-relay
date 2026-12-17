@@ -5733,7 +5733,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // A dormant, signed-in-only Team text pilot. No privacy-mode or public-share side effects.
-  const teamInspiration = path.match(/^\/api\/buzzy\/team\/inspiration(?:\/(preview|ti_[a-f0-9]{32}))?$/);
+  const teamInspiration = path.match(/^\/api\/buzzy\/team\/inspiration(?:\/(source|preview|ti_[a-f0-9]{32}))?$/);
   if (teamInspiration) {
     setResponseHeader(event, "Cache-Control", "private, no-store");
     if (process.env.BZ_TEAM_INSPIRATION_PRIVATE !== "1") {
@@ -5772,7 +5772,9 @@ export default defineEventHandler(async (event) => {
         return { ok: false, code: e instanceof ChatBodyTooLarge ? "request_too_large" : "bad_json" };
       }
     }
-    const out = await teamInspirationRoute(await getSql(), user, queryValue(fullPath, "owner") ?? "", method, teamInspiration[1] ?? "", body);
+    const rest = teamInspiration[1] ?? "";
+    const input = method === "GET" && rest === "source" ? queryValue(fullPath, "session") : body;
+    const out = await teamInspirationRoute(await getSql(), user, queryValue(fullPath, "owner") ?? "", method, rest, input);
     setResponseStatus(event, out.status);
     return out.body;
   }

@@ -9,6 +9,7 @@ type Part = { id: string; role: "user" | "assistant"; text: string };
 type Selection = { session: string; ids: string[] };
 
 const MAX_PARTS = 8;
+const MAX_SOURCE_ROWS = 40;
 const MAX_PART_BYTES = 4096;
 const ID = /^[A-Za-z0-9_-]{1,120}$/;
 const ITEM = /^ti_[a-f0-9]{32}$/;
@@ -163,6 +164,32 @@ export async function teamInspirationRoute(
   }
 
   if (user.id !== team) return notFound();
+
+  if (method === "GET" && rest === "source") {
+    if (typeof input !== "string" || !ID.test(input)) return notFound();
+    // This is a picker for the owner's own session, not a delegated transcript.
+    // Reuse preview's final text rule, and bound the database rows/bytes first.
+    const rows = await sql.query<Part | { id: null; role: null; text: null }>(`
+      WITH owned AS (
+        SELECT s.id FROM buzzy_sessions s
+        WHERE s.id = $2 AND s.user_id = $1
+          AND NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode WHERE user_id = $1 AND mode = 'lockdown')
+      ), recent AS (
+        SELECT c.id AS saved_id, c.role, c.content AS text, c.created_at
+        FROM owned s JOIN buzzy_chat_messages c ON c.session_id = s.id AND c.user_id = $1
+        WHERE c.role IN ('user', 'assistant') AND c.id BETWEEN 1 AND 999999999999999999
+          AND octet_length(c.content) BETWEEN 1 AND ${MAX_PART_BYTES}
+        ORDER BY c.created_at DESC, c.id DESC LIMIT ${MAX_SOURCE_ROWS}
+      )
+      SELECT CAST(r.saved_id AS TEXT) AS id, r.role, r.text
+      FROM owned LEFT JOIN recent r ON 1 = 1
+      ORDER BY r.created_at ASC, r.saved_id ASC
+    `, [team, input]);
+    if (!rows.length) return notFound();
+    const messages = rows.filter((r): r is Part => r.id !== null && isPart(r))
+      .map(({ id, role, text }) => ({ id, role, text }));
+    return response(200, { ok: true, owner: team, sessionId: input, messages });
+  }
 
   if (method === "POST" && (rest === "preview" || rest === "")) {
     const body = input && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : {};
