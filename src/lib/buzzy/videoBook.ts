@@ -25,6 +25,8 @@
  * it works is videoBookSkill.ts; the manual is docs/beezilla/VIDEO-BOOK.md.
  */
 
+import { doubleQuoteIsOpen, quoteOpenAfter } from "./videoBookQuotes";
+
 // ── Words that ask for one ────────────────────────────────────────────────────────────────────
 
 export type BookFormat = "audiobook" | "videobook" | "mixed" | "movie";
@@ -1405,10 +1407,13 @@ export function cleanBeats(raw: Record<string, unknown> | null, castIds: Set<str
 }
 
 /** Walk only double quotation marks. Across beat boundaries the quote and its opener stay open. */
-function quotedParts(beats: Beat[], plainNarration: boolean) {
-  const usesQuotes = beats.some((b) => /["“”]/.test(b.say));
+export type SpeechContinuation = { speaker?: string };
+
+function quotedParts(beats: Beat[], plainNarration: boolean, continuation?: SpeechContinuation) {
+  const usesQuotes = Boolean(continuation) || beats.some((b) => /["“”]/.test(b.say));
   const parts: Array<{ beat: Beat; say: string; quote: number; who: string }> = [];
-  let quote = -1, count = 0, speaker = NARRATOR;
+  let quote = continuation ? 0 : -1, count = continuation ? 1 : 0;
+  let speaker = continuation?.speaker ?? beats[0]?.who ?? NARRATOR;
   for (const beat of beats) {
     let start = 0, hint = 0;
     const emit = (end: number) => {
@@ -1418,7 +1423,7 @@ function quotedParts(beats: Beat[], plainNarration: boolean) {
     for (const mark of beat.say.matchAll(/["“”]/g)) {
       const index = mark.index!;
       emit(index);
-      if (mark[0] === "”" || (mark[0] === '"' && quote >= 0)) {
+      if (!doubleQuoteIsOpen(mark[0], quote >= 0)) {
         quote = -1;
       } else if (quote < 0) {
         quote = count++;
@@ -1438,10 +1443,10 @@ function speechWords(text: string): string[] {
 /** Fallback quotes borrow their cue by word position, not from a dictionary of common words.
  * Maximum scene/model size is bounded before this alignment (600 chars x 40 model beats). */
 function alignedQuoteSpeakers(
-  parts: ReturnType<typeof quotedParts>, model: Beat[],
+  parts: ReturnType<typeof quotedParts>, model: Beat[], continuation?: SpeechContinuation,
 ): Map<number, string> {
   const exact = parts.flatMap((part) => speechWords(part.say).map((word) => ({ word, quote: part.quote })));
-  const cues = quotedParts(model, false).flatMap((part) => speechWords(part.say).map((word) => ({ word, who: part.who })));
+  const cues = quotedParts(model, false, continuation).flatMap((part) => speechWords(part.say).map((word) => ({ word, who: part.who })));
   const votes = new Map<number, Map<string, number>>();
   const n = exact.length, m = cues.length;
   if (!n || !m) return new Map();
@@ -1468,19 +1473,36 @@ function alignedQuoteSpeakers(
 
 /** Separate narration and speech once, after visual beats are chosen. Original-script speakers
  * from older plans without any quote markup still retain their explicitly assigned lines. */
-export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; model?: Beat[] } = {}): Beat[] {
-  const parts = quotedParts(beats, options.exact ?? false);
-  const aligned = options.model?.length ? alignedQuoteSpeakers(parts, options.model) : new Map<number, string>();
+export function splitSpeechBeats(beats: Beat[], options: { exact?: boolean; model?: Beat[]; continuation?: SpeechContinuation } = {}): Beat[] {
+  const continuation = options.continuation;
+  const parts = quotedParts(beats, options.exact ?? false, continuation);
+  const aligned = options.model?.length ? alignedQuoteSpeakers(parts, options.model, continuation) : new Map<number, string>();
+  const speakerFor = (quote: number, who: string) =>
+    quote === 0 && continuation?.speaker ? continuation.speaker : aligned.get(quote) ?? who;
   const ids = new Map<string, number>();
   for (const part of parts) ids.set(part.beat.id, (ids.get(part.beat.id) ?? 0) + 1);
   const sequence = new Map<string, number>();
   return parts.map(({ beat, say, who, quote }) => {
     const { quoteSpeakers: _hints, ...clean } = beat;
-    if ((ids.get(beat.id) ?? 0) <= 1) return { ...clean, say, who: aligned.get(quote) ?? who };
+    if ((ids.get(beat.id) ?? 0) <= 1) return { ...clean, say, who: speakerFor(quote, who) };
     const i = (sequence.get(beat.id) ?? 0) + 1;
     sequence.set(beat.id, i);
-    return { ...clean, id: `${beat.id}-line${i}`, visualBeat: beat.id, say, who: aligned.get(quote) ?? who };
+    return { ...clean, id: `${beat.id}-line${i}`, visualBeat: beat.id, say, who: speakerFor(quote, who) };
   });
+}
+
+/** Older saved scenes may start within speech. Read quote state from preceding
+ * source passages, and reuse the actor already attributed in the prior scene. */
+export function exactSpeechContinuation(scenes: Scene[], sceneNumber: number): SpeechContinuation | undefined {
+  let open = false;
+  let speaker: string | undefined;
+  for (const scene of scenes) {
+    if (scene.n >= sceneNumber) break;
+    open = quoteOpenAfter(scene.passage ?? "", open);
+    if (!open) speaker = undefined;
+    else if (scene.beats.length) speaker = scene.beats.at(-1)?.who;
+  }
+  return open ? { speaker } : undefined;
 }
 
 /** The face box a picture-looker reported, if it is a sensible box. */

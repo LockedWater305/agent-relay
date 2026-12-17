@@ -330,6 +330,45 @@ console.log("the timeline, the captions, the storyboard on the board:");
   ok("exact Jonah 1 model split: every word once, in order, spoken by its intended character", JSON.stringify(spoken(got)) === JSON.stringify(expected));
   ok("exact Jonah 1 deterministic fallback: positional speaker cues, every word once, in order", JSON.stringify(spoken(fallback)) === JSON.stringify(expected));
   ok("Jonah 1:8's questions stay with the Mariners past the original beat boundary", got.some((b) => b.id === "b81" && b.who === "mariners" && b.say.includes("Of what people are you?")));
+  const { compactExactScenes, hasExactQuoteCut } = await import("../src/lib/buzzy/videoBookExactPlan");
+  const sourcePlan = VB.cleanPlan({ scenes: web.jonah1.map((passage, i) => ({
+    title: `Jonah verse ${i + 1}`, summary: "", emotion: "", cast: [], passage,
+  })) }, "Jonah 1", "Jonah 1").scenes;
+  const compacted = compactExactScenes(passage, sourcePlan);
+  ok("Jonah 1 WEB compacts into six scenes without cutting an open double quote",
+    compacted.length === 6 && !hasExactQuoteCut(passage, compacted) &&
+    compacted.map((s) => s.passage).join(" ") === passage &&
+    compacted.every((s) => !/^Scene \d+$/.test(s.title)), compacted.map((s) => s.title));
+  const longWords = Array.from({ length: 220 }, (_, i) => `word${i}`).join(" ");
+  const longSpeech = `They said, “${longWords}.” Then Jonah rested.`;
+  const longCompacted = compactExactScenes(longSpeech, sourcePlan);
+  ok("a quote longer than the scene target stays together",
+    longCompacted[0]?.passage?.includes(longWords) === true &&
+    longCompacted.map((s) => s.passage).join(" ") === longSpeech, longCompacted.length);
+
+  for (const [verse, boundary] of [[8, "Where do you come from?"], [14, "don’t let us die"]] as const) {
+    const text = divineName(web.jonah1[verse - 1]!);
+    const cut = text.indexOf(boundary);
+    const priorText = text.slice(0, cut).trim();
+    const tail = text.slice(cut);
+    const [previous, next] = VB.cleanPlan({ scenes: [
+      { title: "First", passage: priorText }, { title: "Second", passage: tail },
+    ] }, "Jonah", "Jonah").scenes;
+    previous!.beats = VB.splitSpeechBeats([beat(priorText, "mariners", 1)], { exact: true });
+    const raw = [beat(tail, VB.NARRATOR, 2)];
+    const carry = VB.exactSpeechContinuation([previous!, next!], next!.n);
+    ok(`Jonah 1:${verse} legacy cut is detected from the original passage`,
+      hasExactQuoteCut(text, [previous!, next!]) && carry?.speaker === "mariners" &&
+      VB.splitSpeechBeats(raw, { exact: true })[0]?.who === VB.NARRATOR);
+    const split = VB.splitSpeechBeats(raw, { exact: true, continuation: carry });
+    const drift = [beat(tail.replace(boundary, "The model drifted."), VB.NARRATOR, 2)];
+    const repaired = passageBeats(tail, drift, carry);
+    const expectedTail = words(tail).map((w) => ["mariners", w]);
+    ok(`Jonah 1:${verse} legacy mid-quote starts use the sailors in both writer paths`,
+      JSON.stringify(spoken(split)) === JSON.stringify(expectedTail) &&
+      JSON.stringify(spoken(repaired)) === JSON.stringify(expectedTail), { split, repaired });
+    for (const line of [...previous!.beats, ...split]) console.log(`JONAH ${verse} ${line.who}: ${line.say}`);
+  }
   const straight = VB.splitSpeechBeats([
     { ...beat(`He said, "It’s a sailor’s ‘good day.’`, "captain", 1), quoteSpeakers: ["captain"] },
     { ...beat(`Don't worry." Jonah answered, "I am ready." The crew waited.`, "narrator", 2), quoteSpeakers: ["jonah"] },

@@ -46,13 +46,14 @@ import { getBrandKit } from "./profile";
 import { guardedPublicFetch, normalizeWebsiteUrl } from "./website";
 import { getWhiteboard, saveWhiteboard, cleanWhiteboard, type WhiteboardCard, type WhiteboardLink } from "./whiteboards";
 import { amountsIn } from "./budget";
+import { compactExactScenes, hasExactQuoteCut } from "./videoBookExactPlan";
 import {
   type BookAsk, type BookData, type BookFormat, type Beat, type CastMember, type Question, type Scene, type Shot,
   NARRATOR, bookVoiceCapacity, enforceBookVoiceCapacity, budgetView, canSpend, castVoices, chooseFormat, cleanBeats, cleanFocus, cleanPlan, clampMinutes, dollars,
   emptySpend, estimateFormats, firstJson, fitMinutes, splitSpeechBeats, layoutBoard, missingShare, musicPrompt, priceTable, round2, sheetPrompt,
   shotPrompt, shotsFromBeats, slug, spentDollars, suggestedBudget, timeScenes, voiceList, beatSeconds, cardPrefix,
   coloursFromHtml, domainIn, isNarratorAlias, resolveRoleVoice, type VoiceEdit,
-  type FormatEstimate, type Pillars,
+  exactSpeechContinuation, type SpeechContinuation, type FormatEstimate, type Pillars,
 } from "./videoBook";
 
 // ── The row ───────────────────────────────────────────────────────────────────────────────────
@@ -749,7 +750,10 @@ async function planBook(sql: Sql, row: BookRow): Promise<void> {
   // The format and length were settled with the person's money in mind; the plan keeps them.
   plan.brief.format = d.brief.format;
   plan.brief.idea = d.brief.idea;
-  if (source) plan.brief.source = d.brief.source;
+  if (source) {
+    plan.brief.source = d.brief.source;
+    if (hasExactQuoteCut(source.text, plan.scenes)) plan.scenes = compactExactScenes(source.text, plan.scenes);
+  }
   plan.brief.minutes = d.brief.minutes;
   const voices = enforceBookVoiceCapacity(plan.cast, plan.scenes, availableVoices, plan.narratorVoice ? { ...preferred, [NARRATOR]: plan.narratorVoice } : preferred);
   if (voices.demoted.length) log(d, `No distinct cast voice available for ${voices.demoted.join(", ")}; they stay visible and the narrator reads their lines.`);
@@ -1179,11 +1183,13 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
   const castList = d.cast.map((c) => `${c.id}: ${c.name} (${c.kind}${speakingIds.has(c.id) ? ", has a speaking voice" : ", visual only"}) — ${c.look.slice(0, 200)}`).join("\n");
   const prev = d.scenes.filter((s) => s.n < sc.n && s.beats.length).slice(-1)[0];
   const exact = Boolean(sc.passage) && d.brief.source.kind === "text";
+  const continuation = exact ? exactSpeechContinuation(d.scenes, sc.n) : undefined;
   const user = [
     `Book: "${d.brief.title}" for ${d.brief.audience}. Writing: ${d.pillars.writing}. Feel: ${d.pillars.feel}. Look: ${d.pillars.look}. Era: ${d.pillars.era}.`,
     d.pillars.rules.length ? `Rules: ${d.pillars.rules.join(" ")}` : "",
     d.research.notes.length ? `Notes to get right:\n${d.research.notes.join("\n")}` : "",
     `Cast:\n${castList || "(none)"}`,
+    continuation?.speaker ? `This scene starts inside an already opened quote spoken by ${continuation.speaker}. Keep that actor until the closing quotation mark; do not add an opening mark.` : "",
     prev ? `The scene before ended: "${prev.beats.slice(-2).map((b) => b.say).join(" ")}"` : "This is the opening scene: begin with a hook — a moment of action or a question — in the first beat.",
     `Scene ${sc.n} of ${d.scenes.length}: "${sc.title}" — ${sc.summary} Feeling: ${sc.emotion}. In it: ${sc.cast.join(", ") || "anyone needed"}.`,
     exact
@@ -1196,9 +1202,9 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
     const said = beats.map((b) => b.say).join(" ");
     if (said !== sc.passage!.replace(/\s+/g, " ").trim()) {
       // The words must be the text's own: when the model's split drifts, split it here instead.
-      beats = passageBeats(sc.passage!, beats);
+      beats = passageBeats(sc.passage!, beats, continuation);
       log(d, `Scene ${sc.n}: split the passage by sentence so every word stays exactly as written.`);
-    } else beats = splitSpeechBeats(beats, { exact: true });
+    } else beats = splitSpeechBeats(beats, { exact: true, continuation });
   } else beats = splitSpeechBeats(beats);
   for (const beat of beats) if (!speakingIds.has(beat.who)) beat.who = NARRATOR;
   if (!beats.length) throw new Error(`scene ${sc.n} came back without words`);
@@ -1208,7 +1214,7 @@ async function writeScene(row: BookRow, sc: Scene): Promise<void> {
 
 
 /** A passage split at sentence ends into visual beats of about 12–25 words, keeping every word. */
-export function passageBeats(passage: string, model: Beat[] = []): Beat[] {
+export function passageBeats(passage: string, model: Beat[] = [], continuation?: SpeechContinuation): Beat[] {
   const source = passage.replace(/\s+/g, " ").trim();
   // Split only after an end mark and then whitespace (or end of input), so an ellipsis,
   // initial punctuation or an isolated quotation mark cannot disappear from a regex match.
@@ -1236,7 +1242,7 @@ export function passageBeats(passage: string, model: Beat[] = []): Beat[] {
     if (cur.split(/\s+/).length >= 12) flush();
   }
   flush();
-  return splitSpeechBeats(out, { exact: true, model });
+  return splitSpeechBeats(out, { exact: true, model, continuation });
 }
 
 async function sceneStep(sql: Sql, row: BookRow, sc: Scene): Promise<boolean> {
