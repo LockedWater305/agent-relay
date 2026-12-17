@@ -335,9 +335,10 @@ console.log("the timeline, the captions, the storyboard on the board:");
 
 // ── WEB quote attribution, divine grammar and ensemble voices ──────────────────────────────────
 {
-  const { divineName, passageBeats, mixGroupPcm16, wavFromPcm16 } = await import("../src/lib/buzzy/videoBookJob");
+  const { divineName, passageBeats, passageSpeechContext, mixGroupPcm16, wavFromPcm16 } = await import("../src/lib/buzzy/videoBookJob");
+  const { compactExactScenes, quoteStateAtWordBoundaries } = await import("../src/lib/buzzy/videoBookExactPlan");
   const web = JSON.parse(readFileSync(new URL("./fixtures/video-book-web.json", import.meta.url), "utf8")) as {
-    jonah1: string[]; habakkuk3v2: string; psalms8v1: string; psalms23v1: string; psalms23: string[]; genesis15v8: string; samuel1_23v10: string;
+    jonah1: string[]; ruth1: string[]; habakkuk3v2: string; psalms8v1: string; psalms23v1: string; psalms23: string[]; genesis15v8: string; samuel1_23v10: string;
   };
   const beat = (say: string, who: string, index: number) => ({ id: `b${index}`, say, who, picture: `Shot ${index}`, cast: [who], focus: "faces" });
   const castByVerse: Record<number, string> = { 2: "lord", 6: "captain", 7: "mariners", 8: "mariners", 9: "jonah", 10: "mariners", 11: "mariners", 12: "jonah", 14: "mariners" };
@@ -360,13 +361,82 @@ console.log("the timeline, the captions, the storyboard on the board:");
     { ...beat(`Don't worry." Jonah answered, "I am ready." The crew waited.`, "narrator", 2), focus: "Jonah answers the crew", cast: ["jonah"], quoteSpeakers: ["jonah"] },
   ], { exact: true });
   ok("ASCII-quote carry, nested single quotes, apostrophes and a second speaker", JSON.stringify(straight.map(({ who, say }) => [who, say])) === JSON.stringify([
-    ["narrator", "He said,"], ["captain", "It’s a sailor’s ‘good day.’"], ["captain", "Don't worry."],
-    ["narrator", "Jonah answered,"], ["jonah", "I am ready."], ["narrator", "The crew waited."],
+    ["narrator", "He said,"], ["captain", '"It’s a sailor’s ‘good day.’'], ["captain", 'Don\'t worry."'],
+    ["narrator", "Jonah answered,"], ["jonah", '"I am ready."'], ["narrator", "The crew waited."],
   ]), straight);
   const join = VB.shotsFromBeats({ id: "s1", beats: straight });
   ok("all fragments keep their original visual beat, even when short", join.filter((s) => !s.closer).length === 2 &&
     join[0]!.prompt === "Shot 1" && join[0]!.beats.length === 2 &&
     join[1]!.prompt === "Shot 2" && join[1]!.beats.length === 4, join);
+  const bare = (text: string) => text.replace(/["“”.?!,:;]/g, "");
+  const castFor = (names: string[], group?: string) => VB.cleanPlan({ cast: names.map(name => ({
+    id: name.toLowerCase(), name, speaks: true, kind: "person", group: name === group,
+  })) }, "Source", "Source").cast;
+  type BookData = import("../src/lib/buzzy/videoBook").BookData;
+  type Scene = import("../src/lib/buzzy/videoBook").Scene;
+  const jonahCast = castFor(["Jonah", "Sailors", "Captain"], "Sailors");
+  const jonahSource = divineName(web.jonah1.join(" "));
+  const missing = { id: "s1", n: 1, title: "Jonah 1", summary: "", emotion: "", cast: [], passage: "no model match" };
+  const compacted = compactExactScenes(jonahSource, [missing], "Jonah 1");
+  const states = quoteStateAtWordBoundaries(jonahSource.split(/\s+/));
+  let consumed = 0;
+  ok("Jonah 1 WEB makes six scenes, all cuts outside quotations and every source word retained", compacted.length === 6 &&
+    compacted.every(sc => { consumed += sc.passage!.split(/\s+/).length; const q = states[consumed]; return q && !q.double && !q.single; }) &&
+    compacted.map(sc => sc.passage).join(" ") === jonahSource);
+  const longQuote = "“" + Array.from({ length: 240 }, (_, i) => "speech" + i).join(" ") + ".”";
+  const longSource = "Before. " + longQuote + " " + "Narration. ".repeat(70).trim();
+  const longPlan = compactExactScenes(longSource, [missing], "Long speech");
+  ok("a single quote longer than the target remains in one scene",
+    longPlan.some(scene => scene.passage?.includes(longQuote)) && longPlan.map(scene => scene.passage).join(" ") === longSource);
+  const verse8 = divineName(web.jonah1[7]!), verse14 = divineName(web.jonah1[13]!);
+  for (const [verse, passage] of [[8, verse8], [14, verse14]] as const) {
+    const beforeQuote = passage.slice(0, passage.indexOf("“")).trim();
+    const quote = passage.slice(passage.indexOf("“"));
+    const masked = passageBeats(passage, [beat(bare(beforeQuote), VB.NARRATOR, 1), beat(bare(quote), "sailors", 2)], { cast: jonahCast });
+    ok("Jonah 1:" + verse + ": narrator tag, sailors read the whole quote with source punctuation",
+      masked.filter(line => line.who === VB.NARRATOR).map(line => line.say).join(" ") === beforeQuote &&
+      masked.filter(line => line.who === "sailors").map(line => line.say).join(" ") === quote, masked);
+    for (const line of masked) console.log("JONAH 1:" + verse + " " + (line.who === "sailors" ? "Sailors" : "Narrator") + ": " + line.say);
+    const boundary = verse === 8 ? "Where do you" : "don’t let us";
+    const cut = passage.indexOf(boundary);
+    const prev = { n: 1, passage: passage.slice(0, cut).trim(), beats: [beat("Already spoken", "sailors", 1)] } as Scene;
+    const next = { n: 2, passage: passage.slice(cut), beats: [] } as unknown as Scene;
+    const book = { sourceText: passage, scenes: [prev, next] } as unknown as BookData;
+    const context = passageSpeechContext(book, next);
+    const continuation = passageBeats(next.passage!, [beat(bare(next.passage!), VB.NARRATOR, 1)], { source: context, cast: jonahCast });
+    ok("legacy Jonah 1:" + verse + " scene starts inside the source quote and keeps the sailors' voice",
+      !!context.continuation && continuation.every(line => line.who === "sailors") && continuation.map(line => line.say).join(" ") === next.passage);
+  }
+
+  const ruth = divineName(web.ruth1.join(" "));
+  const ruthCast = castFor(["Naomi", "Ruth", "Orpah", "Bethlehem women"], "Bethlehem women");
+  const expectedVoices = ["naomi", "ruth+orpah", "naomi", "naomi", "ruth", "bethlehem-women", "naomi"];
+  const ruthModel: ReturnType<typeof beat>[] = [];
+  const expectedRuth: Array<{ words: string; who: string }> = [];
+  let prevEnd = 0;
+  for (const [i, match] of Array.from(ruth.matchAll(/“[^”]*”/g)).entries()) {
+    const at = match.index!;
+    const tag = ruth.slice(prevEnd, at).trim();
+    if (tag) { expectedRuth.push({ words: tag, who: VB.NARRATOR }); ruthModel.push(beat(bare(tag), VB.NARRATOR, ruthModel.length)); }
+    const who = expectedVoices[i]!;
+    expectedRuth.push({ words: match[0], who });
+    const first = match[0].split(/(?<=[.!?])\s+/);
+    first.forEach((part, k) => ruthModel.push(beat(bare(part), k ? VB.NARRATOR : who === "ruth+orpah" ? "ruth" : who, ruthModel.length)));
+    prevEnd = at + match[0].length;
+  }
+  const lastTag = ruth.slice(prevEnd).trim();
+  expectedRuth.push({ words: lastTag, who: VB.NARRATOR });
+  ruthModel.push(beat(bare(lastTag), VB.NARRATOR, ruthModel.length));
+  const ruthAudio = passageBeats(ruth, ruthModel, { cast: ruthCast });
+  const actualRuth = ruthAudio.flatMap(line => words(line.say).map(w => [line.speakers?.join("+") || line.who, w]));
+  const wantedRuth = expectedRuth.flatMap(line => words(line.words).map(w => [line.who, w]));
+  ok("Ruth 1 WEB preserves punctuation and assigns every word to the source speaker even when model punctuation is removed",
+    ruthAudio.map(line => line.say).join(" ") === ruth && JSON.stringify(actualRuth) === JSON.stringify(wantedRuth),
+    { mismatches: actualRuth.map((pair, i) => [pair, wantedRuth[i]]).filter(([a, b]) => JSON.stringify(a) !== JSON.stringify(b)).slice(0, 8) });
+  ok("Ruth and Orpah share their reply; the reporting tag stays with the narrator",
+    ruthAudio.some(line => line.say.includes("No, but we will return") && line.who === VB.NARRATOR && line.speakers?.join("+") === "ruth+orpah") &&
+    ruthAudio.some(line => line.say.endsWith("They said to her,") && line.who === VB.NARRATOR && !line.speakers));
+
   const firstVerse = divineName(web.jonah1[0]!);
   const prayer = divineName(web.jonah1[13]!);
   const expectedPrayer = "Therefore they cried to the LORD, and said, “We beg you, LORD, we beg you, don’t let us die for this man’s life, and don’t lay on us innocent blood; for you, LORD, have done as it pleased you.”";
@@ -767,6 +837,33 @@ row = (await job.getBook(sql, started.id))!;
     !!voice && voice.seconds * 1.5 < ensemble.data.spend.voiceSeconds - beforeSeconds, { voices: made, voice });
 }
 
+// Individually assigned speakers can share one timed line without becoming one character's solo.
+{
+  const ensemble = structuredClone(row);
+  const actors = [
+    { id: "ruth-fixture", name: "Ruth", kind: "person" as const, speaks: true, gender: "female" as const, look: "", head: "", age: "", voice: "marin" },
+    { id: "orpah-fixture", name: "Orpah", kind: "person" as const, speaks: true, gender: "female" as const, look: "", head: "", age: "", voice: "coral" },
+  ];
+  ensemble.data.cast.push(...actors);
+  ensemble.budget_cents = 500;
+  ensemble.data.spend = VB.emptySpend();
+  const shared = { id: "mixed-line", who: VB.NARRATOR, speakers: actors.map(actor => actor.id), say: "“No, but we will return with you to your people.”", picture: "Two women on the road", cast: actors.map(actor => actor.id), focus: "the women" };
+  const sc: import("../src/lib/buzzy/videoBook").Scene = {
+    ...ensemble.data.scenes[0]!, id: "mixed-scene", n: 1, state: "written", shots: [], beats: [shared],
+  };
+  ensemble.data.scenes = [sc];
+  const before = calls().filter(c => c.kind === "audio").length;
+  await job.__test.sceneStep(sql, ensemble, sc);
+  const recorded = calls().filter(c => c.kind === "audio").slice(before);
+  const audio = sc.beats[0]?.voice;
+  sc.state = "done";
+  const timeline = VB.buildTimeline(ensemble.id, ensemble.data);
+  ok("Ruth and Orpah render two distinct voice takes mixed into one timed line with both names",
+    JSON.stringify(recorded.map(c => c.voice)) === JSON.stringify(actors.map(actor => actor.voice)) &&
+    !!audio && audio.spokenBy?.length === 2 && timeline.voice[0]?.speaker === "Ruth and Orpah" &&
+    ensemble.data.spend.voiceSeconds > audio.seconds, { recorded, speaker: timeline.voice[0]?.speaker });
+}
+
 /** VB2: the real reply instructions and verifier, with the public text fetch
  * mocked and the same stand-in providers used by the rest of this file. */
 {
@@ -903,6 +1000,11 @@ row = (await job.getBook(sql, started.id))!;
       { format: ruth?.data.brief.format, music: ruth?.data.pillars.music, questions: ruth?.data.questions });
     if (!ruth) throw new Error("Missing Ruth audiobook fixture");
     ok("Ruth fixture reaches the continuation boundary before the $2 approval", ruth.status === "held" && ruth.held_for === "budget" && ruth.data.scenes.length > 1);
+    const ruthLog = ruth.data.log.map(line => line.text);
+    ok("an audiobook's first scene and budget hold are ready to listen to, not watch",
+      ruthLog.filter(line => line.includes("ready to listen to")).length >= 2 &&
+      !ruthLog.some(line => /ready to watch/i.test(line)) &&
+      !!started?.note && !/storyboard|\bwatch\b|Idea Board/i.test(started.note));
     const twoDollars = await job.noteFromPerson(sql, ruth, "Let's use $2 for it");
     await job.settled(ruth.id);
     const finished = (await job.getBook(sql, ruth.id))!;
@@ -1007,6 +1109,20 @@ row = (await job.getBook(sql, started.id))!;
     after.data.scenes.find((s)=>s.title === "The Rubicon")?.beats.some((b)=>b.who === "caesar" && b.say === "The die is cast.") === true);
   console.log(`Roman Republic quote: ${note}`);
   console.log(`Roman Republic plan: ${after.data.brief.minutes} estimated min, fixture ${VB.spentDollars(after.data.spend)} dollars, scenes: ${after.data.scenes.map((s)=>`${s.title} (${s.plannedSeconds == null ? "starter" : (s.plannedSeconds / 60).toFixed(2) + " min planned"})`).join(" | ")}`);
+}
+
+// A thrown vision lookup releases its reservation unless the provider already answered.
+{
+  const focusRow = structuredClone(row);
+  focusRow.budget_cents = 200;
+  focusRow.data.spend = VB.emptySpend();
+  const noAnswer = await job.__test.findFocus(sql, focusRow, 1, "a face", async () => { throw new Error("synthetic lookup error"); });
+  const released = focusRow.data.spend.looks === 0;
+  const afterAnswer = await job.__test.findFocus(sql, focusRow, 1, "a face", async (_sql, _user, _pick, config) => {
+    config.onProviderAnswer?.();
+    throw new Error("synthetic unusable answer");
+  });
+  ok("a thrown lookup refunds only when no provider answered", noAnswer === null && afterAnswer === null && released && focusRow.data.spend.looks === 1);
 }
 
 // An HTTP failure must release the reservation before a same-budget retry.
