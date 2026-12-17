@@ -754,6 +754,11 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     await planBook(sql, row);
     return true;
   }
+  if (d.brief.format === "audiobook" && readsFixedText(d) && !d.deepResearched) {
+    d.researched = d.deepResearched = true;
+    log(d, "Skipped web research because this audiobook reads the source word for word and has no pictures.");
+    return false;
+  }
   if (d.research.searches === 0 && !d.research.notes.length && !d.researched) {
     row.stage = "research";
     await research(sql, row);
@@ -799,7 +804,12 @@ async function oneStep(sql: Sql, row: BookRow): Promise<boolean> {
     if (firstDone && !d.deepResearched && scene.state === "planned") {
       d.deepResearched = true;
       const spare = Math.max(0, budgetOf(row).left - restCost(row));
-      if (spare >= budgetOf(row).left * 0.2 + priceTable().planningPerMinute * 20) {
+      const prices = priceTable();
+      const left = budgetOf(row).left;
+      const enough = readsFixedText(d)
+        ? Math.min(spare, left * 0.1) >= prices.search * 4 + planningCallCost(prices) * 2
+        : spare >= left * 0.2 + prices.planningPerMinute * 20;
+      if (enough) {
         row.stage = "research";
         await deepResearch(sql, row);
         return true;
@@ -1109,37 +1119,56 @@ async function research(sql: Sql, row: BookRow): Promise<void> {
   log(d, ran ? `Looked things up: ${ran} searches.` : "No web search here; going on what I know.");
 }
 
+function readsFixedText(d: BookData): boolean {
+  return d.brief.source.kind === "text" && Boolean(d.sourceText?.trim() ||
+    (d.brief.source.url && d.brief.source.edition && d.scenes.some(scene => scene.passage?.trim())));
+}
+
 /**
  * The deep round: many categorically different searches (facts, the period's clothes and buildings,
- * names, how others told this story, references), as many as a fifth of what is left of their budget
- * buys, up to BZ_VB_MAX_SEARCHES (1,000). Four at a time; the two best results of each are read into
+ * names, how others told this story, references). Original books keep the existing one-fifth
+ * search allocation; a fixed-text video book uses at most one-tenth for the whole deep round,
+ * including search and model calls. Four at a time; the two best results of each are read into
  * notes for the scenes still to write. Without a search provider it says so and goes on.
  */
-async function deepResearch(sql: Sql, row: BookRow): Promise<void> {
+async function deepResearch(sql: Sql, row: BookRow, search = webSearch): Promise<void> {
   const d = row.data;
   const prices = priceTable();
   const b = budgetOf(row);
-  const want = Math.max(0, Math.min(MAX_SEARCHES, Math.floor((b.left * 0.2) / Math.max(0.0001, prices.search))));
+  const fixed = readsFixedText(d);
+  if (fixed && d.brief.format === "audiobook") return;
+  const cap = fixed ? Math.min(b.left * 0.1, Math.max(0, b.left - restCost(row))) : Infinity;
+  const leftInRound = () => cap - (b.left - budgetOf(row).left);
+  const canResearch = (cost: number) => canSpend(budgetOf(row), cost) && cost <= leftInRound() + 1e-9;
+  const researchThink = (system: string, prompt: string, maxTokens: number) => {
+    if (!fixed) return think(row, system, prompt, maxTokens);
+    return canResearch(planningCallCost(prices)) ? thinkOnce(row, system, prompt, maxTokens) : Promise.resolve(null);
+  };
+  const searchBudget = fixed ? Math.max(0, cap - planningCallCost(prices) * 2) : b.left * 0.2;
+  const want = Math.max(0, Math.min(MAX_SEARCHES, Math.floor(searchBudget / Math.max(0.0001, prices.search))));
   if (want < 4) { log(d, "No deeper research: the budget left is better spent on pictures and voices."); return; }
-  if (!canSpend(budgetOf(row), prices.search)) return;
-  const probe = await webSearch(`${d.brief.title} history`, { count: 1 });
+  if (!canResearch(prices.search)) return;
+  const probe = await search(`${d.brief.title} history`, { count: 1 });
   if (probe.ok || !/not configured/.test(probe.error ?? "")) d.spend.searches++;
   if (!probe.ok && /not configured/.test(probe.error ?? "")) { log(d, "No web search here, so no deeper research; going on what I know."); return; }
   const queries: string[] = [];
-  const asked = Math.min(17, Math.ceil(want / 60));
-  for (let i = 0; i < asked && queries.length < want; i++) {
-    const j = await think(row, `You plan web research for a video book. Reply with ONLY JSON: {"queries": ["one web search each — categorically different angles: facts and dates, the period's clothing, buildings and objects, names and pronunciation, maps and places, how historians or scholars describe it, primary sources, art and references from the time, common mistakes to avoid; never the same search twice"]} — ${Math.min(60, want - queries.length)} searches.`,
+  const maxQueries = fixed ? want - 1 : want; // The successful or rejected probe counts toward the fixed-book cap.
+  const asked = Math.min(17, Math.ceil(maxQueries / 60));
+  for (let i = 0; i < asked && queries.length < maxQueries; i++) {
+    const j = await researchThink(`You plan web research for a video book. Reply with ONLY JSON: {"queries": ["one web search each — categorically different angles: facts and dates, the period's clothing, buildings and objects, names and pronunciation, maps and places, how historians or scholars describe it, primary sources, art and references from the time, common mistakes to avoid; never the same search twice"]} — ${Math.min(60, maxQueries - queries.length)} searches.`,
       `The book: "${d.brief.title}" for ${d.brief.audience}. Scenes: ${d.scenes.map((s) => s.title).join("; ")}.${queries.length ? `\nAlready planned (don't repeat): ${queries.slice(-60).join(" | ").slice(0, 3000)}` : ""}`, 3000);
     for (const q of (Array.isArray(j?.queries) ? j!.queries : []).map((x) => String(x).trim().slice(0, 200)).filter(Boolean)) {
-      if (!queries.includes(q) && queries.length < want) queries.push(q);
+      if (!queries.includes(q) && queries.length < maxQueries) queries.push(q);
     }
   }
   const snippets: string[] = [];
   const sources: string[] = [];
   let ran = probe.ok ? 1 : 0;
   for (let i = 0; i < queries.length; i += 4) {
-    if (!canSpend(budgetOf(row), prices.search * 4 + prices.planningPerMinute)) break;
-    const batch = await Promise.all(queries.slice(i, i + 4).map((q) => webSearch(q, { count: 3 })));
+    const batchSize = fixed ? Math.min(4, queries.length - i,
+      Math.floor((leftInRound() - planningCallCost(prices) + 1e-9) / Math.max(0.0001, prices.search))) : 4;
+    if (batchSize < 1 || !canResearch(prices.search * batchSize + (fixed ? planningCallCost(prices) : prices.planningPerMinute))) break;
+    const batch = await Promise.all(queries.slice(i, i + batchSize).map((q) => search(q, { count: 3 })));
     for (const r of batch) {
       if (r.ok || !/not configured/.test(r.error ?? "")) d.spend.searches++;
       if (!r.ok) continue;
@@ -1150,7 +1179,7 @@ async function deepResearch(sql: Sql, row: BookRow): Promise<void> {
   d.research.searches += ran;
   const notes: string[] = [...d.research.notes];
   for (let i = 0; i < snippets.length && notes.length < 40; i += 120) {
-    const j = await think(row, `You turn search results into notes for making one video book accurate and well made. Reply with ONLY JSON: {"notes": ["one line each: a fact to get right, a detail of the period's clothing, buildings or objects, a pronunciation, a mistake to avoid; at most 12"]}`,
+    const j = await researchThink(`You turn search results into notes for making one video book accurate and well made. Reply with ONLY JSON: {"notes": ["one line each: a fact to get right, a detail of the period's clothing, buildings or objects, a pronunciation, a mistake to avoid; at most 12"]}`,
       `The book: "${d.brief.title}" — ${d.scenes.map((s) => s.title).join("; ")}\n\nSearch results:\n${snippets.slice(i, i + 120).join("\n").slice(0, 14_000)}`, 1500);
     for (const n of (Array.isArray(j?.notes) ? j!.notes : []).map((x) => String(x).slice(0, 240)).filter(Boolean)) if (!notes.includes(n)) notes.push(n);
   }
@@ -1954,4 +1983,4 @@ export async function bookSummary(sql: Sql, row: BookRow) {
 }
 
 export type { FormatEstimate };
-export const __test = { applyHold, attemptStep, providerHold, paidPicture, budgetOnly, fixedTextSeconds, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };
+export const __test = { applyHold, attemptStep, providerHold, paidPicture, budgetOnly, fixedTextSeconds, deepResearch, foldInbox, oneStep, planBook, writeScene, sceneStep, readEdits, takeLease, prompts: { QUICK_SYSTEM, PLAN_SYSTEM, SCENE_SYSTEM, FOLD_SYSTEM } };

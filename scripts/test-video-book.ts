@@ -873,8 +873,12 @@ row = (await job.getBook(sql, started.id))!;
   const oldFetch = globalThis.fetch;
   const began = calls().length;
   try {
+    // Synthetic source long enough for more than one scene; never fetch or quote a live passage.
+    const fixtureVerses = Array.from({ length: 14 }, (_, i) => ({
+      text: "In part " + (i + 1) + ", the family remembered the fields and the road while they made their way home.",
+    }));
     globalThis.fetch = async (input, init) => String(input).startsWith("https://bible-api.com/")
-      ? Response.json({ reference: "Ruth 1", verses: [{ text: "A locally supplied account of a family leaving their home at the start of the story." }] })
+      ? Response.json({ reference: "Ruth 1", verses: fixtureVerses })
       : oldFetch(input, init);
     const started = await runBookTurn({ userId, sessionId: sessionId + "-ruth", message: request, turn: { kind: "start", ask: VB.videoBookAsk(request)! }, lockdown: false });
     ok("Ruth's first reply uses the requested audiobook format and says the starter covers the first scene", !!started?.note.includes("AN AUDIOBOOK") && !!started.note.includes("covers the first scene") && !/sheet|full movie/i.test(started.note));
@@ -897,6 +901,16 @@ row = (await job.getBook(sql, started.id))!;
       ruth?.data.brief.format === "audiobook" && ruth.data.pillars.music === "quiet acoustic harp" &&
       ruth.data.questions.length === 1 && !calls().slice(began).some((x) => x.kind === "image"),
       { format: ruth?.data.brief.format, music: ruth?.data.pillars.music, questions: ruth?.data.questions });
+    if (!ruth) throw new Error("Missing Ruth audiobook fixture");
+    ok("Ruth fixture reaches the continuation boundary before the $2 approval", ruth.status === "held" && ruth.held_for === "budget" && ruth.data.scenes.length > 1);
+    const twoDollars = await job.noteFromPerson(sql, ruth, "Let's use $2 for it");
+    await job.settled(ruth.id);
+    const finished = (await job.getBook(sql, ruth.id))!;
+    ok("Ruth 1 at $2 finishes without a deep research round and says why exactly once",
+      twoDollars.budget === 2 && finished.status === "done" && finished.data.research.searches === 0 &&
+      finished.data.spend.searches === 0 && finished.data.research.notes.length === 0 &&
+      finished.data.log.filter(l => l.text === "Skipped web research because this audiobook reads the source word for word and has no pictures.").length === 1,
+      { status: finished.status, research: finished.data.research, budget: finished.budget_cents });
   } finally {
     globalThis.fetch = oldFetch;
   }
@@ -925,6 +939,31 @@ row = (await job.getBook(sql, started.id))!;
     plain.fits && plain.fullRemaining === VB.spentDollars({ ...VB.emptySpend(), planningCalls: 1 }, prices) &&
     !!speaking && cast.fits && cast.fullRemaining === VB.spentDollars({ ...VB.emptySpend(), planningCalls: 2 }, prices) &&
     cast.scenes.length === 2);
+}
+
+{
+  const check = structuredClone(row);
+  check.budget_cents = 200;
+  check.data.brief.format = "videobook";
+  check.data.brief.source = { kind: "text", name: "Fixture chapter" };
+  check.data.sourceText = "A fixed source from the offline fixture.";
+  check.data.cast = [];
+  check.data.scenes = [{ ...check.data.scenes[0]!, state: "done" }, {
+    ...check.data.scenes[1]!, n: 2, state: "planned", cast: [], beats: [], shots: [], music: undefined, plannedSeconds: 15,
+  }];
+  check.data.spend = VB.emptySpend();
+  check.data.research = { notes: [], sources: [], searches: 0 };
+  let queries = 0;
+  const before = VB.budgetView(2, check.data.spend).left;
+  await job.__test.deepResearch(sql, check, async (query) => {
+    queries++;
+    return { ok: true, query, results: [{ title: "Synthetic period reference", snippet: "No network was contacted.", url: "https://fixture.invalid/reference" }] };
+  });
+  const cost = before - VB.budgetView(2, check.data.spend).left;
+  ok("fixed-text video deep research charges probe, searches, planning and notes within one tenth",
+    queries > 4 && check.data.spend.searches === queries && check.data.spend.planningCalls >= 2
+      && cost <= before * 0.1 + 1e-9 && check.data.sourceText === "A fixed source from the offline fixture.",
+    { queries, cost, spend: check.data.spend });
 }
 
 // The original $10 continuation finishes its actual ending rather than part-way through the outline.

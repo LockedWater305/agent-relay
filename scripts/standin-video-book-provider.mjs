@@ -191,6 +191,7 @@ function chatAnswer(body) {
       ? { cast: [{ id: "ezekiel", look: "a priest of about 60, grey beard, cream linen robe with a blue border", redo: true }], say: "Ezekiel is older now; his pictures are being remade." }
       : { answers: [{ q: "q1", answer: "children" }], brief: { audience: "children" }, say: "It's for children now." }) };
   }
+  if (/plan web research for a video book/.test(sys)) return { kind: "research-plan", text: JSON.stringify({ queries: Array.from({ length: 60 }, (_, i) => "Synthetic location and clothing detail " + i) }) };
   if (/turn search results into notes|keep BeeZilla's notes/.test(sys)) return { kind: "notes", text: JSON.stringify({ notes: ["Exiles wore wool tunics and cloaks.", "The river Kebar was a canal near Nippur."] }) };
   if (/Someone asked for a video\. Is it a short clip/.test(sys)) return { kind: "classify", text: /squirrel|dog|cat|running|jumping/i.test(user) ? "clip" : "book" };
   if (/You are BeeZilla's eyes/.test(user + sys)) {
