@@ -10,3 +10,4 @@ This repository is public. **Ask the owner before each new prompt is added here*
 |---|---|
 | [Voice modes, the bounding box and "How it works"](2026-12-23-voice-and-the-bounding-box.md) | 2026-12-23 |
 | [Colony and Hive](2026-12-23-colony-and-hive.md) | 2026-12-23 |
+| [Lockdown, Advocate mode, the talk box and the Hive](2026-12-23-lockdown-advocate-and-the-hive.md) | 2026-12-23 |

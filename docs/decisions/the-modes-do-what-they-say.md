@@ -1,6 +1,7 @@
 # The modes do what they say
 
-**Date:** 2026-11-28 · **Status:** decided
+**Date:** 2026-11-28 · **Status:** decided (added to by
+[Lockdown, Advocate and the talk box](lockdown-advocate-and-the-talk-box.md), 2026-12-23)
 
 **Owner's words:** "The tooltip for advocacy mode. Should be, BZilla looks for opportunities. for
 collaboration between your account and others to your benefit.
