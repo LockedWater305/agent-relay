@@ -157,6 +157,11 @@ const child = spawn(process.execPath, [entry], {
     BZ_RUNTIME: "local",
     BZ_DATA_DIR: dir,
     BZ_LOCAL_TOKEN: localToken,
+    // Someone new starts in setup, once (src/lib/buzzy/setup.ts goesToSetup). "0" switches it off.
+    BZ_SETUP_FIRST_VISIT: (process.env.BZ_SETUP_FIRST_VISIT ?? "").trim() || "1",
+    // The website's plans meter BeeZilla's own accounts, and its gateway still does that for a
+    // connected account. Here nothing is ours to ration: the keys are the person's.
+    BZ_DEFAULT_PLAN: (process.env.BZ_DEFAULT_PLAN ?? "").trim() || "pro",
     ...(search && search.provider === "beezilla"
       ? { BZ_SEARCH_TOKEN: search.token, BZ_SEARCH_GATEWAY_URL: search.gateway }
       : search

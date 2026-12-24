@@ -49,11 +49,17 @@ check("authenticated API call accepted", auth === 200, `status ${auth}`);
 const again = await sup.start();
 check("second start() reuses the running runtime", again.port === rt.port, `port ${again.port}`);
 
-// The window's entry point must actually render.
-const page = await fetch(`${sup.baseUrl}/buzzy/talk`, {
-  headers: { authorization: `Bearer ${sup.token}` },
-  redirect: "manual",
-}).then((r) => ({ status: r.status, body: r })).catch(() => ({ status: 0 }));
+// The window's entry point must actually render. A new install starts in setup, once: put off or
+// finished, the same address is Talk from then on.
+const headers = { authorization: `Bearer ${sup.token}` };
+const ask = (path, init = {}) => fetch(`${sup.baseUrl}${path}`, { redirect: "manual", ...init, headers: { ...headers, ...init.headers } })
+  .then((r) => ({ status: r.status, to: r.headers.get("location") ?? "" })).catch(() => ({ status: 0, to: "" }));
+const first = await ask("/buzzy/talk");
+check("a new install's first visit goes to setup", first.status === 302 && first.to.endsWith("/buzzy/setup"), `status ${first.status} ${first.to}`);
+check("setup serves", (await ask("/buzzy/setup")).status === 200);
+const later = await ask("/api/buzzy/setup", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ later: true }) });
+check("setup can be put off", later.status === 200, `status ${later.status}`);
+const page = await ask("/buzzy/talk");
 check("window entry point serves", page.status === 200, `status ${page.status}`);
 
 await sup.stop();
