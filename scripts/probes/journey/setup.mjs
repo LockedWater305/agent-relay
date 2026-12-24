@@ -25,7 +25,7 @@ export async function setsUp({ me, check, log }) {
   const modes = page.getByRole("radiogroup", { name: "Choose a mode" });
   check(say("three modes, none of them chosen yet"), (await modes.getByRole("radio").count()) === 3 && (await modes.getByRole("radio", { checked: true }).count()) === 0);
   await next.click({ force: true });
-  const told = await page.getByText(/Pick a mode first/).waitFor({ timeout: 5000 }).then(() => true, () => false);
+  const told = await page.getByText(/Pick a mode first/).first().waitFor({ timeout: 5000 }).then(() => true, () => false);
   check(say("going on without a mode is refused, and says why"), told && (await where()) === "7");
   await page.getByRole("button", { name: /^Step 8 of 8/ }).click();
   await page.waitForTimeout(200);

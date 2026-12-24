@@ -4,6 +4,9 @@ import { asksFor, askYes, hiveOn } from "./trade.mjs";
 
 const NEEDS = ["logos", "slide decks", "infographics", "translations"];
 
+/** The page shows the six safest kinds first; the rest is one press away. */
+export async function allApprovals(page) { await page.getByRole("button", { name: /^Show \d+ more$/ }).click(); }
+
 export async function approvesAKind({ me, check }) {
   const { page, origin } = me, hive = hiveOn(page), say = (s) => `approving a kind: ${s}`;
   const market = async () => (await me.api("/api/buzzy/hive/market")).json;
@@ -44,7 +47,7 @@ export async function approvesAKind({ me, check }) {
 
   // The limit: set to exactly what is used, so not one more drop goes without a question.
   const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Buy with honey" }) });
-  const openApprovals = async () => { await page.goto(`${origin}/buzzy/approvals`, { waitUntil: "load" }); await row.waitFor(); };
+  const openApprovals = async () => { await page.goto(`${origin}/buzzy/approvals`, { waitUntil: "load" }); await allApprovals(page); await row.waitFor(); };
   await openApprovals();
   const used = (await buying()).limit.usedHoney;
   check(say("Approvals shows what was used of the limit"), new RegExp(`${used} of 45 used this month`).test(await row.innerText()), await row.innerText());

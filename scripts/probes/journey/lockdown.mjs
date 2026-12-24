@@ -2,6 +2,7 @@
 // goes to the Hive, the trade stands still, a tab and another device that were already open can't act
 // either, and approvals say they are paused. Back in Advocate the trade goes on; what was withdrawn
 // stays withdrawn.
+import { allApprovals } from "./approvals.mjs";
 import { personAt, toHive } from "./person.mjs";
 import { asksFor, askYes, hiveOn } from "./trade.mjs";
 
@@ -110,6 +111,7 @@ const gone = await devHive.pane.getByRole("button", { name: /^Yes/ }).first().wa
   check(say("the server shows an empty Hive that says why"), locked.locked === true && !locked.trades.length && !locked.offers.length && !locked.needs.length && locked.honey === 0, locked);
 
   await tab.goto(`${origin}/buzzy/approvals`, { waitUntil: "load" });
+  await allApprovals(tab);
   await tab.getByRole("heading", { name: "Buy with honey" }).waitFor();
   check(say("Approvals says they are paused"), /Lockdown is on/.test(await tab.getByRole("status").filter({ hasText: /Lockdown/ }).first().innerText().catch(() => "")) && /paused/i.test(await tab.locator("main").first().innerText()), (await tab.locator("main").first().innerText()).slice(0, 400));
   await me.shot("e4-approvals-paused", tab);
