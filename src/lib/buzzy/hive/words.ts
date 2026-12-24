@@ -27,16 +27,16 @@ export function recordWords(r: TrackRecord | null): string {
 
 export const offerTitle = (s: SkillKind, amount: number): string => oneOrMore(amount, s.piece);
 
-/** What the yes is for, in one line, for each category. */
+/** What the yes is for, in one line, for each category. Each says by itself that it is practice: the line is also read outside the Hive's window. */
 export function askLine(category: string, s: SkillKind | null, honey: number): string {
   const what = s?.name ?? "work";
   switch (category) {
-    case "hive_seek": return `Can I ask the Hive for ${what}?`;
-    case "hive_look": return `Can I look on the Hive for ${what}, once?`;
-    case "hive_offer": return `Can I offer your ${what} on the Hive?`;
-    case "hive_take_free": return `Take this free offer for ${what}?`;
-    case "hive_buy": return `Buy this for ${honey} honey?`;
-    case "hive_work": return honey > 0 ? `Someone wants your ${what} for ${honey} honey. Do it?` : `Someone wants your ${what}, for free. Do it?`;
+    case "hive_seek": return `Can I ask the practice Hive for ${what}?`;
+    case "hive_look": return `Can I look on the practice Hive for ${what}, once?`;
+    case "hive_offer": return `Can I offer your ${what} on the practice Hive?`;
+    case "hive_take_free": return `Take free ${what} from a made-up maker?`;
+    case "hive_buy": return `Buy ${what} from a made-up maker for ${honey} trial honey?`;
+    case "hive_work": return honey > 0 ? `A made-up buyer wants your ${what} for ${honey} trial honey. Do it?` : `A made-up buyer wants your ${what}, for free. Do it?`;
     default: return "Is this all right?";
   }
 }
@@ -47,17 +47,19 @@ export const lookWords = (s: SkillKind): string => `Who offers ${s.name}? Asked 
 export function doneLine(category: string, s: SkillKind | null, honey: number): string {
   const what = s?.name ?? "work";
   switch (category) {
-    case "hive_seek": return `Asked the Hive for ${what}.`;
-    case "hive_look": return `Looked on the Hive for ${what}.`;
-    case "hive_offer": return `Offered your ${what} on the Hive.`;
-    case "hive_take_free": return `Took a free offer for ${what}.`;
-    case "hive_buy": return `Agreed to buy ${what} for ${honey} honey.`;
-    case "hive_work": return honey > 0 ? `Said yes to making ${what} for ${honey} honey.` : `Said yes to making ${what} for free.`;
+    case "hive_seek": return `Asked the practice Hive for ${what}.`;
+    case "hive_look": return `Looked on the practice Hive for ${what}.`;
+    case "hive_offer": return `Offered your ${what} on the practice Hive.`;
+    case "hive_take_free": return `Took free ${what} from a made-up maker.`;
+    case "hive_buy": return `Agreed to buy ${what} from a made-up maker for ${honey} trial honey.`;
+    case "hive_work": return honey > 0 ? `Said yes to making ${what} for a made-up buyer, for ${honey} trial honey.` : `Said yes to making ${what} for a made-up buyer, for free.`;
     default: return "Did something you approved.";
   }
 }
 
 export const PRACTICE_NOTE = "This is practice, so there is no file.";
+/** After words that would go out, where a question shows them outside the Hive's window. */
+export const PRACTICE_ASK = "This is practice: everybody else there is made up.";
 
 export const HONEY_WHY: Record<string, string> = {
   start: "To start with", set_aside: "Set aside for a trade", back: "Came back from a trade", earned: "Earned",
@@ -77,6 +79,7 @@ export const RETURN_REASONS = ["not_what_was_asked", "not_good_enough", "too_lat
 
 export const SAYS = {
   lockdown: "Lockdown is on, so nothing goes to the Hive and nothing comes from it.",
+  unread: "Your privacy mode couldn't be read, so nothing goes to the Hive right now. Try again in a moment.",
   bad: "BeeZilla couldn't read that. Nothing went out.",
   unknown: "BeeZilla doesn't trade that kind of work yet. Pick one from the list. Nothing went out.",
   private: "That may hold something private, so nothing went out. Pick the kind of work from the list instead.",

@@ -1,4 +1,4 @@
-// Guard: the privacy pop-up says what the server says, and Open always asks first.
+// Guard: the mode setting says what the server says, and Open always asks first.
 // Owner, 2026-11-28: the tooltips are "BZilla looks for opportunities...", Lockdown "goes the
 // extra mile", Open "shared with everyone so they can build on your work and send you back
 // positive changes". Plain node, no dependencies; reads the sources as text.
@@ -11,7 +11,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(path.join(root, p), "utf8");
 const js = read("public/buzzy/privacy.js");
 const ts = read("src/lib/buzzy/openBoards.ts");
-const talk = read("public/buzzy/talk.html");
+const ui = read("public/buzzy/mode-setting.js"); // the setting itself, first in Settings
+const nav = read("public/buzzy/nav.js");
 const pilot = read("public/buzzy/pilot.js");
 
 let failures = 0;
@@ -42,29 +43,45 @@ for (const mode of ["advocate", "lockdown", "open"]) {
   const page = literal(after(after(js, `${mode}: {`) ?? "", "desc:") ?? "");
   check(server.length > 20, `MODE_WORDS.${mode} was read (${server.length} chars)`);
   check(page === server, `privacy.js ${mode} desc equals MODE_WORDS.${mode}\n  page:   ${page}\n  server: ${server}`);
-  check(new RegExp(`role="radio" data-mode="${mode}"`).test(talk), `talk.html has the ${mode} radio`);
+  check(new RegExp(`role="radio" data-mode="${mode}"`).test(ui), `Settings has the ${mode} radio`);
 }
-check(/long: "Open",/.test(js), 'Open\'s long label is "Open"');
+check(/label: "Open",/.test(js), 'Open\'s label is "Open"');
 check(!/Open to the world/.test(js), 'privacy.js no longer says "Open to the world"');
 check(/var fallback = "advocate"/.test(js), "the page's default is Advocate");
 
 // Each radio carries its sentence as a hover tooltip and as its accessible name.
-check(/r\.title = MODES\[rm\]\.desc/.test(js), "each radio's title is its mode's sentence");
-check(/setAttribute\("aria-label", MODES\[rm\]\.label \+ ": " \+ MODES\[rm\]\.desc\)/.test(js), 'each radio\'s aria-label is "<Mode>: <sentence>"');
+check(/w = M\.words\(rm\);/.test(ui) && /words: function \(mode\) \{ return MODES\[mode\] \|\| null; \}/.test(js), "the setting's words are privacy.js's own");
+check(/r\.title = w\.desc;/.test(ui), "each radio's title is its mode's sentence");
+check(/setAttribute\("aria-label", w\.label \+ ": " \+ w\.desc\)/.test(ui), 'each radio\'s aria-label is "<Mode>: <sentence>"');
 
-// The confirm panel exists, starts hidden, and `confirm: true` is sent from the Yes path only.
-for (const id of ["privacyConfirm", "privacyConfirmText", "privacyYes", "privacyNo"]) check(talk.includes(`id="${id}"`), `talk.html has #${id}`);
-check(/class="pp-confirm hidden" id="privacyConfirm"/.test(talk), "the confirm panel starts hidden");
-const sends = js.match(/confirm: true/g) || [];
-check(sends.length === 1, `privacy.js sends "confirm: true" in exactly one place (found ${sends.length})`);
-const yesFn = after(js, "function yes() {") ?? "";
-const yesBody = yesFn.slice(0, yesFn.indexOf("function notNow"));
-check(yesBody.includes("confirm: true"), "that one place is the Yes handler");
-check(/yesBtn\.addEventListener\("click", yes\)/.test(js), "the Yes button runs yes()");
-check(!/noBtn\.addEventListener\("click", yes\)/.test(js), "Not now never runs yes()");
-const setFn = after(js, "function set(mode) {") ?? "";
-check(/if \(mode === "open"\) \{ showConfirm\(\); return; \}/.test(setFn.slice(0, 400)), "choosing Open shows the confirm panel instead of switching");
-check(/res\.ok\) \{\s*hideConfirm\(\);\s*owe\(false\);\s*apply\("open"\)/.test(yesBody), "Open is applied only after the server says yes");
+check(/desc\.textContent = m\.desc;/.test(ui), "the chosen mode's sentence stands under the row");
+
+// The question exists, starts hidden, and Open's yes is sent from the Yes button only.
+for (const id of ["privacyConfirm", "privacyConfirmText", "privacyYes", "privacyNo"]) check(ui.includes(`id="${id}"`), `Settings has #${id}`);
+check(/id="privacyConfirm"[^>]* hidden>/.test(ui), "the question starts hidden");
+check(/#bzDock \[hidden\]\{display:none!important\}/.test(nav), "hidden means hidden in the dock, whatever a page's own styles say");
+const yeses = ui.match(/choose\("open"/g) || [];
+check(yeses.length === 1, `mode-setting.js chooses Open for the account in exactly one place (found ${yeses.length})`);
+const yesFn = after(ui, "function yes() {") ?? "";
+const yesBody = yesFn.slice(0, yesFn.indexOf("function choose"));
+check(yesBody.includes('M.choose("open", true)'), "that one place is the Yes handler");
+check(/yesBtn\.addEventListener\("click", yes\)/.test(ui), "the Yes button runs yes()");
+check((ui.match(/\byes\)/g) || []).length === 1, "nothing else runs yes()");
+check(/noBtn\.addEventListener\("click", notNow\)/.test(ui), "Not now runs notNow()");
+const chooseFn = after(ui, "function choose(mode) {") ?? "";
+check(/if \(mode === "open"\) \{ ask\(\); return; \}/.test(chooseFn.slice(0, 400)), "choosing Open asks instead of switching");
+
+// What privacy.js will do with it: Open needs the yes, `confirm` leaves only with one, and the page
+// says Open only once the account does.
+const chooseApi = after(js, "choose: function (mode, yes) {") ?? "";
+check(/if \(mode === "open" && yes !== true\) \{\s*return Promise\.resolve\(\{ ok: false, status: 409, confirmNeeded: true/.test(chooseApi.slice(0, 400)), "without a yes, Open is refused before anything is sent");
+const confirms = (js.match(/[{,] confirm: (?!j\b|confirmSaid)/g) || []).length;
+check(confirms === 1 && /save\(yes === true \? \{ mode: mode, confirm: yes \} : \{ mode: mode \}\)/.test(chooseApi), `"confirm" is sent from one place, only with a yes (found ${confirms})`);
+check(/if \(res\.ok\) \{[^}]*owe\(false\);[^}]*apply\(mode\); \}/.test(chooseApi), "Open is applied only after the server says yes, and an unsaved Lockdown is not owed any more");
+const pickFn = after(js, "function pick(mode) {") ?? "";
+check(/if \(!MODES\[mode\] \|\| mode === "open"\) return/.test(pickFn.slice(0, 120)), "pick() never takes Open");
+check(/was === "open"\) \{ owe\(false\); apply\("open"\); res\.stillOpen = true; \}/.test(pickFn), "leaving Open that did not save shows Open again");
+check(/your boards are still shared\. Please try again\./.test(ui) && /Saved in this browser only\./.test(ui), "and the setting says so, or that it is saved in this browser only");
 
 // Lockdown's sentence says what still goes out, and not only what is off.
 const locked = literal(after(words ?? "", "lockdown:") ?? "");
@@ -77,42 +94,55 @@ for (const [part, what] of [
   ["with your own AI key, yours, or it is off", "speech with an own key"],
   ["On the website, your work is already in your cloud account", "the website"],
 ]) check(locked.includes(part), `Lockdown's sentence names ${what}`);
-check(locked.length <= 440, `Lockdown's sentence still fits the pop-up on a phone (${locked.length} characters)`);
+check(locked.length <= 440, `Lockdown's sentence still fits Settings on a phone (${locked.length} characters)`);
 
-// Lockdown that did not reach the account says so and keeps trying: privacy.js itself, run with
-// stand-ins for the page, the network and the clock.
+// Lockdown that did not reach the account says so and keeps trying: privacy.js and mode-setting.js
+// themselves, run with stand-ins for the dock, the network and the clock.
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const NOT_SAVED = /this browser only so far/;
-async function page({ store = {}, answers }) {
+// `who` is the account signed in; like the server, it refuses a Lockdown sent for somebody else's.
+async function page({ store = {}, answers, account = "advocate", who = "u_ann", saved = true }) {
   const el = (attrs = {}) => {
-    const heard = {}, classes = new Set(["hidden"]);
+    const heard = {};
     return {
-      attrs, textContent: "", innerHTML: "", querySelector: () => null, querySelectorAll: () => [], focus() {},
-      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) },
+      attrs, textContent: "", innerHTML: "", hidden: false, tabIndex: 0, title: "", querySelector: () => null, querySelectorAll: () => [], focus() {},
+      contains: () => false, insertBefore() {}, appendChild() {}, scrollIntoView() {}, classList: { toggle() {} },
       getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; },
       addEventListener: (type, fn) => { heard[type] = fn; }, click: () => heard.click(),
     };
   };
-  const radios = ["advocate", "lockdown", "open"].map((m) => el({ "data-mode": m }));
-  const ids = { privacyBtn: el(), privacyPop: el(), privacyDesc: el() };
-  ids.privacyPop.querySelectorAll = () => radios;
-  const timers = [], sent = [];
-  runInContext(js, createContext({
-    window: { addEventListener() {}, dispatchEvent() {} }, CustomEvent: class {},
-    document: { getElementById: (id) => ids[id] ?? null, addEventListener() {} },
+  const radios = ["lockdown", "advocate", "open"].map((m) => el({ "data-mode": m }));
+  const section = el(), ids = { privacyConfirm: el() }, heard = {}, said = [];
+  section.querySelectorAll = () => radios;
+  section.querySelector = () => radios.find((r) => r.attrs["aria-checked"] === "true");
+  ids.bzDock = el();
+  ids.bzDock.querySelector = () => section;
+  ids.privacyConfirm.hidden = true;
+  const timers = [], sent = [], landed = [], now = { who };
+  const window = {
+    addEventListener: (type, fn) => { (heard[type] ||= []).push(fn); }, dispatchEvent: (e) => { said.push(e.type); (heard[e.type] || []).forEach((fn) => fn(e)); return true; },
+    BeeZillaSettings: { gear: el(), isOpen: () => true, from: () => null, open() {}, close() {} },
+  };
+  const box = createContext({
+    window, Event: class { constructor(type) { this.type = type; } }, CustomEvent: class { constructor(type, o = {}) { this.type = type; this.detail = o.detail; } },
+    document: { getElementById: (id) => (ids[id] ||= el()), createElement: () => el(), head: el(), body: {}, activeElement: null },
     localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
     fetch: async (_url, init) => {
-      const mode = init.method === "PUT" ? JSON.parse(init.body).mode : null;
+      const put = init.method === "PUT" ? JSON.parse(init.body) : null, mode = put?.mode ?? null;
       sent.push(mode ?? "GET");
       const status = answers(mode, sent.length);
       if (!status) throw new Error("offline");
-      return { ok: status === 200, status, json: async () => ({ ok: true, saved: true, mode: "advocate" }) };
+      if (put?.owner && put.owner !== now.who) return { ok: false, status: 403, json: async () => ({ ok: false, code: "other_account", error: "Somebody else is signed in now." }) };
+      if (put && status === 200) landed.push([now.who, mode]);
+      return { ok: status === 200, status, json: async () => ({ ok: true, saved, mode: account, ...(now.who ? { owner: now.who } : {}) }) };
     },
-  }));
+  });
+  runInContext(js, box);
+  runInContext(ui, box);
   await tick();
   return {
-    store, sent, timers, says: () => ids.privacyDesc.textContent,
+    store, sent, landed, now, timers, said, says: () => (ids.privacySaid.textContent + " " + ids.privacyDesc.textContent).trim(),
     pick: async (m) => { radios.find((r) => r.attrs["data-mode"] === m).click(); await tick(); },
     later: async () => { for (const t of timers.splice(0)) t.fn(); await tick(); },
   };
@@ -153,11 +183,90 @@ async function page({ store = {}, answers }) {
   check(p.sent.at(-1) === "advocate", `a late Lockdown does not stand against a newer choice (${p.sent})`);
 }
 
+{
+  // Open was on, and Lockdown did not reach the account: the boards are still shared, so nothing claims Lockdown.
+  const p = await page({ account: "open", answers: (mode) => (mode ? 0 : 200) });
+  await p.pick("lockdown");
+  await p.later();
+  check(p.store["bz.privacy"] === "open" && !p.store["bz.privacy.owed"] && /your boards are still shared/.test(p.says()) && p.sent.join() === "GET,lockdown", `a Lockdown that could not end Open is not claimed, nor tried behind their back (${p.sent})`);
+}
+{
+  // Said when it starts and when it ends, not at every try: a screen reader hears it once.
+  const p = await page({ answers: (mode, n) => (mode && n < 5 ? 0 : 200) });
+  await p.pick("lockdown");
+  for (let i = 0; i < 4; i++) await p.later();
+  check(p.said.filter((t) => t === "bz:mode-unsaved").length === 2 && p.says() === locked, `the unsaved Lockdown is announced once and taken back once (${p.said})`);
+}
+
+// A shared computer: the browser's memory belongs to the account it was made on. What nav.js forgets
+// at a sign-out is run here from its own source.
+const signOut = after(nav, "function signOut(e) {") ?? "";
+const forget = after(signOut.slice(0, signOut.indexOf('window.location.href')), "writeIdentityCache(null);") ?? "";
+const signedOut = (store) => runInContext(forget, createContext({ window: { localStorage: { getItem: (k) => store[k] ?? null, removeItem: (k) => { delete store[k]; } } } }));
+const down = (mode) => (mode ? 0 : 200);
+{
+  // Ann's Lockdown never reached Ann's account; Bo is next on this browser, new to BeeZilla or not.
+  for (const [saved, account] of [[false, "advocate"], [true, "advocate"], [true, "open"]]) {
+    const ann = await page({ answers: down });
+    await ann.pick("lockdown"); await ann.later();
+    signedOut(ann.store);
+    const bo = await page({ store: ann.store, who: "u_bo", saved, account, answers: () => 200 });
+    await bo.later();
+    check(bo.landed.length === 0 && bo.sent.join() === "GET", `the next person's account gets nothing of it (${saved}, ${account}: ${bo.sent})`);
+    check(!NOT_SAVED.test(bo.says()) && !bo.says().includes(locked), `and their page doesn't say Lockdown (${bo.says().slice(0, 60)})`);
+    signedOut(bo.store);
+    const again = await page({ store: bo.store, answers: () => 200 });
+    await again.later();
+    check(JSON.stringify(again.landed) === '[["u_ann","lockdown"]]' && again.says() === locked, `Ann comes back and it is saved for Ann (${JSON.stringify(again.landed)})`);
+  }
+}
+{
+  // The same without a sign-out: the session ran out, or Bo signed in on another tab while Ann's page still tries.
+  const ann = await page({ answers: down });
+  await ann.pick("lockdown");
+  const bo = await page({ store: { ...ann.store }, who: "u_bo", saved: false, answers: () => 200 });
+  await bo.later();
+  check(bo.landed.length === 0, "no sign-out: still nothing for the next person");
+  let up = false;
+  const tab = await page({ answers: (mode) => (mode && !up ? 0 : 200) });
+  await tab.pick("lockdown");
+  up = true; tab.now.who = "u_bo";
+  await tab.later(); await tab.later();
+  check(tab.landed.length === 0 && tab.timers.length === 0 && tab.store["bz.privacy.owed"] === "u_ann", `a page left open doesn't save it for whoever is signed in now, and stops trying (${JSON.stringify(tab.landed)})`);
+}
+{
+  // The mode itself, saved and all, is the last person's as well: a new account doesn't start in it.
+  const ann = await page({ account: "lockdown", answers: () => 200 });
+  signedOut(ann.store);
+  const bo = await page({ store: ann.store, who: "u_bo", saved: false, answers: () => 200 });
+  check(bo.landed.length === 0 && !bo.says().includes(locked), `a new account doesn't get the last person's saved Lockdown (${bo.sent})`);
+  // Chosen when nobody was signed in, it is carried up once, as ever.
+  const nobody = await page({ store: ann.store, who: "", answers: () => 401 });
+  await nobody.pick("lockdown");
+  const cy = await page({ store: nobody.store, who: "u_cy", saved: false, answers: () => 200 });
+  await cy.later();
+  check(JSON.stringify(cy.landed) === '[["u_cy","lockdown"]]', `chosen before signing in, it goes with whoever signs in (${JSON.stringify(cy.landed)})`);
+}
+{
+  // The page never learned whose it was: this browser still tries, and a sign-out forgets it.
+  const ann = await page({ who: "", answers: () => 0 });
+  await ann.pick("lockdown");
+  const same = await page({ store: { ...ann.store }, answers: () => 200 });
+  await same.later();
+  check(JSON.stringify(same.landed) === '[["u_ann","lockdown"]]', "account not known: the next page still saves it");
+  signedOut(ann.store);
+  const bo = await page({ store: ann.store, who: "u_bo", saved: false, answers: () => 200 });
+  await bo.later();
+  check(bo.landed.length === 0 && !bo.says().includes(locked), `account not known: signing out forgets it (${bo.sent})`);
+}
+check(/owner: userId/.test(ts) && /b\.owner !== userId\) return reply\(403, .*code: "other_account"/.test(ts), "the server names the account, and refuses a mode sent for another one");
+
 // The pilot leaves the question on screen after choosing Open.
 const pv = after(pilot, 'case "privacy":') ?? "";
 const pvBody = pv.slice(0, pv.indexOf('case "history"'));
-check(/v !== "open"/.test(pvBody) && /#privacyClose/.test(pvBody), 'pilot.js closes the pop-up after every mode except "open"');
-check(!/\{ sel: "#privacyClose"[^}]*\},\s*\]/.test(pvBody), "pilot.js has no unconditional final Close click");
+check(/if \(v !== "open"\) steps\.push\(\{ sel: "#bzSettings \.bzs-close"/.test(pvBody), 'pilot.js closes Settings after every mode except "open"');
+check((pvBody.match(/bzs-close/g) || []).length === 1, "pilot.js has no unconditional final Close click");
+check(!/privacyYes/.test(pilot), "pilot.js never answers the question");
 
 if (failures) {
   console.error(`privacy words: ${failures} check(s) failed`);

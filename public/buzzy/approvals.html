@@ -25,7 +25,7 @@
     header nav a { color: #999; text-decoration: none; font-size: 0.85rem; }
     header nav a:hover { color: var(--bz-yellow); }
     header nav a.active { color: var(--bz-yellow); font-weight: 600; }
-    #apMain { max-width: 820px; margin: 0 auto; padding: 2.2rem 1.1rem 4rem; }
+    #apMain { max-width: 820px; margin: 0 auto; padding: 2.2rem 1.1rem calc(var(--bz-dock-h, 60px) + 1rem); }
     #apMain [hidden] { display: none !important; }
     #apMain h1 { font-size: 1.7rem; margin: 0 0 0.5rem; color: #fff; letter-spacing: -0.01em; }
     .ap-lede { margin: 0 0 1.4rem; color: #C8C8C8; font-size: 0.95rem; }
@@ -151,8 +151,9 @@
   // How careful each answer is. In Lockdown an answer can only become more careful.
   var CARE = { dont_ask: 0, general: 1, ask: 2, never: 3 };
   var STRICTER = "Lockdown is on, so you can only pick a more careful answer for now.";
+  var UNREAD = "Your privacy mode couldn\u2019t be read, so you can only pick a more careful answer for now.";
 
-  var items = null, paused = false, showAll = false, showLater = false;
+  var items = null, paused = false, unread = false, showAll = false, showLater = false;
   var ui = {}, rows = {};            // by kind: what is open or being saved, and its row on the page
   var seq = 0, tries = 0, timer = 0, waited = 0;
 
@@ -217,7 +218,7 @@
     var s = state(it.id);
     if (s.busy) return;
     if (answer === it.answer) { if (s.asking) { s.asking = null; s.draft = null; paint(); } return; }
-    if (paused && CARE[answer] <= CARE[it.answer]) return refuse(it, STRICTER);
+    if (paused && CARE[answer] <= CARE[it.answer]) return refuse(it, unread ? UNREAD : STRICTER);
     var most = it.limit && approved(it.answer) ? unit(it).most : null;
     // Never "from now on" without an amount where there is one to set: that is asked first.
     if (it.limit && approved(answer) && most == null) {
@@ -399,7 +400,7 @@
       later.appendChild(li);
     });
     pausedLine.hidden = !paused;
-    var line = paused ? "Lockdown is on, so all of these are paused. Your answers are kept." : "";
+    var line = !paused ? "" : unread ? "Your privacy mode couldn\u2019t be read, so all of these are paused for now. Your answers are kept. Try again in a moment." : "Lockdown is on, so all of these are paused. Your answers are kept.";
     if (pausedLine.textContent !== line) pausedLine.textContent = line;
   }
   function tell(line, again) { note.textContent = line; note.hidden = !line; retry.hidden = !again; }
@@ -407,7 +408,7 @@
     out.hidden = r.code !== "signed_out";
     card.hidden = r.code === "signed_out";
     if (r.ok) {
-      items = r.items; paused = r.paused;
+      items = r.items; paused = r.paused; unread = !!r.unread;
       tell(items.length ? "" : "There is nothing to approve yet.");
       paint();
       return;
@@ -459,7 +460,7 @@
       timer = setTimeout(start, 50);
       return;
     }
-    lede.textContent = "BeeZilla asks first unless you say otherwise. " + (data().safestIsOne ? "1 is the safest, 10 the riskiest." : "1 is the riskiest, 10 the safest.");
+    lede.textContent = "BeeZilla asks first unless you say otherwise. " + (data().safestIsOne ? "1 is the safest, 10 the riskiest." : "1 is the riskiest, 10 the safest.") + " The Hive is practice: its people and honey are made up.";
     load();
   }
   start();

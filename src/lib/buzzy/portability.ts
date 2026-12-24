@@ -117,6 +117,10 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     yield* csv("remembered_decisions.csv", rows(`SELECT id::text AS id, key, value, updated_at FROM buzzy_user_memory
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1),
     (m) => ({ key: m.key, value: m.value, updated_at: m.updated_at }));
+    // Setup (0110): one row at most. The keyset is the account itself, so the second page is empty.
+    yield* csv("setup.csv", rows(`SELECT user_id, step, level, level_at, finished_at, later_at, created_at FROM buzzy_setup
+      WHERE user_id = $1 AND user_id > $2 ORDER BY user_id LIMIT $3`, [""], ["user_id"], 1, true),
+    (s) => ({ step: s.step, background_percent: s.level ?? "", background_chosen_at: s.level_at ?? "", finished_at: s.finished_at ?? "", put_off_at: s.later_at ?? "", started_at: s.created_at }), true);
     yield* csv("templates.csv", rows(`SELECT id, name, kind, structure FROM buzzy_templates
       WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1),
     (t) => ({ id: t.id, name: t.name, kind: t.kind, headings: (t.structure?.headings ?? []).join(" | ") }));
@@ -156,7 +160,6 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     yield* csv("zilla_talk.csv", rows(`SELECT id::text AS id, created_at, session_id, from_name, to_name, kind, body FROM buzzy_hive_messages
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1, true),
     (m) => ({ time: m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at, conversation: m.session_id ?? "", from: m.from_name, to: m.to_name, kind: m.kind, text: m.body }), true);
-
     // The practice Hive (0104): the person's own needs, skills and trades, and what they let BeeZilla
     // do without asking. Only what is theirs: the made-up installs around them stay out.
     yield* csv("hive_needs_and_skills.csv", rows(`SELECT p.id, p.kind, p.skill, p.amount, p.days, p.pay, p.max_honey, p.honey, p.state, p.created_at
@@ -196,6 +199,9 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
       WHERE user_id = $1 AND session_id > $2 ORDER BY session_id LIMIT $3`, [""], ["session_id"], 1));
     yield* jsonLines("idea_board_versions.jsonl", rows(`SELECT id::text AS id, session_id, rev, state, titles, reason, started_at, saved_at FROM buzzy_whiteboard_versions
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1));
+    // The boards they shared with their team or with everyone (0111), with the copy each one holds.
+    yield* jsonLines("board_shares.jsonl", rows(`SELECT id, board_id, audience, title, snapshot, made_in, yes_at, paused_at, revoked_at, created_at, updated_at
+      FROM buzzy_board_shares WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1, true));
     yield* jsonLines("jobs.jsonl", rows(`SELECT id, company_id, title, status, data, created_at, updated_at FROM buzzy_jobs
       WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1));
     for await (const j of rows(`SELECT id, title, data FROM buzzy_jobs
@@ -324,6 +330,8 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_share_links: "DELETE FROM buzzy_share_links WHERE user_id = $1 RETURNING 1",
   // Pages the person shared by link (0064): the copies go with the account.
   buzzy_page_shares: "DELETE FROM buzzy_page_shares WHERE user_id = $1 RETURNING 1",
+  // One board shared with the team or with everyone (0111): the copies go with the account.
+  buzzy_board_shares: "DELETE FROM buzzy_board_shares WHERE user_id = $1 RETURNING 1",
   // Open boards (0065): the boards this person built on (their copies are their own
   // conversations, deleted with buzzy_sessions/buzzy_whiteboards below) and every change
   // they sent or were sent.
@@ -334,6 +342,8 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_board_builds_sources: "UPDATE buzzy_board_builds SET source_state = '{\"cards\":[],\"lines\":[]}'::jsonb, source_title = '' WHERE source_user_id = $1 RETURNING 1",
   // The privacy mode (0057) and, since 0065, the public handle for shared boards.
   buzzy_privacy_mode: "DELETE FROM buzzy_privacy_mode WHERE user_id = $1 RETURNING 1",
+  // Setting up BeeZilla (0110): the step they were on and the background amount they chose.
+  buzzy_setup: "DELETE FROM buzzy_setup WHERE user_id = $1 RETURNING 1",
   buzzy_outbound_actions: "DELETE FROM buzzy_outbound_actions WHERE user_id = $1 RETURNING 1",
   buzzy_telemetry: "DELETE FROM buzzy_telemetry WHERE user_id = $1 RETURNING 1",
   buzzy_documents: "DELETE FROM buzzy_documents WHERE user_id = $1 RETURNING 1",

@@ -420,7 +420,7 @@
       "#bzSettings .bzs-muted{font-size:13px;color:#9a9a9a;margin:0}",
       // Phone width: the corner insets match the 16px page gutter, and the panel's
       // buttons grow to thumb size (Talk asks for 48px targets on a phone).
-      "@media (max-width:640px){#bzDock{right:16px;bottom:16px}#bzSettings{right:16px;bottom:72px;max-height:calc(100vh - 100px)}#bzSettings .bzs-close{width:40px;height:40px}#bzSettings .bzs-btn{min-height:40px;padding:8px 14px}#bzMicLive button{height:32px}}",
+      "@media (max-width:640px){#bzDock{right:16px;bottom:16px}#bzSettings{right:16px;bottom:calc(var(--bz-dock-h,60px) + 12px);max-height:calc(100vh - var(--bz-dock-h,60px) - 24px)}#bzSettings .bzs-close{width:40px;height:40px}#bzSettings .bzs-btn{min-height:40px;padding:8px 14px}#bzMicLive button{height:32px}}",
       // The Feedback pill (CR-6) wears the class the Ask pill had, and its panel opens
       // under the header. Minimised it docks bottom-LEFT, the app's corner for folded
       // panels (share, Inspiration): bottom-right is the settings gear's.
@@ -646,17 +646,15 @@
       // See board is the one left to drop.)
       // See board goes because tapping the field already opens the board (voice-stage.js
       // opens it on pointerdown), so the button is a second door on the one page where
-      // the pixels are the point. Privacy STAYS: the settings gear has no Privacy section
-      // (nav.js buildSettings: Account, Plan & usage, Honey Drops), so the button moves up
-      // onto the bar's own line instead of riding the wrapped second row — same control,
-      // same pop, no 37px row. The search's status line only collapses while it is empty,
-      // so "nothing found" can still be read.
+      // the pixels are the point. The mode is not here any more (it is the first thing in
+      // Settings, with its sign beside the gear); the paper clip rides the bar's own line
+      // instead of a wrapped second row of 37px. The search's status line only collapses
+      // while it is empty, so "nothing found" can still be read.
       "@media (max-width:640px){" +
         "html.bz-on-memory .bz-head .ob-see-board{display:none}" +
         "html.bz-on-memory .bz-head .talk-bar{flex-wrap:nowrap}" +
         "html.bz-on-memory .bz-head .talk-bar .talk-field{flex:1 1 auto;min-width:0}" +
         "html.bz-on-memory .bz-head .talk-bar .talk-extras{flex:0 0 auto;height:auto;align-self:center;padding-right:0}" +
-        "html.bz-on-memory .bz-head .talk-extras .privacy-btn{padding:0 0.4rem}" +
         "html.bz-on-memory .bz-head #bzSearchNote:empty{display:none}" +
       "}",
       // ── Sketch on a phone: the page is exactly the screen under the face row ─────
@@ -1003,6 +1001,10 @@
       try {
         window.localStorage.removeItem("bz_plan");
         window.localStorage.removeItem("bz_honey");
+        // The mode (privacy.js) is kept with its account's id. Without one, nobody could tell later
+        // whose it was, so it isn't left for the next person who signs in here.
+        if (window.localStorage.getItem("bz.privacy.owed") === "1") window.localStorage.removeItem("bz.privacy.owed");
+        if (!window.localStorage.getItem("bz.privacy.for")) window.localStorage.removeItem("bz.privacy");
       } catch (err) { /* private mode: nothing was stored */ }
       window.location.href = "/buzzy/";
     }).catch(function () {
@@ -2179,11 +2181,11 @@
     "A8 8 0 0 1 9.59 4.37ZM15.1 12A3.1 3.1 0 1 0 8.9 12A3.1 3.1 0 1 0 15.1 12Z" +
     '"/></svg>';
 
-  // The pages whose whole job is signing in. There is nothing personal to set
-  // there yet, so the gear stays out of the way (the mic pill still shows if the
+  // The pages whose whole job is signing in, and setup, which has the mode and the AI key on
+  // the page itself. The gear stays out of the way there (the mic pill still shows if the
   // microphone is somehow live).
   function onSignInPage() {
-    return /^\/buzzy\/(landing|login)(\.html)?\/?$/.test(location.pathname);
+    return /^\/buzzy\/(landing|login|setup)(\.html)?\/?$/.test(location.pathname);
   }
 
   function settingsDock() {
@@ -2230,6 +2232,8 @@
       '<div class="bzs-title" id="bzSettingsTitle" role="heading" aria-level="2">Settings</div>',
       '<button type="button" class="bzs-close" aria-label="Close settings">&times;</button>',
       "</div>",
+      // The mode comes first: Lockdown, Advocate or Open, drawn by mode-setting.js.
+      '<div class="bzs-sec" data-bzs="mode" hidden></div>',
       '<div class="bzs-sec" data-bzs="out" hidden>',
       '<div class="bzs-muted">You\u2019re not signed in.</div>',
       '<div class="bzs-row" style="margin-top:12px"><a class="bzs-btn primary" href="/buzzy/landing">Sign in</a></div>',
@@ -2302,21 +2306,33 @@
     }
     window.addEventListener("resize", function () { if (isOpen()) fitPanel(); });
 
-    function open() {
+    // What opened it (the gear, or the mode's sign beside it) gets the focus back.
+    var cameFrom = gear;
+    function open(from) {
       if (isOpen()) return;
+      cameFrom = from || gear;
       window.BeeZillaPanels.open("settings");
       panel.hidden = false;
       fitPanel();
       gear.setAttribute("aria-expanded", "true");
       load();
       q(".bzs-close").focus();
+      said("bz:settings", { open: true });
     }
     function close(giveFocusBack) {
       if (!isOpen()) return;
       panel.hidden = true;
       gear.setAttribute("aria-expanded", "false");
-      if (giveFocusBack) gear.focus();
+      if (giveFocusBack) (cameFrom.isConnected ? cameFrom : gear).focus();
+      said("bz:settings", { open: false });
     }
+    // For the sections drawn by files of their own (mode-setting.js): "bz:settings" when it opens
+    // and closes, and "bz:settings-esc" before Esc closes it, which a section with an open question
+    // may stop (preventDefault) to answer that first.
+    function said(name, detail) {
+      try { return window.dispatchEvent(new CustomEvent(name, { detail: detail, cancelable: true })); } catch (e) { return true; }
+    }
+    window.BeeZillaSettings = { open: open, close: close, isOpen: isOpen, from: function () { return cameFrom; }, gear: gear, panel: panel };
     window.BeeZillaPanels.register("settings", function () { close(false); });
 
     gear.addEventListener("click", function () {
@@ -2351,7 +2367,7 @@
       // Focus goes back to the gear only from inside the panel (or from nowhere): a box on the
       // page you were typing in keeps it, so its own Esc still works there.
       var at = document.activeElement;
-      if (e.key === "Escape" && isOpen() && !e.defaultPrevented) { e.preventDefault(); close(!at || at === document.body || panel.contains(at)); }
+      if (e.key === "Escape" && isOpen() && !e.defaultPrevented) { e.preventDefault(); if (said("bz:settings-esc")) close(!at || at === document.body || panel.contains(at)); }
     });
     // The panel closes with its X, Esc, or the gear: a click on the page around it does
     // nothing (owner, 2026-11-21: "no click-outside-to-close").
@@ -2487,10 +2503,26 @@
       });
     }
 
+    // The mode (privacy.js) and its place here (mode-setting.js), once per document, on every page
+    // that has the gear. Talk loads privacy.js by itself, early; it runs only once either way.
+    var modeAsked = false;
+    function loadMode() {
+      if (modeAsked) return;
+      modeAsked = true;
+      (window.BeeZillaMode ? [] : ["/buzzy/privacy.js"]).concat("/buzzy/mode-setting.js").forEach(function (src) {
+        var s = document.createElement("script");
+        s.async = false; // in this order
+        s.src = src;
+        document.head.appendChild(s);
+      });
+    }
+
     dock.syncPage = function () {
-      var hide = onSignInPage();
+      var hide = onSignInPage(), sign = document.getElementById("privacyBtn");
       gear.hidden = hide;
+      if (sign) sign.hidden = hide;
       if (hide) close(false);
+      else loadMode();
     };
     dock.syncPage();
     micPill(live);
@@ -2503,7 +2535,7 @@
    * light. The page shell keeps Talk's recogniser running while you move between
    * pages, so with Listen gone something still has to say the mic is live: this
    * pill, beside the gear, on every page. It exists only while a voice session
-   * does (idle, the corner holds nothing but the gear):
+   * does (idle, the corner holds the gear and the mode's sign):
    *   - Listening              · Stop ends the session in one click
    *   - BeeZilla is talking    · Interrupt cuts the reply short and listens again
    *                              (the one-click barge-in the header chip used to
@@ -2602,10 +2634,12 @@
   // copy button, the row of places) is one element, #bzHead, that this shell keeps for
   // the life of the document above whichever page is showing. A page opened on its own
   // (a link, a reload) fetches Talk once, quietly, for its header; Talk's own page then
-  // waits in the cache, as if you had been there and left. The sign-in pages have none.
+  // waits in the cache, as if you had been there and left. The sign-in pages have none, and
+  // neither has setup: its steps are the biggest thing there, and on a phone this header alone
+  // is half the screen.
   function wantsHead(path) {
     var p = String(path || "").replace(/[?#].*$/, "").replace(/\.html$/, "").replace(/\/+$/, "");
-    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join)$/.test(p);
+    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join|setup)$/.test(p);
   }
   function isTalk(key) {
     return /^\/buzzy(\/talk)?$/.test(String(key || "").replace(/[?#].*$/, "").replace(/\.html$/, "").replace(/\/+$/, ""));
@@ -2917,7 +2951,7 @@
   Array.prototype.forEach.call(
     document.querySelectorAll('head style, head link[rel="stylesheet"]'),
     function (el) {
-      if (el.id === "bz-chrome-css" || el.id === "bz-head-css" || el.getAttribute("href") === "/buzzy/shapes.css" || el.getAttribute("href") === "/buzzy/player.css" || el.hasAttribute("data-bz-style")) return;
+      if (el.id === "bz-chrome-css" || el.id === "bz-head-css" || el.getAttribute("href") === "/buzzy/shapes.css" || el.id === "bzFoldCss" || el.id === "bzModeCss" || el.getAttribute("href") === "/buzzy/player.css" || el.hasAttribute("data-bz-style")) return;
       el.setAttribute("data-bz-style", currentKey);
       firstSheets.push(el);
     }
@@ -2929,12 +2963,13 @@
   }
   // The sign-in pages are not part of the shell: they are loaded for real, so the
   // server can send a reader who is already signed in on to Talk. Fetched by the
-  // shell, that redirect would be followed and Talk painted under /buzzy/login.
+  // shell, that redirect would be followed and Talk painted under /buzzy/login. Setup has no
+  // header of the website's, so it is loaded for real too, which also keeps its #step.
   function isShellPath(u) {
     return (
       u.origin === location.origin &&
       /^\/buzzy(\/|$)/.test(u.pathname) &&
-      !/^\/buzzy\/(landing|login)(\.html)?\/?$/.test(u.pathname)
+      !/^\/buzzy\/(landing|login|setup)(\.html)?\/?$/.test(u.pathname)
     );
   }
   function keepAlive(key) {
@@ -3087,6 +3122,8 @@
     return scripts.reduce(function (chain, s) {
       return chain.then(function () {
         if (s.src && /\/buzzy\/nav\.js(\?|$)/.test(s.src)) { s.remove(); return; }
+        // The mode is the document's, not Talk's: loaded already (settingsDock), it is not asked for again.
+        if (s.src && window.BeeZillaMode && /\/buzzy\/privacy\.js(\?|$)/.test(s.src)) { s.remove(); return; }
         if (s.src) {
           return flush().then(function () {
             return new Promise(function (resolve) {

@@ -154,7 +154,7 @@
 
   #side { border-left: 1px solid var(--line); display: grid; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); min-height: 0; background: var(--panel); }
   #inspector { overflow: auto; padding: 14px; border-bottom: 1px solid var(--line); }
-  #issues { overflow: auto; padding: 14px; background: var(--bz-black); }
+  #issues { overflow: auto; padding: 14px 14px calc(var(--bz-dock-h, 66px) + 8px); background: var(--bz-black); }
   .field { margin-bottom: 12px; }
   .field label { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 4px; font-weight: 600; }
   .field input[type=text], .field input[type=number], .field textarea, .field select {
@@ -231,7 +231,8 @@
     .orch-bar button, .orch-bar .btn { flex: 0 0 auto; }
     /* The settings gear is fixed in the bottom-right corner; leave its column
        clear instead of letting it sit on "Send to agent". */
-    #app { padding-bottom: 64px; }
+    #app { padding-bottom: calc(var(--bz-dock-h, 60px) + 4px); }
+    #issues { padding-bottom: 14px; }
     /* A phone opens on the editor, not on the website's bar above it. That bar is
        ~515px tall at 360px wide (the composer 183 + search 68 + the places row 224)
        and CR-14 pins it. Pinned, it left 142px of an 800px screen for this page: the

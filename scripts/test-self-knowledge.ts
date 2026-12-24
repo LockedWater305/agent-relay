@@ -172,6 +172,13 @@ check(
   "the Colony note does not carry the blockchain Colony",
 );
 
+// What Lockdown stops doesn't all come back the same way, and a mode belongs to one place.
+const answerTo = (q: string): string => SELF_ANSWERS.find((e) => e.q === q)?.a ?? "";
+for (const q of ["What are the privacy modes?", "What exactly does Lockdown turn off?"]) {
+  check(/document links work again by themselves/.test(answerTo(q)) && /boards and page links need a new yes/.test(answerTo(q)), `"${q}" says what comes back after Lockdown`);
+}
+check(/each keep their own mode/.test(answerTo("Which privacy mode do I start in?")) && !/everywhere you sign in/.test(answerTo("Which privacy mode do I start in?")), "the website and the app each keep their own mode");
+
 if (failures) {
   console.error(`self-knowledge: ${failures} check(s) failed`);
   process.exit(1);

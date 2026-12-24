@@ -184,7 +184,7 @@
   function pathNow() { return location.pathname.replace(/\.html$/, "").replace(/\/+$/, ""); }
   function wantsRail() {
     var p = pathNow();
-    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join)$/.test(p);
+    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join|setup)$/.test(p);
   }
   function api(method, path, body) {
     var opts = { method: method, credentials: "same-origin", headers: {} };
@@ -481,11 +481,11 @@
     { re: /real estate|propert|landlord|tenant|rental|mortgage|listing|house|apartment|lease/i, name: "Real estate", purpose: "These agents are dedicated to my real estate business" },
     { re: /to-?do|task|calendar|schedul|e-?mail|inbox|reminder|notes?\b|organi[sz]|productiv|plan(?:ning)?\b|meeting/i, name: "Personal productivity", purpose: "These agents are dedicated to my personal productivity" },
     { re: /music|game|gaming|hobb|movie|film|photo|garden|craft|sport|travel|trip|vacation|fun\b|book|read|cook|recipe|bak|art\b|draw/i, name: "Fun and hobbies", purpose: "These agents are dedicated to my fun and hobbies" },
-    { re: /budget|tax|bills?\b|invoice|money|financ|account|invest|expens|payroll/i, name: "Money", purpose: "These agents are dedicated to keeping my money in order" },
-    { re: /fitness|workout|health|doctor|diet|sleep|medic|meditat|wellness|gym/i, name: "Health", purpose: "These agents are dedicated to my health and wellbeing" },
+    { re: /budget|tax|bills?\b|invoice|money|financ|account|invest|expens|payroll/i, name: "Bookkeeping", purpose: "These agents are dedicated to my bookkeeping" },
+    { re: /research|\bsources?\b|\bfacts?\b|\bdata\b|analy[sz]|survey/i, name: "Research", purpose: "These agents are dedicated to my research" },
     { re: /school|homework|study|learn|class|course|exam|tutor|language/i, name: "Learning", purpose: "These agents are dedicated to my learning" },
     { re: /sales|customer|client|market|crm|\bads?\b|campaign|social media|brand|shop|store|etsy|business/i, name: "My business", purpose: "These agents are dedicated to my business" },
-    { re: /kid|child|parent|family|baby|\bpets?\b|\bdog|\bcat\b|home\b/i, name: "Home and family", purpose: "These agents are dedicated to my home and family" },
+    { re: /\bwrit|\bblog|\bstor(?:y|ies)\b|novel|poem|newsletter|\bscripts?\b|\bedit/i, name: "Writing", purpose: "These agents are dedicated to my writing" },
   ];
   function colonyExamples(members) {
     var text = members.map(function (a) { return (a.role || "") + " " + (a.name || ""); }).join(" ");
@@ -888,7 +888,7 @@
     head.appendChild(ico);
     var ttl = el("div", "bzh-title");
     var h = words("h2", "", "Hive"); h.id = "bzHiveName";
-    var sub = words("p", "", "Help between your agents, and trades with other people\u2019s BeeZillas."); sub.id = "bzHiveWords";
+    var sub = words("p", "", "Help between your agents, and practice trades with made-up people."); sub.id = "bzHiveWords";
     ttl.appendChild(h); ttl.appendChild(sub);
     head.appendChild(ttl);
     var x = el("button", "bzh-x", { type: "button", "aria-label": "Close the Hive" });
@@ -2147,7 +2147,7 @@
     });
     // Bots talked to each other in a turn (voice-stage.js): the open panel lists that session now.
     window.addEventListener("bz:talked", function () { if (S.panel.open) loadPanel(S.panel.agentId); loadHive(); });
-    // The privacy control moved: into Lockdown the Hive empties at once; out of it, it reads again.
+    // The mode changed: into Lockdown the Hive empties at once; out of it, it reads again.
     window.addEventListener("bz:privacy", function () {
       S.hive.locked = false;
       if (hiveLocked()) { S.hive.seq++; S.hive.busy = false; forgetHive(); }

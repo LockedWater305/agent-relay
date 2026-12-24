@@ -140,8 +140,8 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   .talk-bar .talk-field, #obBoard .wb-dock .talk-bar .talk-field { padding-inline: .4rem; }
   .talk-bar.is-grown .talk-field, #obBoard .wb-dock .talk-bar.is-grown .talk-field { padding-inline: .7rem; }
 }
-/* The Talk bar round the button and the box: shapes.js paints it (its privacy window opens out of it,
-   and a clip would cut that off). The note over it while a file is dragged in has nothing to cut. */
+/* The Talk bar round the button and the box: shapes.js paints it (a clip would cut off
+   whatever opens out of it). The note over it while a file is dragged in has nothing to cut. */
 .talk-bar { --bz-tip: 18px; --bz-fill: #151515; }
 .talk-bar.is-grown { --bz-tip: 14px; }   /* tall, its slants run past the Talk button's point: keep them shallower */
 .wb-dock .talk-bar { --bz-tip: 14px; --bz-fill: #121418; }
@@ -225,7 +225,8 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 
 /* Things that belong together fold into each other (docs/BEEZILLA-SCREEN-RULES.md): in a .bz-fold row the
    first control ends in a point, the next starts with a dent of the same size, and the gap between them is
-   an even, slanted line. Use it only where the controls belong together (yes and no to one question, the
+   an even, slanted line. The row's own two ends point outward, like a button on its own ("Start with
+   BeeZilla"), so the whole row is one shape (owner, 2026-12-23). Use it only where the controls belong together (yes and no to one question, the
    steps of one flow, the choices of one setting). Square-cornered throughout; the words still carry the
    meaning. shapes.js draws the keyboard's focus line along the same shape. */
 .bz-fold { --bz-fold-tip: 11px; --bz-fold-gap: 3px; display: flex; align-items: stretch; margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -235,8 +236,6 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   clip-path: polygon(0 0, calc(100% - var(--bz-fold-tip)) 0, 100% 50%, calc(100% - var(--bz-fold-tip)) 100%, 0 100%, var(--bz-fold-tip) 50%) !important;
 }
 .bz-fold > * + * { margin-inline-start: calc(var(--bz-fold-gap) - var(--bz-fold-tip)); }
-.bz-fold > :first-child { clip-path: polygon(0 0, calc(100% - var(--bz-fold-tip)) 0, 100% 50%, calc(100% - var(--bz-fold-tip)) 100%, 0 100%) !important; }
-.bz-fold > :last-child { clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, var(--bz-fold-tip) 50%) !important; }
-.bz-fold > :only-child { clip-path: none !important; }
+.bz-fold > :first-child { clip-path: polygon(var(--bz-fold-tip) 0, calc(100% - var(--bz-fold-tip)) 0, 100% 50%, calc(100% - var(--bz-fold-tip)) 100%, var(--bz-fold-tip) 100%, 0 50%) !important; }
 @media (pointer: coarse), (max-width: 700px) { .bz-fold > * { min-height: 44px; } }
 @media (forced-colors: active) { .bz-fold { gap: 4px; } .bz-fold > * { clip-path: none !important; margin-inline-start: 0 !important; border: 1px solid ButtonText !important; } }

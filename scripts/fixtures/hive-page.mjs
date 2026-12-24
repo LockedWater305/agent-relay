@@ -81,6 +81,11 @@ export const audit = (page, sel) => page.evaluate((s) => {
     sideways: document.documentElement.scrollWidth - innerWidth,
     past: all.filter((n) => { const r = n.getBoundingClientRect(); return !n.closest(".bzx-sr") && (r.right > innerWidth + 1 || r.left < -1); }).slice(0, 5).map((n) => n.className || n.tagName),
     round: all.filter((n) => parseFloat(getComputedStyle(n).borderTopLeftRadius) > 0).length,
+    // A folded row's two outer ends point outward, like a button on its own.
+    flat: all.filter((n) => n.matches(".bz-fold")).filter((n) => {
+      const ends = [n.firstElementChild, n.lastElementChild].map((c) => (c && getComputedStyle(c).clipPath) || "");
+      return ends[0] === "none" || /^polygon\(0(px|%)? 0/.test(ends[0]) || ends[1] === "none" || /100% 0(px|%)?[,)]/.test(ends[1]);
+    }).map((n) => n.className + " " + (n.getAttribute("aria-label") || n.innerText || "").slice(0, 40)),
     unnamed: press.filter((n) => !name(n)).map((n) => n.outerHTML.slice(0, 90)),
     small: press.filter((n) => { const r = n.getBoundingClientRect(); return r.height < (phone ? 43.5 : 23.5) && !(n.matches("input[type=checkbox], input[type=radio]") && n.closest("label") && n.closest("label").getBoundingClientRect().height >= (phone ? 43.5 : 23.5)); }).map((n) => name(n).slice(0, 40) + " " + Math.round(n.getBoundingClientRect().height)),
   };

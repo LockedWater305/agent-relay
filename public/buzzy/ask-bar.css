@@ -16,7 +16,8 @@ html.bz-asking #bzCodeMonkey, html.bz-asking #sessionsDrawer, html.bz-asking .se
 html.bz-asking #bzFeedback:not(.min) { top: calc(64px + var(--bzask-h, 0px)); max-height: min(640px, calc(100vh - 88px - var(--bzask-h, 0px))); }
 html.bz-asking #bzSettings { max-height: calc(100vh - 110px - var(--bzask-h, 0px)); }
 @media (max-width: 560px) { html.bz-asking #bzFeedback:not(.min) { top: calc(56px + var(--bzask-h, 0px)); max-height: calc(100vh - 68px - var(--bzask-h, 0px)); } }
-@media (max-width: 520px) { html.bz-asking .privacy-pop { max-height: calc(100vh - 8rem - var(--bzask-h, 0px)); } }
+/* On a phone Settings stands higher, above the mode's sign and the gear (nav.js, mode-setting.css). */
+@media (max-width: 640px) { html.bz-asking #bzSettings { max-height: calc(100vh - var(--bz-dock-h, 60px) - 24px - var(--bzask-h, 0px)); } }
 /* The phone sheets fill the window with inset … !important (agents.css). The agent's sheet is also placed by
    script, top and height, so its margin moves it down and its padding keeps its foot on the screen. */
 @media (max-width: 700px) {

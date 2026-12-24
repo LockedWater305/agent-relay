@@ -1,0 +1,20 @@
+/* Controls that belong together fold into each other: one ends in a point, the next starts with a
+   dent of the same size (docs/BEEZILLA-SCREEN-RULES.md, "things that belong together").
+
+     <div class="fold">            a row; --fold-tip is the depth of the point, --fold-gap the line between
+       <button class="fold-item">  one control; the first has no dent, the last has no point
+
+   These rules outrank shapes.css's own two-pointed button shape. */
+.fold { --fold-tip: 12px; --fold-gap: 3px; display: flex; align-items: stretch; min-width: 0; }
+.fold > .fold-item {
+  position: relative; flex: 1 1 0; min-width: 0; min-height: 44px; margin: 0;
+  margin-inline-start: calc(var(--fold-gap) - var(--fold-tip)) !important;
+  padding: 0 calc(var(--fold-tip) + 6px) 0 calc(var(--fold-tip) + 10px) !important;
+  border: 0; font: inherit; cursor: pointer; text-align: center;
+  clip-path: polygon(0 0, calc(100% - var(--fold-tip)) 0, 100% 50%, calc(100% - var(--fold-tip)) 100%, 0 100%, var(--fold-tip) 50%) !important;
+}
+.fold > .fold-item:first-child {
+  margin-inline-start: 0 !important;
+  clip-path: polygon(0 0, calc(100% - var(--fold-tip)) 0, 100% 50%, calc(100% - var(--fold-tip)) 100%, 0 100%) !important;
+}
+.fold > .fold-item:last-child { clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, var(--fold-tip) 50%) !important; }

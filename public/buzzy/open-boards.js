@@ -544,7 +544,7 @@
       sec.setAttribute("aria-labelledby", "obdH4");
       var h = make("h2", "obd-h", "Shared by people in Open");
       h.id = "obdH4";
-      // Whether yours are shared is the privacy button's job (green Open, on the Talk bar): here it is
+      // Whether yours are shared is the mode's job (green Open, in Settings and beside the gear): here it is
       // only a tooltip, not a line of text above the boards.
       h.title = m === "open"
         ? "Boards people in Open share with everyone. Yours are shared too (" + plural(Number(data.myShared) || 0, "board", "boards") + ")."

@@ -4,7 +4,7 @@
 // overlay is not an exit.
 //
 //   talk     the settings panel behind the gear (#bzSettings, .bzs-close; X, Esc)
-//   talk     the privacy pop-up (#privacyPop, #privacyClose; X, Esc)
+//   talk     the mode in Settings, opened from its sign (#privacyBtn), and its question (#privacyConfirm; Esc)
 //   talk     the AI key dialog (.ob-dialog, .ob-x; X, Esc), typed key survives a press away
 //   recipes  the purchase dialog (.bz-modal, .cancel named "Cancel")
 //   recipes  "Use this recipe" dialog (.bz-modal, .cancel named "Close"), typed brief survives
@@ -18,7 +18,7 @@
 //
 // PRESENCE IS NOT OPEN/CLOSED — three mechanisms, so no single test covers all five:
 //   #bzSettings  built once, toggled with [hidden]  → never removed; ask "visible"
-//   #privacyPop  built once, toggled with .hidden   → never removed; ask visible
+//   #privacyConfirm  built once, toggled with [hidden] → never removed; ask visible
 //   .ob-dialog   removed from the DOM               → ask "present"
 //   .bz-modal    the two recipe dialogs, removed    → ask "present"
 // Asking presence for the first two reports a false failure against code that closes
@@ -134,7 +134,7 @@ const rect = (page, sel) =>
     };
   }, sel);
 const present = (page, sel) => page.evaluate((s) => !!document.querySelector(s), sel);
-// #bzSettings stays in the DOM toggled with [hidden] and #privacyPop with a .hidden class,
+// #bzSettings and #privacyConfirm stay in the DOM toggled with [hidden],
 // so for those two "closed" means "not on screen", not "not in the document".
 const shown = async (page, sel) => { const r = await rect(page, sel); return !!(r && r.visible); };
 const vp = (page) => page.evaluate(() => [window.innerWidth, document.documentElement.clientWidth, document.documentElement.scrollWidth]);
@@ -162,10 +162,9 @@ for (const width of WIDTHS) {
     await page.waitForTimeout(250);
   };
 
-  // ---- Talk: settings panel, privacy pop-up, AI key dialog ----
+  // ---- Talk: settings panel, the mode in it, AI key dialog ----
   await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#bzGear", { timeout: 20000 });
-  await page.waitForSelector("#privacyBtn");
   await page.waitForTimeout(1200);
   const who = await signedIn(page);
   const [vw, cw, sw] = await vp(page);
@@ -188,21 +187,23 @@ for (const width of WIDTHS) {
   await page.waitForTimeout(250);
   check(width, "the settings panel's X closes it", !(await shown(page, "#bzSettings")));
 
-  // The privacy pop-up.
+  // The mode, first in Settings: its sign beside the gear opens it there, a press outside changes
+  // nothing, and Esc answers the question Open asks before it closes Settings. No mode is changed.
+  await page.waitForSelector("#privacyBtn[data-mode]");
   await page.click("#privacyBtn");
-  await page.waitForSelector("#privacyPop:not(.hidden)");
+  await page.waitForSelector("#privacyDesc", { state: "visible" });
   await pressElsewhere();
-  check(width, "outside press leaves the privacy pop-up open", await present(page, "#privacyPop:not(.hidden)"));
-  const privX = await rect(page, "#privacyClose");
-  check(width, "privacy X is on screen and hittable", !!privX && privX.inside && privX.hitIsSelf, privX);
-  await page.click("#privacyClose");
-  await page.waitForTimeout(250);
-  check(width, "the privacy pop-up's X closes it", !(await present(page, "#privacyPop:not(.hidden)")));
-  await page.click("#privacyBtn");
-  await page.waitForSelector("#privacyPop:not(.hidden)");
+  check(width, "outside press leaves the mode setting open", await shown(page, "#privacyDesc"));
+  await page.click('#bzSettings [role="radio"][data-mode="open"]');
+  await page.waitForSelector("#privacyConfirm", { state: "visible" });
+  await pressElsewhere();
+  check(width, "outside press leaves the question about Open there", await shown(page, "#privacyConfirm"));
   await page.keyboard.press("Escape");
   await page.waitForTimeout(250);
-  check(width, "Esc closes the privacy pop-up (after focus moved)", !(await present(page, "#privacyPop:not(.hidden)")));
+  check(width, "Esc answers Not now first (after focus moved), and Settings stays", !(await shown(page, "#privacyConfirm")) && (await shown(page, "#privacyDesc")));
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(250);
+  check(width, "a second Esc closes Settings", !(await shown(page, "#bzSettings")));
 
   // The AI key dialog, with something typed in it. The value is deliberately not
   // key-shaped: the question is whether a stray press loses typed text, not whether a

@@ -14,7 +14,7 @@
 // `also` sources (the code a board command runs) must be in the code, not in a comment. It also holds
 // the list's shape (every entry says what, where and which page), that each page it opens is one
 // the server serves (src/lib/buzzy/pages.nitro.ts), that the three privacy modes are drawn in the
-// privacy button's own colours (privacy.css), and that the page, its script and the gear link exist.
+// colours of the mode's own button (mode-setting.css), and that the page, its script and the gear link exist.
 //
 // usage: node scripts/test-options-data.mjs      exit 0 = the list is true to the code
 import { readFileSync, existsSync } from "node:fs";
@@ -454,21 +454,21 @@ else {
   }
   ok("options.html loads the data and keeps the page rules");
 
-  // The three privacy modes are drawn in the privacy button's colours: Open green, Advocate yellow,
-  // Lockdown red (owner, 2026-11-21). A recolour in privacy.css has to reach this page too.
-  const privacyCss = read(join(BUZZY, "privacy.css"));
+  // The three privacy modes are drawn in the colours of the mode's button: Open green, Advocate yellow,
+  // Lockdown red (owner, 2026-11-21). A recolour in mode-setting.css has to reach this page too.
+  const modeCss = read(join(BUZZY, "mode-setting.css"));
   let colours = 0;
   for (const m of MODES) {
-    const want = new RegExp(`\\.privacy-btn\\[data-mode="${m}"\\]\\s*\\{\\s*color:\\s*(#[0-9a-f]{6})\\s*;`, "i").exec(privacyCss);
+    const want = new RegExp(`\\.privacy-btn\\[data-mode="${m}"\\]\\s*\\{\\s*color:\\s*(#[0-9a-f]{6})\\s*;`, "i").exec(modeCss);
     const have = new RegExp(`--bz-mode-${m}:\\s*(#[0-9a-f]{6})\\s*;`, "i").exec(page);
     const used = new RegExp(`\\.ao-item\\[data-mode="${m}"\\]\\s+\\.ao-name\\s*\\{\\s*color:\\s*var\\(--bz-mode-${m}\\)`).test(page);
-    if (!want) fail(`${m} colour`, `privacy.css has no .privacy-btn[data-mode="${m}"] { color: #xxxxxx; } rule to copy the colour from`);
+    if (!want) fail(`${m} colour`, `mode-setting.css has no .privacy-btn[data-mode="${m}"] { color: #xxxxxx; } rule to copy the colour from`);
     else if (!have) fail(`${m} colour`, `options.html has no --bz-mode-${m}: #xxxxxx;`);
-    else if (want[1].toLowerCase() !== have[1].toLowerCase()) fail(`${m} colour`, `options.html draws ${m} in ${have[1]} but the privacy button uses ${want[1]}`);
+    else if (want[1].toLowerCase() !== have[1].toLowerCase()) fail(`${m} colour`, `options.html draws ${m} in ${have[1]} but the mode's button uses ${want[1]}`);
     else if (!used) fail(`${m} colour`, `options.html never uses --bz-mode-${m} for the name of the ${m} option (.ao-item[data-mode="${m}"] .ao-name)`);
     else colours++;
   }
-  if (colours === MODES.length) ok("Open, Advocate and Lockdown are drawn in the privacy button's colours");
+  if (colours === MODES.length) ok("Open, Advocate and Lockdown are drawn in the colours of the mode's button");
 }
 
 // ── the way in: the settings gear ────────────────────────────────────────────

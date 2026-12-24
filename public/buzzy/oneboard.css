@@ -227,12 +227,10 @@ a.ob-item { text-decoration: none; }
 }
 #voiceToggle, #sessionsToggle { display: none !important; }
 
-/* ── Beside the box: the paper clip and the privacy control ─────────── */
-/* The paper clip and privacy keep the height of one line of the box and stay at the top
-   when the box grows (talk.html, --tb-h); their buttons are centred in that line. */
+/* ── Beside the box: the paper clip ─────────────────────────────────── */
+/* It keeps the height of one line of the box and stays at the top when the box grows
+   (talk.html, --tb-h), centred in that line. */
 .talk-extras { flex: 0 0 auto; align-self: flex-start; height: var(--tb-h); display: inline-flex; align-items: center; gap: 6px; padding-right: 4px; }
-.talk-extras .talk-privacy { align-self: center; }
-.talk-extras .privacy-btn { margin-top: 0; height: 2.5rem; padding: 0 0.75rem; }
 .talk-icon {
   display: inline-flex;
   align-items: center;
@@ -279,7 +277,6 @@ a.ob-item { text-decoration: none; }
 }
 #obBoard .wb-tools .talk-extras { align-self: center; height: auto; gap: 4px; padding: 0; }
 #obBoard .wb-tools .talk-icon { width: 2.25rem; height: 2.25rem; }
-#obBoard .wb-tools .privacy-btn { height: 2.25rem; --bz-control-padding: .25em; }
 #obBoard .wb-tools .wb-btn {
   --bz-control-padding: .25em;
   font-size: .8rem;
@@ -306,17 +303,6 @@ a.ob-item { text-decoration: none; }
   outline: 2px solid currentColor;
   outline-offset: -4px;
 }
-@media (min-width: 521px) {
-  /* Privacy is now on the left. Anchor its panel to the tools, not off-screen. */
-  #obBoard .wb-tools .talk-privacy { position: static; }
-  #obBoard .wb-tools .privacy-pop {
-    left: 0;
-    right: auto;
-    max-width: 100%;
-    max-height: clamp(15rem, 72vh - 17rem, 30rem);
-    overflow-y: auto;
-  }
-}
 @media (max-width: 900px) {
   #obBoard .wb-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #obBoard .wb-tools { grid-column: 1 / -1; }
@@ -327,9 +313,7 @@ a.ob-item { text-decoration: none; }
   #obBoard .wb-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
   #obBoard .wb-tools .talk-extras { justify-content: center; flex-wrap: wrap; }
   #obBoard .wb-tools .talk-icon { min-width: 2.25rem; }
-  #obBoard .wb-tools .privacy-btn { font-size: .8rem; --bz-tip: .45em; --bz-control-padding: .2em; }
-  #obBoard .wb-tools .pv-icons { display: none; }
-  #obBoard .wb-tools .pv-label, #obBoard .wb-tools .wb-btn-label { display: inline; }
+  #obBoard .wb-tools .wb-btn-label { display: inline; }
   #obBoard .wb-tools .wb-fold { margin-inline-start: 0; }
   #obBoard .wb-tools .wb-btn { min-width: 0; }
 }
@@ -460,8 +444,7 @@ a.ob-item { text-decoration: none; }
   .bz-tabrow .bz-tabs, .bz-tabrow .bz-places { display: contents; }
   .bz-head .bz-browse { padding-right: 0; }
   .talk-extras { gap: 4px; padding-right: 0; }
-  .talk-icon, .talk-extras .privacy-btn { height: 2.3rem; }
-  .talk-icon { width: 2.3rem; }
+  .talk-icon { width: 2.3rem; height: 2.3rem; }
 }
 /* ── A phone: the places row ends above the gear, never under it ────────
    The settings gear (nav.js #bzDock) floats 16px in from the bottom-right and is
@@ -480,22 +463,23 @@ a.ob-item { text-decoration: none; }
    Hittable is not usable. At 84 the header keeps itself to the room above the gear
    (399px on Talk, 417px elsewhere at 360x640; 423/441 at 390x664 — Talk's chrome
    head is 18px taller) and scrolls inside it: the talk bar is
-   complete on the first paint — #paperToggle, #privacyBtn and See board all take a
+   complete on the first paint — #paperToggle and See board both take a
    press on themselves — and the places row sits at the end of that inner scroll,
    where #clear's centre still clears the gear's top edge by 12px. It only bites
    when the header would otherwise overflow — at 360x800 and at 1280 nothing
    changes. The board owns the screen while it is open, so html.ob-open is left
-   alone. */
+   alone. The 84 is the gear's 60 and 24 of room; with the mode's sign standing on top
+   of the gear it is the dock's height and the same 24 (--bz-dock-h, mode-setting.css). */
 @media (max-width: 640px) {
   html.bz-has-head:not(.ob-open) .bz-head {
-    max-height: calc(100vh - var(--bz-chrome-h, 0px) - 84px);
-    max-height: calc(100svh - var(--bz-chrome-h, 0px) - 84px);
+    max-height: calc(100vh - var(--bz-chrome-h, 0px) - var(--bz-dock-h, 60px) - 24px);
+    max-height: calc(100svh - var(--bz-chrome-h, 0px) - var(--bz-dock-h, 60px) - 24px);
     overflow-y: auto;
     overscroll-behavior: contain;
   }
   /* No sticky on the block that ends in the places row. A sticky bottom:0 block pins
      itself to the bottom of THIS scrollport, so at rest it sat on top of the talk bar
-     above it: at 360 #paperToggle, #privacyBtn and See board all took a press that
+     above it: at 360 #paperToggle and See board both took a press that
      landed on the browse block instead, and at 390 See board did (buzzygrok,
      27 Nov 2026). The two do not both fit: the talk bar is 183px and the browse block
      275-313px, against 399-417px (360x640) and 423-441px (390x664) of room above the
@@ -503,7 +487,7 @@ a.ob-item { text-decoration: none; }
      browse is a static last row in flow, so the first paint is the talk bar complete
      and the places row is one inner scroll of the header away — not zero. */
 }
-/* A phone: the paper clip and privacy take a short second line on the right, so the box
+/* A phone: the paper clip takes a short second line on the right, so the box
    keeps its width; the QR and copy buttons show their signs only (their names are in
    their tooltips), so the search box keeps room to type. */
 @media (max-width: 520px) {

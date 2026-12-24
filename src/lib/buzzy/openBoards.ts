@@ -62,6 +62,7 @@ import { leaveOut, SORT_MAX_CHARS } from "./privacySort";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 import { leaveHive } from "./hive/move";
+import { pauseShares } from "./boardShareRules";
 
 export type PrivacyMode = "advocate" | "lockdown" | "open";
 export const MODES: readonly PrivacyMode[] = ["advocate", "lockdown", "open"];
@@ -132,7 +133,7 @@ export const CONSUMER_HOST_LABEL = new URL(CONSUMER_ORIGIN).host;
 export const OPEN_NOT_HERE = `Open shares boards on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with, so it stays private here.`;
 const BUSY_COPY = "Your copy of this board is being made right now. It will be in your conversations in a moment.";
 const SAYS = {
-  lockdown: "Lockdown is on, so this is off. The privacy button on the Talk bar switches it back.",
+  lockdown: "Lockdown is on, so this is off. The privacy mode in Settings switches it back.",
   local: `Sharing boards works on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with.`,
   notShared: "That board isn't shared. Its owner may have left Open.",
   confirm: "Open shares your boards with everyone. Nothing is shared until you say yes.",
@@ -154,10 +155,18 @@ export async function readMode(sql: Sql, userId: string): Promise<ModeState> {
 /**
  * PUT /api/buzzy/privacy. Open asks first: without `confirm: true` it is refused and
  * nothing changes. Any other mode stops sharing at once (open_since is cleared).
+ *
+ * Lockdown also stops every link and every board shared on its own (boardShare.ts), before the
+ * mode is written, and they stay off afterwards until a new yes. If that fails, Lockdown is
+ * written all the same: a shared page checks the mode too, so it is closed either way. Leaving
+ * Lockdown stops them once more first, and if that fails the person stays in Lockdown, so no
+ * failure on either side can open anything.
  */
 export async function setMode(sql: Sql, userId: string, body: unknown, env: Record<string, string | undefined> = process.env): Promise<Reply> {
   const b = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
   const mode = b.mode;
+  // A page that tries a Lockdown again says whose it is: somebody else may have signed in since.
+  if (b.owner !== undefined && b.owner !== userId) return reply(403, { ok: false, error: "That mode was chosen on another account.", code: "other_account" });
   if (mode !== "advocate" && mode !== "lockdown" && mode !== "open") {
     return reply(400, { ok: false, error: "mode must be advocate, lockdown or open", code: "bad_mode" });
   }
@@ -167,6 +176,7 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
     if (b.confirm !== true) {
       return reply(409, { ok: false, error: SAYS.confirm, code: "confirm_needed", confirm: CONFIRM_OPEN, mode: now.mode });
     }
+    if (now.mode === "lockdown") await pauseShares(sql, userId);
     const handle = "oh_" + hex(10);
     await sql`
       INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, open_handle, updated_at)
@@ -177,6 +187,12 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
         updated_at = now()`;
     const after = await readMode(sql, userId);
     return reply(200, { ok: true, mode: "open", sharing: after.sharing, openSince: after.openSince });
+  }
+  if (mode === "lockdown") {
+    try { await pauseShares(sql, userId); }
+    catch (e) { console.error("[privacy] shares could not be paused; Lockdown keeps them closed:", (e as Error).message); }
+  } else if ((await readMode(sql, userId)).mode === "lockdown") {
+    await pauseShares(sql, userId);
   }
   await sql`
     INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, updated_at) VALUES (${userId}, ${mode}, NULL, now())
@@ -194,7 +210,7 @@ export async function getModeReply(sql: Sql, userId: string, env: Record<string,
   const m = await readMode(sql, userId);
   const openAvailable = !isLocal(env);
   return reply(200, {
-    ok: true, mode: m.mode, saved: m.saved, defaultMode: DEFAULT_MODE, sharing: m.sharing, openSince: m.openSince,
+    ok: true, owner: userId, mode: m.mode, saved: m.saved, defaultMode: DEFAULT_MODE, sharing: m.sharing, openSince: m.openSince,
     words: MODE_WORDS, confirm: CONFIRM_OPEN, openAvailable, ...(openAvailable ? {} : { openSays: OPEN_NOT_HERE }),
   });
 }
@@ -1067,6 +1083,15 @@ async function myWork(sql: Sql, userId: string): Promise<MyWork> {
   return work;
 }
 
+/** Did this person have a conversation before they started setup? Dates only: no word of one is read. */
+async function talkedBeforeSetup(sql: Sql, userId: string): Promise<boolean> {
+  const r = await sql<{ before: boolean }>`
+    SELECT (EXISTS (SELECT 1 FROM buzzy_sessions c WHERE c.user_id = s.user_id AND c.created_at < s.created_at)
+      OR EXISTS (SELECT 1 FROM buzzy_chat_messages m WHERE m.user_id = s.user_id AND m.created_at < s.created_at)) AS before
+    FROM buzzy_setup s WHERE s.user_id = ${userId}`;
+  return r[0]?.before === true;
+}
+
 async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise<Reply> {
   if (mode.mode !== "advocate") {
     return reply(200, {
@@ -1076,6 +1101,16 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
       opportunities: [],
       message: "BeeZilla looks for these while you are in Advocate.",
     });
+  }
+  // Setup is under way and no mode has been chosen: Advocate is only the default then, not the
+  // person's choice, so a new person's work isn't looked through yet, whether they go on with setup
+  // or put it off. Who never opened setup (no row), or had a conversation before they did, is
+  // answered as before: Advocate already worked for them, and opening setup doesn't take it away.
+  if (!mode.saved) {
+    const waiting = await sql`SELECT 1 FROM buzzy_setup WHERE user_id = ${userId} AND finished_at IS NULL LIMIT 1`;
+    if (waiting.length && !(await talkedBeforeSetup(sql, userId))) {
+      return reply(200, { ok: true, mode: "advocate", active: true, opportunities: [], message: "Choose a mode in Setup first. In Advocate, BeeZilla looks here for shared work that could help with yours." });
+    }
   }
   // My side: my boards, my conversations' names and what I asked lately, sorted first. Read here,
   // used here, never stored or sent.

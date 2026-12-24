@@ -47,6 +47,7 @@ import { recordToolCall } from "./toolTelemetry";
 import { lastRunFor, openMeteredBrowser, runForCard, runNode } from "./browserRun";
 import { withLlmOverride } from "./llm";
 import { overrideFor } from "./userKeys";
+import { refuseOtherSite } from "./sameOrigin";
 import { OwnKeyUnusable, theirAiRunner, type AiRunner } from "./theirAi";
 
 const json = (status: number, body: unknown) =>
@@ -59,14 +60,6 @@ function headersFromEvent(event: any): Headers {
     (rawHeaders ?? {}) as Record<string, string | string[] | undefined>,
   ).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : (v ?? "")]);
   return new Headers(init);
-}
-
-/** A page on another site cannot drive this: the request has to come from our own pages. */
-function sameOrigin(headers: Headers): boolean {
-  const origin = headers.get("origin");
-  if (!origin) return true;
-  const host = (headers.get("x-forwarded-host") || headers.get("host") || "").split(",")[0]!.trim().toLowerCase();
-  try { return new URL(origin).host.toLowerCase() === host; } catch { return false; }
 }
 
 async function readJson(event: any, maxBytes: number): Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; res: Response }> {
@@ -109,7 +102,7 @@ async function lockState(userId: string, fresh = true): Promise<LockState> {
   lockSeen.set(userId, { v, at: Date.now() });
   return v;
 }
-const LOCKDOWN_SAYS = "Lockdown is on, and nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.";
+const LOCKDOWN_SAYS = "Lockdown is on, and nothing leaves BeeZilla in that mode. The privacy mode in Settings switches it back.";
 const LOCK_UNKNOWN_SAYS = "BeeZilla can't read your privacy setting right now, and nothing leaves it until it can. Try again in a moment.";
 /** Null when the state permits an outbound call; the refusal response otherwise. */
 function lockRefusal(state: LockState): Response | null {
@@ -385,7 +378,8 @@ export default defineEventHandler(async (event: any) => {
   const headers = headersFromEvent(event);
   const user = await getSessionUserFromHeaders(headers);
   if (!user) return json(401, { ok: false, error: "Sign in required", code: "signed_out" });
-  if (method !== "GET" && !sameOrigin(headers)) return json(403, { ok: false, error: "That request came from another site.", code: "bad_origin" });
+  const refused = refuseOtherSite(method, headers);
+  if (refused) return refused;
 
   const full = String(event.path ?? "");
   const path = (full.includes("?") ? full.slice(0, full.indexOf("?")) : full).replace(/\/+$/, "");

@@ -176,6 +176,40 @@ await ok("BZ002: catalog and detail titles use shared card words, never the priv
   assert.equal((original.rows[0] as { title: string }).title, privateTitle, "the owner's private title stays intact");
 });
 
+await ok("setup under way: only someone new waits for a mode before their work is looked through", async () => {
+  const { setupRoute } = await import("../src/lib/buzzy/setup");
+  const says = async (who: string) => String((await openBoardsRoute(sql, who, "GET", "opportunities", null, {})).body.message ?? "");
+  const waits = async (who: string) => /Choose a mode in Setup/.test(await says(who));
+  const step = async (who: string, body: unknown) => assert.equal((await setupRoute(sql, who, "PUT", body, {})).status, 200);
+  const talk = (who: string) => sql.query("INSERT INTO buzzy_sessions (id, user_id, title) VALUES ($1, $2, 'Bakery logo')", ["s_gate_" + who, who]);
+
+  // Used BeeZilla before setup existed, never chose a mode: Advocate as it was.
+  await talk("gate-old");
+  await sql.query("INSERT INTO buzzy_chat_messages (user_id, role, content) VALUES ('gate-words', 'user', 'A bakery logo')");
+  await new Promise((r) => setTimeout(r, 5));
+  for (const who of ["gate-old", "gate-words"]) {
+    await step(who, { step: "privacy" });
+    assert.equal(await waits(who), false, `${who}: one saved step`);
+    await step(who, { later: true });
+    assert.equal(await waits(who), false, `${who}: Later`);
+  }
+  // New: waits, also after Later and after a first conversation, until a mode is chosen or setup is finished.
+  for (const who of ["gate-new", "gate-done"]) {
+    await step(who, { step: "privacy" });
+    assert.equal(await waits(who), true, "one saved step");
+    await step(who, { later: true });
+    await new Promise((r) => setTimeout(r, 5));
+    await talk(who);
+    assert.equal(await waits(who), true, "Later, then a first conversation");
+  }
+  await setMode(sql, "gate-new", { mode: "advocate" }, {});
+  assert.equal(await waits("gate-new"), false, "a mode ends the wait");
+  await step("gate-done", { finished: true });
+  assert.equal(await waits("gate-done"), false, "and so does finishing");
+  await sql.query("DELETE FROM buzzy_sessions WHERE user_id LIKE 'gate-%'");
+  await sql.query("DELETE FROM buzzy_chat_messages WHERE user_id LIKE 'gate-%'");
+});
+
 await ok("BZ002: opportunities expose and match only the other person's shared words", async () => {
   const matching = await route("title-viewer", "GET", "opportunities");
   const item = (matching.body.opportunities as Array<{ title: string; words: string[] }>)[0]!;
@@ -249,6 +283,15 @@ await ok("Open is refused without a yes, and nothing changes", async () => {
   const r2 = await setMode(sql, "ann", { mode: "open", confirm: "yes" });
   assert.equal(r2.status, 409, "only the boolean true is a yes");
   assert.equal((await setMode(sql, "ann", { mode: "public" })).status, 400);
+});
+
+await ok("a mode sent for another account is refused, and nothing changes on either", async () => {
+  assert.equal((await getModeReply(sql, "ann")).body.owner, "ann");
+  const r = await setMode(sql, "ann", { mode: "lockdown", owner: "bob" });
+  assert.deepEqual([r.status, r.body.code], [403, "other_account"]);
+  for (const who of ["ann", "bob"]) assert.deepEqual([(await readMode(sql, who)).mode, (await readMode(sql, who)).saved], ["advocate", false], who);
+  assert.equal((await setMode(sql, "cat", { mode: "advocate", owner: "cat" })).status, 200);
+  await sql.query("DELETE FROM buzzy_privacy_mode WHERE user_id = 'cat'");
 });
 
 await ok("with a yes, Open shares and gets a handle; leaving Open stops sharing at once", async () => {
@@ -551,12 +594,9 @@ await ok("the desktop app says sharing works on beezilla.net", async () => {
   assert.equal(r.body.code, "not_available_here");
 });
 
-await ok("page links follow the new default: Advocate refuses, Open shares", async () => {
-  const fresh = await mayShare(sql, "nobody-yet", {});
-  assert.equal(fresh.ok, false);
-  assert.equal((fresh as { code: string }).code, "privacy_advocate");
-  assert.match((fresh as { error: string }).error, /stay private/);
-  assert.equal((await mayShare(sql, "ann", {})).ok, true);
+await ok("one page can be shared in Advocate, everyone's starting mode, and in Open; the yes remembers which", async () => {
+  assert.deepEqual(await mayShare(sql, "nobody-yet", {}), { ok: true, mode: "advocate" });
+  assert.deepEqual(await mayShare(sql, "ann", {}), { ok: true, mode: "open" });
 });
 
 // Advocate: Cat's work is about a cafe with bakery treats and a logo on cups.

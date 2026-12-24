@@ -73,9 +73,7 @@
 
 /* The answers fit half a small phone: shallower points, less padding, and never narrower than a word. */
 #bzHive .bzo-offers .bzx-answers .bz-fold { --bz-fold-tip: 8px; }
-#bzHive .bzo-offers .bzx-answers .bz-fold > * { --bz-control-padding: 4px; flex: 1 1 auto; min-width: min-content; white-space: normal; }
-#bzHive .bzo-offers .bzx-answers .bz-fold > :first-child { --bz-tip: 0px !important; }
-#bzHive .bzo-offers .bzx-answers .bz-fold > :last-child { --bz-tip-end: 0px !important; }
+#bzHive .bzo-offers .bzx-answers .bz-fold > * { --bz-control-padding: 2px; flex: 1 1 auto; min-width: min-content; white-space: normal; }
 #bzHive .bzo-offers .bzx-answers > .bzx-btn { --bz-control-padding: 2px; }
 #bzHive .bzo-offers .bzx-sure { padding: 6px; }
 #bzHive .bzo-offers .bzx-sure p { font-size: 12.5px; }

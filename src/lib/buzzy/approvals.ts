@@ -18,7 +18,7 @@
  *   PUT|POST /api/buzzy/approvals/<id>    { answer, limitHoney?, limitCount? }
  */
 import type { Sql } from "@/lib/db";
-import { lockdownNow } from "./lockdown";
+import { lockdownNow, lockdownState } from "./lockdown";
 
 /** Which end of the scale is the safe one. The other end is 10. */
 export const SAFEST_RISK = 1;
@@ -56,7 +56,7 @@ export const CATEGORIES: readonly Category[] = [
   { id: "hive_seek", name: "Say what you're looking for", risk: 5, here: true, canBeGeneral: true, limited: null,
     does: "BeeZilla leaves a signal in the Hive with the kind of work you're looking for, never your own words." },
   { id: "hive_buy", name: "Buy with honey", risk: 6, here: true, canBeGeneral: true, limited: "honey",
-    does: "BeeZilla buys work in the Hive with honey, up to an amount you set for each month." },
+    does: "BeeZilla buys work in the Hive with trial honey, up to an amount you set for each month." },
   { id: "hive_offer", name: "Offer what you're good at", risk: 7, here: true, canBeGeneral: true, limited: null,
     does: "BeeZilla says in the Hive what you're good at, and makes offers with it." },
   { id: "hive_work", name: "Do work for others", risk: 8, here: true, canBeGeneral: true, limited: "count",
@@ -360,16 +360,17 @@ export async function alwaysYes(
   return save(sql, userId, c, before === "dont_ask" ? "dont_ask" : "general", limitHoney, (standing?.limit_count as number | null | undefined) ?? null);
 }
 
-/** GET /api/buzzy/approvals: every category, the safest first. Throws when the database does. */
+/** GET /api/buzzy/approvals: every category, the safest first. `unread`: paused because the mode couldn't be read. Throws when the database does. */
 export async function listApprovals(sql: Sql, userId: string): Promise<Reply> {
-  const paused = await isLocked(sql, userId);
+  const lockdown = await lockdownState(sql, userId);
+  const paused = lockdown !== "off";
   const rows = await sql.query<ApprovalRow & { category: string }>(
     `SELECT ${COLUMNS} FROM buzzy_approvals WHERE user_id = $1::text`, [userId]);
   const from = (c: Category) => Math.abs(c.risk - SAFEST_RISK);
   const items = [...CATEGORIES]
     .sort((a, b) => from(a) - from(b) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     .map((c) => itemOf(c, rows.find((r) => r.category === c.id) ?? null, paused));
-  return reply(200, { ok: true, paused, items });
+  return reply(200, { ok: true, paused, unread: lockdown === "unread", items });
 }
 
 /** The two routes. `rest` is what comes after /api/buzzy/approvals/. */

@@ -104,10 +104,16 @@ const talk = readFileSync(resolve(root, "public/buzzy/talk.html"), "utf8");
 const browse = readFileSync(resolve(root, "public/buzzy/browse.js"), "utf8");
 const pilot = readFileSync(resolve(root, "public/buzzy/pilot.js"), "utf8");
 const navjs = readFileSync(resolve(root, "public/buzzy/nav.js"), "utf8");
-for (const id of ["boardToggle", "privacyBtn", "privacyClose", "newSessionBtn", "micBtn"]) {
+for (const id of ["boardToggle", "newSessionBtn", "micBtn"]) {
   check(talk.includes(`id="${id}"`), `talk.html still has #${id}`);
   check(pilot.includes(`#${id}`), `pilot.js presses #${id}`);
 }
+// The mode is the first thing in Settings, on every page: its sign beside the gear opens it there,
+// the choice is pressed, and Settings closes again with its own X (not after Open, which asks).
+const modeSetting = readFileSync(resolve(root, "public/buzzy/mode-setting.js"), "utf8");
+check(modeSetting.includes('sign.id = "privacyBtn";') && pilot.includes('sel: "#privacyBtn"'), "the mode's sign is there, and pilot.js presses it");
+check(navjs.includes(`data-bzs="mode"`) && pilot.includes(`'#bzSettings [data-bzs="mode"] [data-mode="' + v + '"]'`), "Settings has the mode section, and pilot.js presses the choice in it");
+check(navjs.includes(`class="bzs-close"`) && pilot.includes('if (v !== "open") steps.push({ sel: "#bzSettings .bzs-close"'), "pilot.js closes Settings after every mode except Open");
 // One voice switch: Talk to BeeZilla (#micBtn, checked above), not a page-level pill
 // and, since the owner's 2026-11-18 top-bar cleanup, not a header control either.
 // nav.js keeps only the live-mic pill that shows and stops a running session.
@@ -140,7 +146,7 @@ check(voiceStage.includes("!!state().paused"), "a paused session keeps its Idea 
 // button up top: "show my history" presses that tab.
 check(pilot.includes(`'[data-tab="history"]'`), "pilot.js presses the History place");
 for (const tab of ["inspiration", "history", "scheduled", "library", "memory", "experts", "recipes"]) check(talk.includes(`data-tab="${tab}"`), `talk.html has the ${tab} tab`);
-for (const mode of ["advocate", "lockdown", "open"]) check(talk.includes(`data-mode="${mode}"`), `talk.html has the ${mode} privacy choice`);
+for (const mode of ["advocate", "lockdown", "open"]) check(modeSetting.includes(`role="radio" data-mode="${mode}"`), `Settings has the ${mode} choice`);
 for (const kind of ["all", "photo", "audio", "3d", "document"]) check(browse.includes(`"${kind}"`), `browse.js offers the ${kind} kind`);
 check(browse.includes("bz-insp-kinds"), "browse.js draws the kind choices pilot.js presses");
 check(talk.includes('<script src="/buzzy/pilot.js"></script>') && talk.includes("window.BeeZillaPilot.run(data.actions)"), "talk.html loads pilot.js and runs a reply's actions");

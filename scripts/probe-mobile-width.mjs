@@ -8,7 +8,7 @@
 //   over     — elements whose unclipped right edge is past the layout viewport
 //   tabs     — any two place labels whose boxes overlap on the same line
 //   fit      — a placeholder or select label wider than the box that shows it
-//   popover  — #privacyPop / .bz-more-menu must sit wholly inside the viewport,
+//   popover  — the mode in Settings / .bz-more-menu must sit wholly inside the viewport,
 //              with an opaque background, opened as a real user opens it
 //
 // Widths 360, 390 and 430 (the phones Shane's screenshots came from) plus 1280,
@@ -144,7 +144,7 @@ function measure() {
     fits,
     places: box(document.getElementById("bzPlaces")),
     navShown: shown(document.getElementById("bzNav")),
-    privacy: box(document.getElementById("privacyPop")),
+    privacy: box(document.querySelector("#bzSettings:not([hidden])")),
     more: box(document.querySelector(".bz-more-menu")),
     chrome: box(document.getElementById("bzChrome")),
     header: box(document.querySelector("header")),
@@ -179,21 +179,22 @@ for (const width of WIDTHS) {
     if (m.fits.length) fail(`${where}: text wider than its box — ${m.fits.join("; ")}`);
 
     // Every popover a person can open: open it, measure it, close it.
-    const privacyBtn = await page.$(".privacy-btn");
+    const privacyBtn = await page.$("#privacyBtn"); // the mode's sign: it opens Settings at the mode
     if (privacyBtn && await privacyBtn.isVisible()) {
       await privacyBtn.click({ timeout: 4000 }).catch(() => {});
       await page.waitForTimeout(350);
       const pm = await page.evaluate(() => {
-        const el = document.getElementById("privacyPop");
+        const el = document.getElementById("bzSettings");
         if (!el || getComputedStyle(el).display === "none" || el.hidden) return null;
         const r = el.getBoundingClientRect();
         return { box: { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom) }, bg: getComputedStyle(el).backgroundColor, z: getComputedStyle(el).zIndex, text: el.textContent.replace(/\s+/g, " ").trim() };
       });
+      if (!pm) fail(`${where}: the mode's button did not open Settings`);
       if (pm) {
-        rows.push({ width, page: `${where} (privacy open)`, privacy: pm.box });
-        if (pm.box.left < -1 || pm.box.right > width + 1) fail(`${where}: #privacyPop off-screen (left ${pm.box.left}, right ${pm.box.right})`);
-        if (pm.bg === "rgba(0, 0, 0, 0)" || pm.bg === "transparent") fail(`${where}: #privacyPop has no background`);
-        if (!/send you back positive changes|BeeZilla looks for opportunities for collaboration/.test(pm.text)) fail(`${where}: #privacyPop copy is missing/truncated`);
+        rows.push({ width, page: `${where} (mode open)`, privacy: pm.box });
+        if (pm.box.left < -1 || pm.box.right > width + 1) fail(`${where}: Settings off-screen (left ${pm.box.left}, right ${pm.box.right})`);
+        if (pm.bg === "rgba(0, 0, 0, 0)" || pm.bg === "transparent") fail(`${where}: Settings has no background`);
+        if (!/send you back positive changes|BeeZilla looks for opportunities for collaboration/.test(pm.text)) fail(`${where}: the mode's sentence is missing/truncated`);
       }
       await page.keyboard.press("Escape").catch(() => {});
       await page.waitForTimeout(150);

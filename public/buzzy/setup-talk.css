@@ -1,0 +1,47 @@
+/* Setting up BeeZilla by talking: what stands in #setupTalkSlot, beside the page's own buttons
+   (setup-talk.js). It is part of the page, never over it, so it can't cover a button. */
+.st { box-sizing: border-box; min-width: 0; max-width: 100%; margin: 0; color: inherit; font: inherit; overflow-wrap: anywhere; }
+.st *, .st *::before, .st *::after { box-sizing: border-box; }
+.st [hidden] { display: none !important; }
+.st p { margin: 0; line-height: 1.5; }
+
+.st-open, .st-go, .st-no {
+  min-height: 44px; border: 0; font: inherit; font-weight: 600; cursor: pointer;
+  background: var(--bz-accent, #ffc107); color: var(--bz-accent-ink, #141414);
+}
+.st-open { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; max-width: 100%; }
+.st-no, .st-controls > .fold-item { background: #2e2e34; color: #f4f4f4; }
+.st-icon { flex: 0 0 auto; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter; }
+
+.st-notice, .st-bar {
+  padding: 14px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-inline-start: 4px solid var(--bz-accent, #ffc107);
+}
+.st-title { margin: 0 0 8px; font-size: 1.05rem; line-height: 1.3; }
+.st-notice-text { display: grid; gap: 8px; }
+.st-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+
+.st-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.st-state { flex: 1 1 9rem; min-width: 0; font-weight: 600; }
+/* A small square that says at a glance whether the microphone is on: filled is on, hollow is off.
+   The words beside it say the same. */
+.st-state::before {
+  content: ""; display: inline-block; width: 12px; height: 12px; margin-inline-end: 8px; vertical-align: -1px;
+  border: 2px solid currentColor;
+}
+.st[data-state="listening"] .st-state::before { background: var(--bz-accent, #ffc107); border-color: var(--bz-accent, #ffc107); animation: st-on 1.6s steps(2, jump-none) infinite; }
+@keyframes st-on { from { opacity: 1; } to { opacity: .45; } }
+.st-controls { flex: 1 1 15rem; max-width: 22rem; }
+
+.st-heard, .st-reply { padding-top: 10px; }
+.st-heard { opacity: .85; }
+
+/* The controls are cut to a shape, which would hide a ring outside them: this one is inside. */
+.st button:focus-visible { outline: 2px solid currentColor; outline-offset: -7px; }
+
+@media (prefers-reduced-motion: reduce) { .st-state::before { animation: none !important; } }
+/* High contrast drops backgrounds, and the cut corners would hide a border: a filled shape stays. */
+@media (forced-colors: active) {
+  .st button { forced-color-adjust: none; background: ButtonText !important; color: ButtonFace !important; }
+  .st[data-state="listening"] .st-state::before { forced-color-adjust: none; background: Highlight; border-color: Highlight; }
+}

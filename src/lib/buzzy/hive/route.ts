@@ -1,15 +1,17 @@
 /**
  * Everything under /api/buzzy/hive/ (the window's own GET /api/buzzy/hive, the agents' exchanges,
  * stays in chat.nitro.ts). In Lockdown a read shows an empty Hive that says why, and a write is
- * refused, both before anything else is looked at.
+ * refused, both before anything else is looked at. A mode that can't be read stops both too, but it
+ * isn't called Lockdown, and what the person has up stays up.
  */
 import type { Sql } from "@/lib/db";
+import { lockdownState } from "../lockdown";
 import { CATALOGUE } from "./catalogue";
 import { accept, deliver, giveItBack } from "./deals";
 import { addNeed, addSkill, answerAsk, answerOffer, look, refuse, Refusal, stopPost, type Outcome } from "./market";
 import { leaveHive, move } from "./move";
 import { isId } from "./numbers";
-import { locked, myInstall, purseOf, type Actor, type HiveOptions } from "./store";
+import { myInstall, purseOf, type Actor, type HiveOptions } from "./store";
 import type { Reply } from "./types";
 import { askViews, emptyMarket, honeyLines, marketView, needView, offerView, questionFor, readOffer, readTrade, skillView } from "./views";
 import { RETURN_REASONS, SAYS } from "./words";
@@ -50,7 +52,9 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
   if (read && what === "catalogue" && !id) {
     return reply(200, { ok: true, skills: CATALOGUE.map(({ id: skill, name, field, about }) => ({ id: skill, name, field, about })) });
   }
-  if (await locked(sql, userId)) {
+  const lockdown = await lockdownState(sql, userId);
+  if (lockdown === "unread") return reply(503, { ok: false, code: "mode_unread", error: SAYS.unread });
+  if (lockdown !== "off") {
     // Once more here, in case Lockdown came on in a way that didn't clear up.
     await leaveHive(sql, userId).catch((e) => console.error("[buzzy] hive, leaving:", (e as Error)?.message ?? e));
     if (!read) throw refuse.lockdown();

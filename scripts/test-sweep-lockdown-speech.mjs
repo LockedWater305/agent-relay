@@ -83,6 +83,13 @@ test("a first ask that failed is asked again, and a late answer only ever adds L
   assert.deepEqual([never.window.bzPrivacySure(), never.asked.length], [false, 6], "it gives up, and stays unsure");
 });
 
+test("a choice made before the account answered stands, and the mode is still sure once it has", async () => {
+  const p = startPrivacy({ answers: [says("open"), { status: 200, body: { ok: true } }] });
+  p.window.BeeZillaMode.pick("advocate");
+  await tick();
+  assert.deepEqual([p.window.bzPrivacySure(), p.window.bzPrivacy()], [true, "advocate"]);
+});
+
 const OFF = "With your own AI key in Lockdown voice is off. Typing works.";
 const saysVoice = (mode, off) => { const a = says(mode); a.body.lockdownVoice = off; return a; };
 

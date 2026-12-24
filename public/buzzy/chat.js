@@ -269,7 +269,7 @@
       var body = { message: text, stream: true };
       if (extra && extra.choice) body.choice = extra.choice;
       if (extra && extra.execute) body.execute = true;
-      // Same privacy slider as Talk (stored per browser): Lockdown turns off web
+      // Same mode as in Settings (stored per browser): Lockdown turns off web
       // lookups and outside makers on the server.
       try {
         var pv = localStorage.getItem("bz.privacy");

@@ -124,7 +124,7 @@ check("one schema per offered tool, the asking tools included", hiveSchemas.leng
 // Owner, 2026-12-23: in Lockdown nothing goes to the Hive.
 const lockedAsk = { draftGateOpen: true, lockdown: true, hive: { askBzilla: true, askAgent: true, makeAgent: true } };
 check("Lockdown withholds them, whatever the turn says, and leaves make_agent", names(offeredTools(lockedAsk)).filter(isHive).length === 0 && names(offeredHiveTools(lockedAsk)).join() === "make_agent", names(offeredHiveTools(lockedAsk)).join());
-check("and says so in words: Lockdown, the Hive, and where to switch it back", hiveNames.every((n) => /off in Lockdown/.test(refusalFor(n, lockedAsk) ?? "") && /nothing goes to the Hive/.test(refusalFor(n, lockedAsk) ?? "") && /Talk bar/.test(refusalFor(n, lockedAsk) ?? "")), String(refusalFor("ask_agent", lockedAsk)));
+check("and says so in words: Lockdown, the Hive, and where to switch it back", hiveNames.every((n) => /off in Lockdown/.test(refusalFor(n, lockedAsk) ?? "") && /nothing goes to the Hive/.test(refusalFor(n, lockedAsk) ?? "") && /in Settings switches it back/.test(refusalFor(n, lockedAsk) ?? "")), String(refusalFor("ask_agent", lockedAsk)));
 check("they declare 45 seconds, 4000 bytes, nothing outside BeeZilla, read-only", hiveNames.every((n) => {
   const p = policyFor(n)!;
   return p.timeoutMs === 45_000 && p.maxResultBytes === 4_000 && !p.egress && p.sideEffects === "read-only" && p.offered;
