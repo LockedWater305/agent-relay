@@ -16,7 +16,7 @@
  * here, because it has no tools on this lane. Intent decides.
  */
 
-import { webSearch, searchAvailable, type SearchHit } from "./search";
+import { webSearch, searchAvailable, searchNeedsReconnect, SEARCH_RECONNECT, type SearchHit } from "./search";
 import { readWebPage } from "./webpage";
 
 export interface VoiceToolCallRecord {
@@ -595,6 +595,12 @@ export async function buildVoiceWebContext(
   // room 14141; see VoiceWebOptions.worldAsk).
   if (!wordingSaysLookup && !opts.worldAsk) return { block: "", calls };
   if (!searchAvailable()) {
+    if (searchNeedsReconnect()) {
+      return {
+        block: `\n\nWeb search could not run: ${SEARCH_RECONNECT}. Say exactly that and that you could not look this up, and do not answer it from memory.`,
+        calls,
+      };
+    }
     return {
       block: "\n\nWeb search is not configured on this deployment. Say plainly that you could not look this up, and do not answer it from memory.",
       calls,

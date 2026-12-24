@@ -66,6 +66,7 @@ import { withLlmOverride, withSameModelOnly } from "./llm";
 import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "./lockdown";
 import { OWN_KEY_UNUSABLE_CODE, OWN_KEY_UNUSABLE_SAYS, OwnKeyUnusable, onTheirAi, theirAiRunner, type AiRunner } from "./theirAi";
 import { overrideFor, ownKeyFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
+import { isLocalRuntime } from "./cloudSync";
 import { enrichLater, backfillTags, recallPrompt, rememberPrompt } from "./tags";
 import { searchWork, validateSearchQuery } from "./searchWork";
 import { displayJobStatus, seedFirstQuestion } from "./jobLifecycle";
@@ -2843,6 +2844,8 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 401);
       return { ok: false, error: "Sign in required", code: "signed_out" };
     }
+    // The app has no plan of its own: what the account has left is the website's to say.
+    if (isLocalRuntime()) return { ok: true, plan: null, onThisComputer: true };
     return { ok: true, ...(await describeEntitlement(user.id)) };
   }
 

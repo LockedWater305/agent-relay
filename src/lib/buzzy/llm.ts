@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { recordModelCall } from "./usageLedger";
 import { turnSignal } from "./turnCancellation";
 import { traceModel, type TraceSpan } from "./boardTrace";
+import { NoLocalAi, noLocalAi } from "./localAi";
 
 const env = (key: string): string => {
   const v = process.env[key]?.trim();
@@ -94,6 +95,8 @@ function endpoint(requestedModel?: string): { url: string; key: string; model: s
       model: (o.model && o.model.trim()) || requestedModel || DEFAULT_MODEL,
     };
   }
+  const off = noLocalAi();
+  if (off) throw new NoLocalAi(off);
   return {
     url: BASE_URL.replace(/\/+$/, "") + "/chat/completions",
     key: API_KEY,
@@ -770,6 +773,7 @@ export function personFacingLlmError(err: unknown): string {
   if (isTurnAborted(err)) {
     return "I stopped because you left the conversation, so nothing half-done was saved — send it again whenever you are ready.";
   }
+  if (err instanceof NoLocalAi) return err.message;
   if (err instanceof LlmTransportError) {
     const stopped =
       err.retrySuppressed

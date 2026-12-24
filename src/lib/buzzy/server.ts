@@ -17,7 +17,8 @@
  */
 
 import { createHash } from "node:crypto";
-import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, turnTraceLine } from "./llm";
+import { chatCompletion, chatCompletionFull, chatCompletionStream, resolveModel, resolveReasoningModel, CATALOG_IS_LOCAL, CATALOG_DEFAULT_PROVIDER, isEmptyCompletion, assistantToolCallsMessage, toolResultMessage, isTurnAborted, TurnAbortedError, personFacingLlmError, transportKind, turnTraceLine, usingOwnKey } from "./llm";
+import { noLocalAi } from "./localAi";
 import type { CallLedger, CallUsage, CompletionUsage, ChatTurnMessage, ToolCall } from "./llm";
 // CR-67 (#745): the turn's usage ledger context. Wrapping the whole turn is what makes
 // every model call inside it — the answer, the retries, the side calls — count against
@@ -169,7 +170,7 @@ import { readPaperChanges } from "./paperChanges";
 import { readTimeCheck } from "./timeCheck";
 import { readPaperParties } from "./paperParties";
 import { readPaperMoney } from "./paperMoney";
-import { webSearch } from "./search";
+import { webSearch, searchNeedsReconnect, SEARCH_RECONNECT } from "./search";
 import { readWebPage } from "./webpage";
 import { recordToolCall } from "./toolTelemetry";
 import {
@@ -1181,6 +1182,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       },
     };
   }
+
+  // The app with no AI connected, or a BeeZilla sign-in that ran out: said here, before anything
+  // is sent. After the push question above, which needs no AI.
+  const noAi = usingOwnKey() ? null : noLocalAi();
+  if (noAi) return { ok: false, reply: noAi.says, sessionId: mintedSessionId ?? undefined, error: noAi.says, code: noAi.code };
 
   // ── Session resume recap (mobile/async: the conversation follows the owner)
   let resumeRecap = "";
@@ -4422,7 +4428,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 signal,
             });
             if (!found.ok) {
-              return { message: `web_search failed: ${found.error}. Say you couldn't search — do not invent sources.`, errorCode: "search_failed" };
+              return { message: `web_search failed: ${searchNeedsReconnect() ? SEARCH_RECONNECT : found.error}. Say you couldn't search — do not invent sources.`, errorCode: "search_failed" };
             }
             if (!found.results.length) {
               return { message: "web_search returned no results. Say so plainly; do not substitute a guessed source.", errorCode: "no_results" };

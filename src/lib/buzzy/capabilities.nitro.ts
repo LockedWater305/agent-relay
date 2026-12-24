@@ -14,6 +14,10 @@
 import { defineEventHandler } from "h3";
 import { TOOL_POLICIES } from "./toolRegistry";
 import { musicConfigured } from "./music";
+import { artConfigured } from "./art";
+import { managedHere, noLocalAi } from "./localAi";
+import { searchAvailable, searchNeedsReconnect } from "./search";
+import { isLocalRuntime } from "./cloudSync";
 import { browserAvailable } from "./browser";
 import { threeDConfigured } from "./models3d";
 import { signingSecret } from "./inferenceToken";
@@ -72,12 +76,15 @@ export default defineEventHandler(async (event) => {
     withheld: p.offered ? null : (p.withheldReason ?? "retired"),
   }));
 
+  // The app on a computer with no AI connected, or a sign-in that ran out (localAi.ts).
+  const noAi = noLocalAi();
+
   const capabilities = [
     {
       id: "chat",
       label: "Conversation and drafting",
-      ok: has("BZ_CHAT_KEY") || has("BZ_CHAT_BASE_URL"),
-      detail: has("BZ_CHAT_KEY")
+      ok: !noAi && (has("BZ_CHAT_KEY") || has("BZ_CHAT_BASE_URL")),
+      detail: noAi ? noAi.says : has("BZ_CHAT_KEY")
         ? detail(
             `model ${process.env.BZ_CHAT_MODEL?.trim() || "z-ai/glm-5.3-flash"} via ${process.env.BZ_CHAT_BASE_URL?.trim() || "Nous inference"}`,
             "connected — the model this deployment is configured with",
@@ -93,21 +100,23 @@ export default defineEventHandler(async (event) => {
       ok: true,
       detail: "render tools save versioned files to the Library",
     },
-    {
+    ...(isLocalRuntime() ? [{
       id: "image",
       label: "Images from a sketch or a prompt",
-      ok: Boolean((process.env.BZ_CHAT_KEY ?? "").trim() || (process.env.BZ_IMAGE_VIA_GATEWAY ?? "").trim()),
-      detail: (process.env.BZ_IMAGE_VIA_GATEWAY ?? "").trim()
-        ? "managed — rendered through the inference gateway, no key on this machine"
-        : (process.env.BZ_CHAT_KEY ?? "").trim()
-          ? `${process.env.BZ_IMAGE_MODEL || "google/gemini-3-pro-image"} via the chat lane`
-          : "no image provider is configured",
-    },
+      ok: artConfigured(),
+      detail: !artConfigured()
+        ? "no AI that makes pictures is connected"
+        : managedHere()
+          ? "through your BeeZilla account — pictures are part of the paid plans"
+          : "through your own AI key, if its provider offers a picture model",
+    }] : []),
     {
       id: "music",
       label: "Music generation",
       ok: musicConfigured(),
-      detail: musicConfigured()
+      detail: musicConfigured() && managedHere() && !has("BZ_ELEVEN_KEY")
+        ? "through your BeeZilla account — music is part of the paid plans"
+        : musicConfigured()
         ? detail(
             "ElevenLabs music_v2_5 through the generate_music tool",
             "connected — music can be produced here",
@@ -120,8 +129,10 @@ export default defineEventHandler(async (event) => {
     {
       id: "search",
       label: "Live web search and page reading",
-      ok: has("BZ_BRAVE_KEY"),
-      detail: has("BZ_BRAVE_KEY")
+      ok: searchAvailable(),
+      detail: searchNeedsReconnect()
+        ? "your BeeZilla sign-in on this computer has expired — open Settings and reconnect"
+        : searchAvailable()
         ? detail(
             "Brave search behind /api/search, pages read server-side",
             "connected — live search and server-side page reading",
@@ -169,7 +180,8 @@ export default defineEventHandler(async (event) => {
         ? "configured"
         : detail("no 3D provider key", "no 3D provider on this deployment"),
     },
-    {
+    // Whether THIS server can let desktop apps in. The app itself lets nobody in, so it says nothing.
+    ...(isLocalRuntime() ? [] : [{
       id: "desktop_connect",
       label: "Desktop app connection (managed inference)",
       ok: Boolean(signingSecret()),
@@ -182,7 +194,7 @@ export default defineEventHandler(async (event) => {
             "BZ_INFERENCE_SIGNING_KEY is unset — the desktop will get 503 not_configured",
             "not configured — the desktop app cannot connect here yet",
           ),
-    },
+    }]),
   ];
 
   return {

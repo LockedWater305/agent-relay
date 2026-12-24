@@ -58,6 +58,10 @@ export function searchNeedsReconnect(): boolean {
   return env("BZ_SEARCH_EXPIRED") === "1";
 }
 
+/** What BeeZilla is told to say then: the fix is to sign in again, not to look for a key. */
+export const SEARCH_RECONNECT =
+  "the person's BeeZilla sign-in on this computer has expired, so web search is paused until they open Settings and reconnect";
+
 export function searchAvailable(): boolean {
   return braveKey() !== "" || (gatewayUrl() !== "" && managedToken() !== "");
 }

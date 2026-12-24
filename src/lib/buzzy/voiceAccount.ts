@@ -11,6 +11,7 @@
  * conversation counts from the next request on.
  */
 import type { Sql } from "@/lib/db";
+import { noLocalAi } from "./localAi";
 import { LOCKDOWN_CODE, lockdownNow } from "./lockdown";
 import { OWN_KEY_UNUSABLE_CODE, OWN_KEY_UNUSABLE_SAYS } from "./theirAi";
 import { ownKeyFor } from "./userKeys";
@@ -55,7 +56,10 @@ export async function voiceInLockdown(sql: Sql, userId: string): Promise<VoiceAc
 
 /** Who hears and speaks for this person now. `locked`: the page said Lockdown, which only ever adds. */
 export async function voiceAccountFor(sql: Sql, userId: string, locked = false): Promise<VoiceAccount> {
-  return locked || (await lockdownNow(sql, userId)) ? voiceInLockdown(sql, userId) : { kind: "beezilla" };
+  const v: VoiceAccount = locked || (await lockdownNow(sql, userId)) ? await voiceInLockdown(sql, userId) : { kind: "beezilla" };
+  // The app with no AI connected, or a sign-in that ran out: said, instead of a call with no key.
+  const none = v.kind === "beezilla" ? noLocalAi() : null;
+  return none ? { kind: "off", code: none.code, says: none.says } : v;
 }
 
 /** What the page shows instead of opening the microphone while Lockdown is on, or null. */

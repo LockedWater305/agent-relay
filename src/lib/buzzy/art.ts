@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { getSql } from "@/lib/db";
 import { hostBlocked } from "./website";
 import { traceModel } from "./boardTrace";
+import { noLocalAi } from "./localAi";
 
 const env = (k: string) => (process.env[k] ?? "").trim();
 const BASE_URL = env("BZ_CHAT_BASE_URL") || "https://inference-api.nousresearch.com/v1";
@@ -253,6 +254,20 @@ export async function generateImage(prompt: string, opts?: ImageOptions): Promis
   return out;
 }
 
+/**
+ * In the app, pictures go through the person's BeeZilla account (inference-gateway.nitro.ts), whose
+ * answer names the plan when the plan is the reason. Said in words, not as a provider error.
+ */
+function planRefusal(text: string): string | null {
+  try {
+    const j = JSON.parse(text) as { code?: unknown; plan?: unknown };
+    if (typeof j.plan !== "string" || (j.code !== "model_not_allowed" && j.code !== "plan_required")) return null;
+    return `your BeeZilla account is on the ${j.plan.slice(0, 20)} plan, which doesn't include pictures. A paid plan does, and so does your own AI key in Settings`;
+  } catch {
+    return null;
+  }
+}
+
 async function generateImageOnce(prompt: string, opts: ImageOptions & { model: string }): Promise<ArtResult> {
   const started = Date.now();
   const model = opts.model;
@@ -264,7 +279,7 @@ async function generateImageOnce(prompt: string, opts: ImageOptions & { model: s
   const ratio = !opts.exactShape ? null : named ? ratioOf(named) : opts.ratio && opts.ratio > 0 ? opts.ratio : null;
   if (ratio && named) prompt = `${prompt}\n\nMake the picture ${named} (width:height).`;
   else if (ratio) prompt = `${prompt}\n\nKeep the picture's own shape (${ratio.toFixed(2)} times as wide as it is tall).`;
-  if (!API_KEY) return { ok: false, code: "not_configured", error: "BZ_CHAT_KEY is not set" };
+  if (!API_KEY) return { ok: false, code: "not_configured", error: noLocalAi()?.says ?? "BZ_CHAT_KEY is not set" };
 
   // Board references arrive as data URLs; the provider accepts them inline, so the
   // drawing the owner made IS the conditioning and not merely a description of it.
@@ -309,6 +324,8 @@ async function generateImageOnce(prompt: string, opts: ImageOptions & { model: s
   try {
     if (!res.ok) {
       const text = await res.text().catch(() => "");
+      const plan = planRefusal(text);
+      if (plan) return { ok: false, code: "provider_plan_required", error: plan, ms: Date.now() - started };
       return {
         ok: false,
         code: res.status === 402 ? "provider_plan_required" : "provider_error",

@@ -18,6 +18,7 @@
  * index cannot.
  */
 import { getSql, type Sql } from "@/lib/db";
+import { isLocalRuntime } from "./cloudSync";
 
 // Test seam (same pattern as models3d.ts): checkQuota's verdicts are pure given a
 // plan and a ledger; the database is injected so the CR-69 explainer/clip caps are
@@ -97,7 +98,14 @@ export const PLANS: Record<PlanName, PlanRules> = {
   pro: { inferencePerDay: 10000, musicSecondsPerDay: 3600, musicMaxSeconds: 600, imagesPerDay: 400, browserSecondsPerDay: 14400, apiCallsPerDay: 1000, mailSendsPerDay: 100, models: null, explainerPerDay: 10, explainerMaxSeconds: 180, clipsPerDay: 5 },
 };
 
+/**
+ * The app on a computer sells nothing: its AI is the person's own key, or their BeeZilla account,
+ * whose plan the gateway checks on every call (inference-gateway.nitro.ts). A free plan counted
+ * here as well would stop their own key at 100 chats a day and refuse every picture and track.
+ * So the app counts under the widest limits, which only stop a runaway.
+ */
 export const DEFAULT_PLAN: PlanName = ((): PlanName => {
+  if (isLocalRuntime()) return "pro";
   const raw = (process.env.BZ_DEFAULT_PLAN ?? "").trim().toLowerCase();
   return raw === "starter" || raw === "pro" || raw === "free" ? (raw as PlanName) : "free";
 })();

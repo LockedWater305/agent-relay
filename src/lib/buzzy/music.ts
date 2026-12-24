@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { getSql } from "@/lib/db";
+import { noLocalAi } from "./localAi";
 import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "./lockdown";
 
 /**
@@ -28,14 +29,13 @@ export interface MusicResult {
   uncharged?: boolean;
 }
 
-export function musicConfigured(): boolean {
-  return Boolean(KEY);
-}
-
 /** Can music be made here at all: our own ElevenLabs key, or the managed gateway (the BeeZilla app). */
 export function musicAvailable(): boolean {
   return Boolean(KEY) || Boolean(VIA_GATEWAY());
 }
+
+/** The same answer under its older name, so Talk and Studio offer managed music in the app too. */
+export const musicConfigured = musicAvailable;
 
 /** Human sentences for the two account-level refusals that will actually happen. */
 function explain(status: number, body: string): { code: string; error: string } {
@@ -115,7 +115,7 @@ export async function generateMusic(prompt: string, lengthMs = 20000, opts: { in
       ok: false,
       code: "not_configured",
       uncharged: true,
-      error:
+      error: noLocalAi()?.code === "managed_expired" ? noLocalAi()!.says :
         "No music provider is configured — either connect a BeeZilla account (managed music) or add your own ElevenLabs key in Settings.",
     };
   }
@@ -124,9 +124,10 @@ export async function generateMusic(prompt: string, lengthMs = 20000, opts: { in
   const ms = Math.min(Math.max(lengthMs, 3000), 300000);
 
   let acceptedResponse = false;
-  // Managed first: a connected account is the normal case, and it needs no key on
-  // this machine at all. Quota, plan and revocation are enforced by the gateway.
-  if (via) {
+  // Managed: a connected account is the normal case, and it needs no key on this machine at
+  // all. Quota, plan and revocation are enforced by the gateway. Their own ElevenLabs key,
+  // when they added one, wins (as their own search key does): it is theirs to spend.
+  if (via && !KEY) {
     const token = GATEWAY_TOKEN();
     if (!token) {
       return { ok: false, code: "not_configured", error: "BeeZilla music needs a signed-in account — reconnect from Settings.", uncharged: true };
