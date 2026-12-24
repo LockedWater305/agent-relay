@@ -186,6 +186,7 @@ import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
 import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
+import { lockdownNow } from "./lockdown";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
   askAgent,
@@ -199,7 +200,7 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
+import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, takeBoardArtifacts, boardArtifactsSection, artifactKindOf, pastedAssetIds, boardReferencePrompt, type MadeThing, type BoardArtifactRef } from "./pictureChange";
@@ -1526,10 +1527,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const commandTurn = meetingJob && (requestedDraft || asksForPaperCards(message) || isFileRequest(message));
   const extractSpan = traceStep(
     "Pull out what's decided",
-    `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
+    lockdown ? "Lockdown: no second model reads your words" : `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
       (surface === "voice" ? " (runs alongside the spoken answer)" : ""),
   );
-  const extractPromise = extractDecisions(
+  // In Lockdown the only model that reads the message is the one that answers it. The markers in the
+  // reply and the rule-based capture still fill the facts.
+  const extractPromise = lockdown ? Promise.resolve<Record<string, string>>({}) : extractDecisions(
     message,
     resolvedModel,
     slotValues,
@@ -1541,7 +1544,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   extractPromise.then(
     (found) => {
       const keys = Object.keys(found ?? {});
-      extractSpan.done(keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
+      extractSpan.done(lockdown ? "Skipped in Lockdown" : keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
     },
     () => extractSpan.fail("The extraction did not answer; the turn goes on without it"),
   );
@@ -2063,6 +2066,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
   let carry = decided.carry === true;
   let asked: { q: string; suggested: string } | null = null;
+  // In Lockdown the model that would answer asks the question too, picked by the same policy. When that
+  // policy allows no model (or its settings can't be read) none is asked, and the reply says why.
+  const lockdownModels = (): string[] => {
+    const picked = lookPrefs && selectModel({
+      jobType, phase: "discovery", overrideModel: resolvedModel,
+      preference: lookPrefs.preference, provider: lookPrefs.provider, localOnly: lookPrefs.localOnly,
+      budgetCapCents: lookPrefs.budgetCapCents, spentCents: lookPrefs.spentCents,
+    });
+    return picked && !picked.refused ? [picked.model] : [];
+  };
   if (step.kind === "ask" && oneState) {
     req.onStage?.({ phase: "question", label: "Picking the next question", etaMs: 2500 });
     const transcript = [...history, { role: "user", content: message }]
@@ -2098,7 +2111,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             setTimeout(() => reject(new Error("question timed out")), Number(process.env.BZ_QUESTION_TIMEOUT_MS) || 8000),
           ),
         ]),
-      models: [EXTRACT_MODEL, resolvedModel].filter(
+      models: lockdown ? lockdownModels() : [EXTRACT_MODEL, resolvedModel].filter(
         (m, i, all): m is string => typeof m === "string" && m.length > 0 && all.indexOf(m) === i,
       ),
     });
@@ -3571,7 +3584,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // one, even when the agent's job sounds like a drawing ("make me an agent for my sales
   // pipeline"): make_agent answers it, and nothing is drawn on a board nobody asked to change.
   const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && isDiagramRequest(message);
-  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent;
+  // CR-46 slice 3 (issue #600): a DATA-CHART ask opens the same gate the renderers
+  // sit behind, exactly like the diagram ask above — "make me a pie chart of my
+  // sales" is an order to make a deliverable. isChartRequest defers to the diagram,
+  // video, 3D and document detectors, so the other makers keep their nouns. The
+  // chart tool itself stays narrower: selectTools pins it only when a pasted table
+  // is in hand, because a chart needs rows.
+  const chartIntent = !wants3d && !wantsVideo && !hive.makeAgent && isChartRequest(message);
+  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent || chartIntent;
   // BeeZilla's own browser (the globe): a turn where the owner asks for something to be done on a
   // website, or tells it to get going while the board has a browser node (browserRun.ts).
   // Not when the message set a browser job up on the board ("when you get to that step, go to…"):
@@ -3591,6 +3611,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const turnFiles = dataSheetJob ? ["the journey's uploaded table"] : [];
   const toolSchemaName = (t: unknown) =>
     String((t as { function?: { name?: string } })?.function?.name ?? "");
+  // CR-46 slice 3 (issue #600): the pasted-table parse is hoisted HERE, above the
+  // tool-selection facts, because selectTools needs to know whether the owner's
+  // message carries rows (a chart ask with no data must ask for data, not force a
+  // chart). `message` is never reassigned below this point, so the same parse the
+  // grounding guard uses at the end of the turn is the one read here — hoisted,
+  // not duplicated, so the two can never disagree about what the rows were.
+  const pastedTables = parsePastedTables(message);
   const toolSelectTurn = {
     message,
     attachments: turnFiles,
@@ -3603,6 +3630,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       browserTurn,
       codeRequest,
       diagram: diagramIntent,
+      chartData: chartIntent,
+      hasTable: pastedTables.length > 0,
       executeRequested: req.execute === true || browserCommand(message, browserNodes),
       wantsLibraryFile,
     },
@@ -4243,6 +4272,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // CR-65 (#743): the person left. Stop here, before another tool starts —
       // that is what keeps a half-finished job from being written.
       if (signal?.aborted) throw new TurnAbortedError();
+      // Lockdown switched on while this answer was being made: what has started finishes, and nothing new
+      // reaches out. (read_table is not marked as reaching out, but what it reads can be a web address.)
+      if (!toolCtx.lockdown && (policyFor(tc.name)?.egress || tc.name === "read_table") && (await lockdownNow(sql, userId))) {
+        toolCtx.lockdown = true;
+      }
       // A declared-but-withheld tool gets a REASON, never the dead phrase
       // "not available" — that phrase is what made the model invent a
       // limitation the product does not have.
@@ -4676,7 +4710,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 errorCode: "bad_ref",
               };
             }
-            const table = await readTable(sql, userId, ref, { lockdown });
+            const table = await readTable(sql, userId, ref, { lockdown: toolCtx.lockdown });
             if (!table.ok) {
               return {
                 message:
@@ -6485,7 +6519,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // BOTH surfaces on purpose: the live-figure guards above are text-only because
   // naming a citation aloud is meaningless, but a wrong number spoken is still a
   // wrong number, and the voice lane reads this settled text anyway.
-  const pastedTables = parsePastedTables(message);
+  // CR-46 slice 3: `pastedTables` was hoisted above tool selection (selectTools
+  // reads hasTable from the same parse), so the grounding guard here consumes the
+  // hoisted value instead of re-parsing — one parse per turn, no chance of the
+  // selection and the grounding disagreeing about the rows.
   if (pastedTables.length || (dataSheetJob && tablePayloads.length)) {
     // Earlier owner messages are evidence, neverarming: a figure they stated
     // before (in words or in a pasted table) is theirs to quote, and a table

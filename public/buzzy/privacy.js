@@ -25,7 +25,9 @@
  * account's Lockdown on every chat turn), mirrored in this browser
  * (localStorage "bz.privacy") so the page knows it before the network answers, and
  * sent with every chat turn as `privacy`. window.bzPrivacy() reads it; a
- * "bz:privacy" event announces changes.
+ * "bz:privacy" event announces changes. window.bzPrivacySure() says whether the account
+ * itself has answered: until then the mode is this browser's memory, and another device may
+ * have chosen Lockdown since.
  */
 (function () {
   "use strict";
@@ -61,6 +63,8 @@
     try { localStorage.setItem(KEY, v); } catch (_) { /* best effort */ }
   }
   window.bzPrivacy = read;
+  var sure = false;
+  window.bzPrivacySure = function () { return sure; };
 
   var confirmSaid = ""; // the server's own sentence once it has told us; else the page's copy
   var CONFIRM_FALLBACK = "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
@@ -77,7 +81,7 @@
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     }).then(function (r) {
-      if (r.ok) return { ok: true, status: r.status };
+      if (r.ok) { sure = true; return { ok: true, status: r.status }; }
       return r.json().catch(function () { return {}; }).then(function (j) {
         return { ok: false, status: r.status, confirmNeeded: r.status === 409 && !!j && j.code === "confirm_needed", confirm: j && j.confirm,
           code: j && j.code, error: j && typeof j.error === "string" ? j.error : "" };
@@ -165,10 +169,28 @@
 
   // The account is the source of truth. A choice made in this browser before it
   // was saved to the account is carried up once.
-  api.ready = fetch("/api/buzzy/privacy", { credentials: "same-origin" })
-    .then(function (r) { return r.ok ? r.json() : null; })
-    .then(function (j) {
-      if (!j || !j.ok || !MODES[j.mode]) return;
+  function ask() {
+    return fetch("/api/buzzy/privacy", { credentials: "same-origin" })
+      .then(function (r) {
+        if (r.status === 401) sure = true; // signed out: there is no account to be in Lockdown
+        return r.ok ? r.json() : null;
+      })
+      .then(function (j) { return j && j.ok && MODES[j.mode] ? j : null; });
+  }
+  // The first ask failed. Ask a few times more, but only to be sure, and only ever towards
+  // Lockdown: a late answer must not undo what the person chose here meanwhile.
+  function askAgain(left) {
+    if (sure || left <= 0) return;
+    setTimeout(function () {
+      ask().then(function (j) {
+        if (!j) { askAgain(left - 1); return; }
+        if (j.mode === "lockdown" && read() !== "lockdown") apply("lockdown");
+        sure = true;
+      }).catch(function () { askAgain(left - 1); });
+    }, 5000);
+  }
+  api.ready = ask().then(function (j) {
+      if (!j) { askAgain(5); return; }
       accountHas = j.saved === true;
       if (j.confirm) confirmSaid = j.confirm;
       if (j.openAvailable === false && j.openSays) openSays = String(j.openSays);
@@ -184,8 +206,9 @@
       // A browser-only "open" is never carried up: Open needs a yes on its question.
       // Nothing chosen yet: show the default (Advocate), without saving it as a choice.
       else if (j.mode !== read()) showDefault(j.mode);
+      sure = true;
     })
-    .catch(function () {});
+    .catch(function () { askAgain(5); });
 
   tell("bz:mode-ready"); // mode-setting.js may have arrived first
 })();
