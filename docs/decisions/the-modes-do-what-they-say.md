@@ -17,7 +17,8 @@ the slider and when hovering each choice, and each mode does what its sentence s
 - **Advocate** — the person's own work stays private. BeeZilla compares it, on the server, with
   the boards people share in Open and shows the ones that could help ("Opportunities for you",
   with the words they have in common and Build on it). Nothing of the person's is sent anywhere
-  or shown to anyone to do this.
+  or shown to anyone to do this. Since 2026-12-24 a person in Advocate may share one board after a
+  yes of its own ([decision](one-board-is-shared-on-its-own-yes.md)).
 - **Lockdown** — unchanged: no web lookups, no music, picture or 3D makers, the Inspiration wall
   hidden; messages still reach the AI provider. Changes already sent to the person can still be
   read and answered (that sends nothing). Since 2026-12-23 the person's agents and BeeZilla do not

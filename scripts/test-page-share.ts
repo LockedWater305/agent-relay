@@ -18,9 +18,10 @@
  *     are links;
  *   - sharing again keeps the address and refreshes the copy; turning off empties the copy,
  *     the address says "turned off" (410), and a later share is a new address;
- *   - only the person's own conversation and links; Advocate (everyone's starting mode since
- *     2026-11-28, openBoards.ts), Lockdown and the desktop app refuse; 20 live links at most;
- *     a page too big to read is refused;
+ *   - only the person's own conversation and links; Lockdown and the desktop app refuse;
+ *     Advocate shares one page after its own yes, and a link whose yes was given in Open
+ *     never starts working there by itself; Lockdown stops every link until a new yes, also
+ *     afterwards; 20 live links at most; a page too big to read is refused;
  *   - deleting the account deletes the copies.
  * Part 2 — the real handler (pageShare.nitro.ts) with a real sign-in: 401 signed out, the
  *   public address needs no cookie and sets none, crawler headers on every answer.
@@ -37,6 +38,7 @@ import {
   MAX_LIVE_SHARES, MAX_SNAPSHOT_BYTES, NOT_INCLUDED, TOKEN_RE,
   pageShareRoute, publicHeaders, readPublicPage, renderSharedPage,
 } from "../src/lib/buzzy/pageShare";
+import { setMode } from "../src/lib/buzzy/openBoards";
 import { deleteAccountData, DELETION_STATEMENTS } from "../src/lib/buzzy/portability";
 import type { Sql } from "../src/lib/db";
 
@@ -79,8 +81,8 @@ const route = (user: string, method: string, rest: string, body?: unknown, query
 const mode = (user: string, m: string) => db.query("INSERT INTO buzzy_privacy_mode (user_id, mode) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode", [user, m]);
 const shares = async (user: string) => (await db.query("SELECT * FROM buzzy_page_shares WHERE user_id = $1 ORDER BY created_at", [user])).rows as Array<Record<string, unknown>>;
 const tokenOf = (url: unknown) => String(url).replace("/buzzy/p/", "");
-// Everyone starts on Advocate now (owner, 2026-11-28), and only Open shares. The people in
-// these tests chose Open (and said yes to it), except where a test says otherwise.
+// Everyone starts on Advocate (owner, 2026-11-28). The people in these tests chose Open (and
+// said yes to it), except where a test says otherwise.
 for (const u of ["u1", "u2", "u4", "u5", "u6", "u7", "u8", "u9"]) await mode(u, "open");
 
 console.log("\nSharing a page — the logic\n");
@@ -244,33 +246,94 @@ await ok("nobody else can share, see or turn off a person's page", async () => {
   assert.equal((await readPublicPage(sql, tokenOf(first.url))).status, 200, "still on");
 });
 
-await ok("Advocate, Lockdown and the desktop app refuse, in plain words; Open shares", async () => {
+const on = async (user: string, board: string) => (await route(user, "GET", "preview", undefined, "board=" + board)).body.active as { on: boolean; stopped: string; url: string } | null;
+const reads = async (url: string) => (await readPublicPage(sql, tokenOf(url))).status;
+
+await ok("Lockdown and the desktop app refuse, in plain words; Advocate and Open share after a yes", async () => {
   await session("sess_m1", "u3");
   await say("sess_m1", "u3", "user", "hello");
-  let r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
-  assert.equal(r.body.canShare, false, "no choice made yet: everyone starts on Advocate");
-  assert.equal(r.body.code, "privacy_advocate");
-  await mode("u3", "advocate");
-  r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
-  assert.equal(r.body.canShare, false);
-  assert.equal(r.body.code, "privacy_advocate");
-  assert.match(String(r.body.message), /your pages stay private/);
-  assert.match(String(r.body.message), /Switch to Open/);
-  r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
-  assert.equal(r.status, 409);
-  assert.equal(r.body.code, "privacy_advocate");
   await mode("u3", "lockdown");
+  let r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
+  assert.equal(r.body.canShare, false);
+  assert.equal(r.body.code, "privacy_lockdown");
+  assert.match(String(r.body.message), /nothing can be shared.*in Settings/);
   r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
   assert.equal(r.status, 409);
   assert.equal(r.body.code, "privacy_lockdown");
-  assert.match(String(r.body.error), /nothing leaves BeeZilla/);
   assert.equal((await shares("u3")).length, 0, "nothing was made");
-  await mode("u3", "open");
+  for (const m of ["advocate", "open"]) {
+    await mode("u3", m);
+    const local = await route("u3", "POST", "", { board: "sess_m1", confirm: true }, "", { BZ_RUNTIME: "local" });
+    assert.equal(local.status, 409);
+    assert.equal(local.body.code, "not_available_here");
+    r = await route("u3", "POST", "", { board: "sess_m1" });
+    assert.equal(r.body.code, "confirm_needed", m + " asks first");
+  }
+  assert.equal((await shares("u3")).length, 0, "still nothing");
+  await db.query("DELETE FROM buzzy_privacy_mode WHERE user_id = 'u3'");
+  r = await route("u3", "GET", "preview", undefined, "board=sess_m1");
+  assert.equal(r.body.canShare, true, "no choice made yet: everyone starts on Advocate");
+  assert.match(String(r.body.stops), /Only this page is shared.*Lockdown stops the link/);
   r = await route("u3", "POST", "", { board: "sess_m1", confirm: true });
   assert.equal(r.status, 201);
-  const local = await route("u3", "POST", "", { board: "sess_m1", confirm: true }, "", { BZ_RUNTIME: "local" });
-  assert.equal(local.status, 409);
-  assert.equal(local.body.code, "not_available_here");
+  assert.equal((await shares("u3"))[0]!.made_in, "advocate");
+  assert.equal(await reads((r.body.share as { url: string }).url), 200);
+});
+
+await ok("a link from before, made in Open, never works in Advocate by itself; a yes there turns it on", async () => {
+  await session("sess_old", "u10");
+  await say("sess_old", "u10", "user", "from the days of Open only");
+  await mode("u10", "open");
+  // Exactly the columns the row had before 0111.
+  const url = "/buzzy/p/ps_" + "o".repeat(43);
+  await db.query(`INSERT INTO buzzy_page_shares (id, user_id, board_id, token, title, search_blocked, snapshot, bytes)
+    VALUES ('pgs_00000000000000aa', 'u10', 'sess_old', $1, 'Old', TRUE, $2::jsonb, 10)`,
+    [tokenOf(url), JSON.stringify({ v: 1, title: "Old", sharedAt: "2026-12-01T00:00:00Z", cards: [], lines: 0, messages: [{ who: "Owner", text: "old copy", at: "" }], messagesCut: false })]);
+  assert.equal(await reads(url), 200, "in Open it works as before");
+  assert.equal((await setMode(sql, "u10", { mode: "advocate" }, {})).status, 200);
+  assert.equal(await reads(url), 410, "leaving Open stops it");
+  const a = await on("u10", "sess_old");
+  assert.equal(a!.on, false);
+  assert.match(a!.stopped, /stays off until you say yes here/);
+  const again = await route("u10", "POST", "", { board: "sess_old", confirm: true });
+  assert.equal(again.status, 200);
+  assert.equal((again.body.share as { url: string }).url, url, "the same address, now with a yes given in Advocate");
+  assert.equal(await reads(url), 200);
+  // That yes also covers Open, and an update made there doesn't narrow it.
+  await setMode(sql, "u10", { mode: "open", confirm: true }, {});
+  assert.equal(await reads(url), 200);
+  await route("u10", "POST", "", { board: "sess_old", confirm: true });
+  await setMode(sql, "u10", { mode: "advocate" }, {});
+  assert.equal(await reads(url), 200, "updating the copy in Open keeps the yes given in Advocate");
+});
+
+await ok("Lockdown stops links at once, and they stay off afterwards until a new yes", async () => {
+  await session("sess_lock", "u11");
+  await say("sess_lock", "u11", "user", "locked words");
+  const made = (await route("u11", "POST", "", { board: "sess_lock", confirm: true })).body.share as { url: string };
+  assert.equal(await reads(made.url), 200);
+  await setMode(sql, "u11", { mode: "lockdown" }, {});
+  assert.equal(await reads(made.url), 410);
+  for (const m of [{ mode: "advocate" }, { mode: "open", confirm: true }]) {
+    await setMode(sql, "u11", m, {});
+    assert.equal(await reads(made.url), 410, m.mode + " doesn't bring it back");
+    assert.match((await on("u11", "sess_lock"))!.stopped, /Lockdown stopped it/);
+  }
+  assert.ok((await shares("u11"))[0]!.bytes, "nothing was deleted by pausing");
+  await route("u11", "POST", "", { board: "sess_lock", confirm: true });
+  assert.equal(await reads(made.url), 200, "a new yes does");
+});
+
+await ok("a mode that can't be read is a closed page", async () => {
+  const made = (await shares("u11"))[0]!;
+  const odd = ((strings: TemplateStringsArray, ...v: unknown[]) => (sql as unknown as (s: TemplateStringsArray, ...v: unknown[]) => Promise<Record<string, unknown>[]>)(strings, ...v)
+    .then((rows) => rows.map((r) => ({ ...r, mode: "??" })))) as unknown as Sql;
+  assert.equal((await readPublicPage(odd, String(made.token))).status, 410);
+  const down = (async () => { throw new Error("no database"); }) as unknown as Sql;
+  const r = await readPublicPage(down, String(made.token));
+  assert.equal(r.status, 503);
+  assert.ok(!r.html.includes("locked words"));
+  assert.equal(publicHeaders(r.status, r.searchBlocked)["x-robots-tag"], "noindex, nofollow, noarchive, nosnippet");
 });
 
 await ok("Messages: only what was said, only this conversation, the latest 200", async () => {
@@ -441,9 +504,7 @@ await ok("signed in: preview, confirm, share, read with no cookie, turn off", as
   const board = wb.cleanWhiteboard({ v: 2, cards: [card("k1", { title: "Real card", body: "hello from the handler" })], links: [], view: { x: 0, y: 0, z: 1 } });
   assert.ok(board.ok);
   await wb.saveWhiteboard(realSql, me!.id, "talk", board as wb.CleanBoard, null);
-  // A real person starts on Advocate; sharing a page needs Open (said yes to).
-  await realSql`INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, open_handle) VALUES (${me!.id}, 'open', now(), ${"oh_" + "a".repeat(20)})
-    ON CONFLICT (user_id) DO UPDATE SET mode = 'open', open_since = now()`;
+  // A real person starts on Advocate, and can share one page there after the yes.
 
   const pre = await ask("/api/buzzy/page-shares/preview?board=talk", { cookie });
   assert.equal(pre.status, 200);

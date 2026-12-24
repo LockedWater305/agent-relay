@@ -550,12 +550,9 @@ await ok("the desktop app says sharing works on beezilla.net", async () => {
   assert.equal(r.body.code, "not_available_here");
 });
 
-await ok("page links follow the new default: Advocate refuses, Open shares", async () => {
-  const fresh = await mayShare(sql, "nobody-yet", {});
-  assert.equal(fresh.ok, false);
-  assert.equal((fresh as { code: string }).code, "privacy_advocate");
-  assert.match((fresh as { error: string }).error, /stay private/);
-  assert.equal((await mayShare(sql, "ann", {})).ok, true);
+await ok("one page can be shared in Advocate, everyone's starting mode, and in Open; the yes remembers which", async () => {
+  assert.deepEqual(await mayShare(sql, "nobody-yet", {}), { ok: true, mode: "advocate" });
+  assert.deepEqual(await mayShare(sql, "ann", {}), { ok: true, mode: "open" });
 });
 
 // Advocate: Cat's work is about a cafe with bakery treats and a logo on cups.

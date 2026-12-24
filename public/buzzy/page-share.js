@@ -1,6 +1,8 @@
 /* page-share.js — the window that asks before a page is shared.
  *
- *   BeeZillaPageShare.open("copy" | "qr")   opens it (the header's Copy page link and QR code)
+ *   BeeZillaPageShare.open("copy" | "qr", board)   opens it (the header's Copy page link and QR
+ *                                           code, and By link on a board's Share, which names its
+ *                                           board; without one it is the board on this page)
  *   BeeZillaPageShare.close()               closes it; does nothing when closed
  *   BeeZillaPageShare.isOpen()
  *
@@ -15,6 +17,10 @@
  * (GET /api/buzzy/page-shares/preview): the cards and the conversation a link would show, and
  * what it leaves out. "Block searches" is ticked until the person unticks it. The server makes
  * the link (POST, confirm: true) and the public page carries the noindex headers.
+ *
+ * Privacy modes: Advocate and Open share a page after this Yes; Lockdown shares nothing, and a
+ * link it stopped stays off until a new Yes. The server decides and gives the sentences.
+ * "bz:page-share-closed" on the window says it closed (the board's Share shows the link's state).
  *
  * Plain IIFE, no dependencies. Text from the server only goes in through textContent; the QR
  * code is the one piece of markup, parsed from our own encoder's output (qr.js, loaded first).
@@ -238,6 +244,7 @@
         window.removeEventListener("popstate", onPage);
         if (back.parentNode) back.parentNode.removeChild(back);
         if (opener && opener.focus && document.contains(opener)) { try { opener.focus(); } catch (_) { /* best effort */ } }
+        try { window.dispatchEvent(new CustomEvent("bz:page-share-closed", { detail: { board: s.board } })); } catch (_) { /* old browsers */ }
       },
     };
     return s;
@@ -294,14 +301,20 @@
     var lead = make("p", "pshare-lead", "Once you say yes, everything on this page can be read by anyone who has the link, and by anyone who finds it by searching the internet. There is no sign-in and no password.");
     lead.id = "pshareLead";
     s.body.appendChild(lead);
+    // An earlier link that stopped: saying yes opens that same address again.
+    if (pre.active && pre.active.stopped) {
+      s.body.appendChild(make("p", "pshare-small pshare-stopped", pre.active.stopped + " A yes turns the same address back on, for anyone who still has it."));
+    }
     s.body.appendChild(make("p", "pshare-sub", "A copy of this goes public:"));
     s.body.appendChild(listOf(pre.includes));
     s.body.appendChild(leftOut(pre.notIncluded));
+    if (pre.stops) s.body.appendChild(make("p", "pshare-small", pre.stops));
     var tick = blockTick(true);
     s.body.appendChild(tick.label);
     var go = button("Yes, share this page", "pshare-primary", function () { share(s, tick.input.checked); });
     var cancel = button("Cancel", "pshare-quiet", function () { s.close(); });
-    s.body.appendChild(actions([cancel, go]));
+    var drop = pre.active ? button("Delete the old link", "pshare-danger", function () { stop(s, pre.active); }) : null;
+    s.body.appendChild(actions([drop, cancel, go]));
     s.say("");
     cancel.focus();
   }
@@ -309,12 +322,15 @@
   function showBlocked(s, pre) {
     idle(s);
     clear(s.body);
-    s.title.textContent = pre.active ? "This page is still shared" : "This page can't be shared right now";
+    var on = !!(pre.active && pre.active.on);
+    s.title.textContent = on ? "This page is still shared" : "This page can't be shared right now";
     s.body.appendChild(make("p", "pshare-lead", pre.message || "This page can't be shared right now."));
     var row = [];
     if (pre.active) {
-      s.body.appendChild(make("p", "pshare-small", "Anyone with its link can still read the copy made on " + (dateOf(pre.active.sharedAt) || "an earlier day") + "."));
-      row.push(button("Stop sharing", "pshare-danger", function () { stop(s, pre.active); }));
+      s.body.appendChild(make("p", "pshare-small", on
+        ? "Anyone with its link can still read the copy made on " + (dateOf(pre.active.updatedAt || pre.active.sharedAt) || "an earlier day") + "."
+        : "Its earlier link is off: nobody can read the page with it."));
+      row.push(button(on ? "Stop sharing" : "Delete the old link", "pshare-danger", function () { stop(s, pre.active); }));
     }
     var close = button("Close", pre.active ? "pshare-quiet" : "pshare-primary", function () { s.close(); });
     row.push(close);
@@ -419,7 +435,7 @@
     api("POST", "/api/buzzy/page-shares", { board: s.board, searchBlocked: searchBlocked !== false, confirm: true }).then(function (res) {
       if (session !== s) return;
       var d = res.data || {};
-      if (!res.ok || !d.ok || !d.share) { showError(s, failure(res), function () { open(s.kind, true); }); return; }
+      if (!res.ok || !d.ok || !d.share) { showError(s, failure(res), function () { open(s.kind, true, s.board); }); return; }
       if (s.kind === "copy") {
         copyText(absolute(d.share.url)).then(function (done) {
           if (session === s) showShared(s, d.share, { fresh: true, copied: done, includes: d.includes });
@@ -434,7 +450,7 @@
     api("POST", "/api/buzzy/page-shares", { board: s.board, searchBlocked: searchBlocked !== false, confirm: true }).then(function (res) {
       if (session !== s) return;
       var d = res.data || {};
-      if (!res.ok || !d.ok || !d.share) { showError(s, failure(res), function () { open(s.kind, true); }); return; }
+      if (!res.ok || !d.ok || !d.share) { showError(s, failure(res), function () { open(s.kind, true, s.board); }); return; }
       showShared(s, d.share, { updated: true, includes: d.includes });
     });
   }
@@ -447,7 +463,7 @@
     });
   }
 
-  function open(kind, again) {
+  function open(kind, again, board) {
     if (session && !again) return;
     if (session && again) { session.close(); }
     kind = kind === "qr" ? "qr" : "copy";
@@ -456,19 +472,19 @@
     s.body.appendChild(make("p", "pshare-lead", "Checking what is on this page…"));
     s.box.focus();
     // Which board this Share is about is decided once, here: what is confirmed is what was previewed.
-    s.board = boardId();
+    s.board = board || boardId();
     api("GET", "/api/buzzy/page-shares/preview?board=" + encodeURIComponent(s.board)).then(function (res) {
       if (session !== s) return;
       var d = res.data || {};
-      if (!res.ok || !d.ok) { showError(s, failure(res), function () { open(kind, true); }); return; }
-      if (d.active && d.canShare) { showShared(s, d.active, null); return; }
+      if (!res.ok || !d.ok) { showError(s, failure(res), function () { open(kind, true, s.board); }); return; }
+      if (d.active && d.active.on && d.canShare) { showShared(s, d.active, null); return; }
       if (!d.canShare) { showBlocked(s, d); return; }
       showAsk(s, d);
     });
   }
 
   window.BeeZillaPageShare = {
-    open: open,
+    open: function (kind, board) { open(kind, false, board); },
     close: function () { if (session) session.close(); },
     isOpen: function () { return !!session; },
   };

@@ -163,7 +163,11 @@ talk area." Reference zMWSgG0.
    window: it lists what becomes public (from the server, with numbers), what is left
    out, and the small "Block searches" tick, ticked until it is unticked. Nothing is made
    until "Yes, share this page"; while the tick is on, the shared page (`/buzzy/p/<token>`)
-   is served `X-Robots-Tag: noindex…` and a robots meta tag. Only Open shares. If a share
+   is served `X-Robots-Tag: noindex…` and a robots meta tag. Advocate and Open
+   share a page, each after its own yes; Lockdown shares nothing, and what it stopped stays off
+   until a new yes. A board's own Share (`public/buzzy/board-share.js`: By link, My business, The
+   world) opens the same window for its link
+   ([decision](decisions/one-board-is-shared-on-its-own-yes.md)). If a share
    ever exposes more than the window lists, change the window (`includesOf`,
    `NOT_INCLUDED` in `src/lib/buzzy/pageShare.ts`) in the same change.
 

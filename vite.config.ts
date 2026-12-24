@@ -584,6 +584,20 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/pageShare.nitro.ts",
               },
               {
+                // One Idea Board shared on its own (boardShare.ts): the Share panel, and the
+                // address a team opens, /buzzy/b/<id>. Before the wildcards, like the above.
+                route: "/api/buzzy/board-shares",
+                handler: "./src/lib/buzzy/boardShare.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/board-shares/**",
+                handler: "./src/lib/buzzy/boardShare.nitro.ts",
+              },
+              {
+                route: "/buzzy/b/**",
+                handler: "./src/lib/buzzy/boardShare.nitro.ts",
+              },
+              {
                 // Open shares boards with everyone signed in; Advocate looks through them
                 // for the person (openBoards.ts, owner 2026-11-28). Before the wildcard.
                 route: "/api/buzzy/open-boards",

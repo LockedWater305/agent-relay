@@ -43,6 +43,8 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **the mode's sign** | The button beside the settings gear, on every page, that shows the mode you are on in its colour and opens Settings at it | "pill", "chip", "privacy button" |
 | **Setup** | The eight steps at `/buzzy/setup` that introduce BeeZilla, connect an AI, choose a mode and choose Background help. They can be left and picked up again (`docs/beezilla/SETUP.md`) | "onboarding", "wizard" in UI copy |
 | **Background help** | The most BeeZilla may spend, in percent of the AI use a person pays for each month, on work between conversations: 0, 3, 7, 10, 15 or 20 (20 is **Generous mode**). A choice that is kept; nothing spends it yet | "autopilot", "level" in UI copy |
+| **Share** (on a board) | The button in an open Idea Board's tools with three choices: **By link**, **My business** (the people on the owner's team, signed in) and **The world** (everyone signed in; switched off for now). Each needs its own yes and shares a copy of the words, never the live board (`docs/decisions/one-board-is-shared-on-its-own-yes.md`) | "publish", "permissions" in UI copy |
+| **Shared with me** | The boards the owners of your teams share with their team, listed at the foot of a board's Share | "inbox", "feed" |
 | **build on** | Copy a board someone shares in Open into your own account, as a new conversation | "fork", "remix" in UI copy |
 | **send back** | Offer a board's owner what you added or improved on your copy; they accept or decline. Removals are never sent | "pull request", "merge" in UI copy |
 | **the cloud** | The person's BeeZilla account on the website (beezilla.net), as seen from the BeeZilla app on a computer | "server", "remote", "sync server" in UI copy |

@@ -262,6 +262,7 @@
       nb.addEventListener("click", function () { fresh.click(); });
       tools.insertBefore(nb, tools.firstChild);
     }
+    if (window.BeeZillaBoardShare) window.BeeZillaBoardShare.attach(tools, boardKey);   // Share, on every board
     // The real control moves with its listeners. The tab order stays: message, paper, board actions.
     var extras = composer.querySelector(".talk-extras");
     if (tools && extras) tools.insertBefore(extras, tools.firstChild);
