@@ -148,6 +148,9 @@
     ask: "Saved. BeeZilla asks you each time.", general: "Saved. You can take it back any time.",
     dont_ask: "Saved. You can take it back any time.", never: "Saved. BeeZilla won\u2019t do this.",
   };
+  // Asked once: a yes or a no, and nothing in between.
+  var YESNO = { general: "Yes", never: "No" };
+  var YESNO_MEANS = { ask: "BeeZilla hasn\u2019t had your answer yet. Until a yes she doesn\u2019t do this.", general: "BeeZilla may do this. What she finds she asks you about, one thing at a time.", never: "BeeZilla doesn\u2019t do this, and doesn\u2019t ask again." };
   // How careful each answer is. In Lockdown an answer can only become more careful.
   var CARE = { dont_ask: 0, general: 1, ask: 2, never: 3 };
   var STRICTER = "Lockdown is on, so you can only pick a more careful answer for now.";
@@ -174,6 +177,7 @@
   }
   function day(at) { var d = new Date(at); return at && !isNaN(d) ? d.toLocaleDateString([], { month: "short", day: "numeric" }) : ""; }
   function state(id) { return ui[id] || (ui[id] = { more: false, asking: null, busy: false, draft: null, says: "", bad: false }); }
+  function label(it, answer) { return (it.yesOrNo && YESNO[answer]) || LABEL[answer]; }
   function approved(answer) { return answer === "general" || answer === "dont_ask"; }
   // Which end of the scale is safest is one setting in hive-data.js; the words follow it.
   function scale() { return data().safestIsOne ? "Risk" : "Safety"; }
@@ -232,7 +236,7 @@
       return;
     }
     s.asking = null;
-    save(it, answer, most);
+    save(it, answer, most, it.yesOrNo && answer === "general" ? "Saved. You can change it any time." : null);
   }
   function shut(it) {
     var s = state(it.id), was = s.asking;
@@ -246,7 +250,7 @@
     var t = el("div", "ap-top");
     // Everything a person can see goes on the Idea Board: the number is what you hold.
     var num = words("span", "ap-num", String(it.risk), { "aria-hidden": "true", draggable: "true", title: "Drag onto the Idea Board",
-      "data-bz-card": JSON.stringify({ kind: "note", title: it.name, body: it.does + "\n\n" + scale() + " " + it.risk + " of 10. " + (it.here ? LABEL[it.answer] : "Not here yet") + "." }) });
+      "data-bz-card": JSON.stringify({ kind: "note", title: it.name, body: it.does + "\n\n" + scale() + " " + it.risk + " of 10. " + (it.here ? label(it, it.answer) : "Not here yet") + "." }) });
     var name = words(tag, "ap-name", it.name);
     var pips = el("span", "ap-pips", { "aria-hidden": "true" });
     for (var i = 1; i <= 10; i++) pips.appendChild(el("i", i <= it.risk ? "on" : ""));
@@ -262,7 +266,7 @@
     var b = el("button", "ap-pick", { type: "button", role: "radio", "aria-checked": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": it.id + ":" + answer });
     if (s.busy || (!on && paused && CARE[answer] <= CARE[it.answer])) b.setAttribute("aria-disabled", "true");
     if (on) b.innerHTML = TICK;
-    b.appendChild(words("span", "", LABEL[answer]));
+    b.appendChild(words("span", "", label(it, answer)));
     b.addEventListener("click", function () { pick(it, answer); });
     return b;
   }
@@ -319,16 +323,19 @@
     var extra = it.canBeGeneral ? ["dont_ask", "never"] : ["never"];
     var shown = s.more ? extra : extra.filter(function (a) { return a === it.answer; });
     var group = el("div", "ap-group", { role: "radiogroup", "aria-label": "Your answer: " + it.name, "aria-describedby": meansId + (paused ? " apPaused" : "") });
-    if (it.canBeGeneral) {
+    if (it.yesOrNo) group.appendChild(fold([choice(it, "general"), choice(it, "never")]));
+    else if (it.canBeGeneral) {
       group.appendChild(fold([choice(it, "ask"), choice(it, "general")]));
       if (shown.length) group.appendChild(fold(shown.map(function (a) { return choice(it, a); })));
     } else if (shown.length) group.appendChild(fold([choice(it, "ask"), choice(it, "never")]));
     group.addEventListener("keydown", arrows);
-    var means = words("p", "ap-muted", it.canBeGeneral || it.answer === "never" ? MEANS[it.answer]
+    // With no answer yet neither of the two is chosen, and the keyboard still has to get in.
+    if (it.yesOrNo && !group.querySelector('[tabindex="0"]')) group.querySelector('[role="radio"]').tabIndex = 0;
+    var means = words("p", "ap-muted", it.yesOrNo ? YESNO_MEANS[it.answer === "dont_ask" ? "general" : it.answer] : it.canBeGeneral || it.answer === "never" ? MEANS[it.answer]
       : "BeeZilla asks each time, because the " + scale().toLowerCase() + " is " + it.risk + " of 10.", { id: meansId });
     if (group.firstChild) line.appendChild(group);
     // Nothing more to show when the only other answer is the one that is chosen.
-    if (s.more || shown.length < extra.length) line.appendChild(button("More", "ap-more", it.id + ":more", function () { s.more = !s.more; paint(); },
+    if (!it.yesOrNo && (s.more || shown.length < extra.length)) line.appendChild(button("More", "ap-more", it.id + ":more", function () { s.more = !s.more; paint(); },
       { "aria-expanded": s.more ? "true" : "false", "aria-label": "More answers: " + it.name }));
     if (it.canBeGeneral) { box.appendChild(line); box.appendChild(means); } else { box.appendChild(means); if (line.firstChild) box.appendChild(line); }
     var u = it.limit ? unit(it) : null;
@@ -340,7 +347,7 @@
       }
       var since = el("div", "ap-since");
       since.appendChild(words("span", "ap-muted", "Approved" + (day(it.decidedAt) ? " " + day(it.decidedAt) : "") + ". " + (day(it.lastUsedAt) ? "Last used " + day(it.lastUsedAt) + "." : "Not used yet.")));
-      since.appendChild(button("Take it back", "", it.id + ":back", function () { pick(it, "ask"); }, { "aria-label": "Take it back: " + it.name, "aria-disabled": s.busy ? "true" : null }));
+      if (!it.yesOrNo) since.appendChild(button("Take it back", "", it.id + ":back", function () { pick(it, "ask"); }, { "aria-label": "Take it back: " + it.name, "aria-disabled": s.busy ? "true" : null }));
       box.appendChild(since);
     }
     return box;

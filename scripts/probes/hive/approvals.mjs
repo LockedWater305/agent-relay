@@ -37,7 +37,7 @@ const clean = (a) => !a.missing && a.sideways <= 0 && !a.past.length && a.round 
 async function main(browser, check, width) {
   const at = (s) => `approvals @${width}: ${s}`;
   const hive = hiveStandIn();
-  kind(hive, "web_search").here = true;          // eight kinds here, one of them asked about each time
+  kind(hive, "web_search").here = true;          // nine kinds here, one of them asked about each time
   kind(hive, "share_board").here = true;
   const { page } = await openPage(browser, { width, path: PATH, hive });
   check(at("the rows show"), await ready(page));
@@ -49,11 +49,11 @@ async function main(browser, check, width) {
   check(at("nothing past the edge, round, unnamed or too small"), clean(await audit(page, "#apMain")), await audit(page, "#apMain"));
   await shot(page, `approvals-${width}-first`);
 
-  check(at("the rest is behind a button that says how many"), (await text(page, "#apMoreRows")) === "Show 3 more", await text(page, "#apMoreRows"));
+  check(at("the rest is behind a button that says how many"), (await text(page, "#apMoreRows")) === "Show 4 more", await text(page, "#apMoreRows"));
   await page.locator("#apMoreRows").click();
   const bar = await page.evaluate(() => { const top = scrollY; scrollTo(0, document.body.scrollHeight); const h = document.querySelector(".bz-head"), r = h && h.getBoundingClientRect(), left = innerHeight - Math.max(0, r ? r.bottom : 0); scrollTo(0, top); return { left, high: innerHeight }; });
   check(at("scrolled down, the website's bar is out of the way of the list"), bar.left >= bar.high * 0.6, bar);
-  check(at("Show 3 more shows them"), await page.evaluate(() => document.querySelectorAll("#apList > li").length === 9 && document.querySelector("#apMoreRows").getAttribute("aria-expanded") === "true"));
+  check(at("Show 4 more shows them"), await page.evaluate(() => document.querySelectorAll("#apList > li").length === 10 && document.querySelector("#apMoreRows").getAttribute("aria-expanded") === "true"));
   check(at("the kinds that aren't here yet are folded, with a count"), (await text(page, "#apLaterBtn")) === "Not here yet (8)" && (await page.evaluate(() => document.querySelector("#apLater").hidden)), await text(page, "#apLaterBtn"));
   await page.locator("#apLaterBtn").click();
   const later = await page.evaluate(() => ({ rows: document.querySelectorAll("#apLater > li").length, marked: [...document.querySelectorAll("#apLater > li")].every((l) => l.textContent.includes("Not here yet")), controls: document.querySelectorAll('#apLater button, #apLater input, #apLater [role="radio"]').length }));

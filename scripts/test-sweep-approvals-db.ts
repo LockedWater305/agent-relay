@@ -212,7 +212,7 @@ await ok("Lockdown: everything is paused, the answers stay, and they work again 
   assert.equal(list.status, 200);
   assert.equal(list.body.paused, true);
   const items = list.body.items as Item[];
-  assert.ok(items.length === 17 && items.every((i) => i.paused));
+  assert.ok(items.length === 18 && items.every((i) => i.paused));
   assert.equal(items.find((i) => i.id === "hive_look")?.answer, "dont_ask");
   assert.equal(list.body.unread, false);
   // A mode that can't be read pauses everything as well, and says that it is that.
@@ -319,7 +319,7 @@ await ok("the list: every category, the safest first, in the shape the page read
   assert.deepEqual(Object.keys(r.body).sort(), ["items", "ok", "paused", "unread"]);
   assert.equal(r.body.paused, false);
   const items = JSON.parse(JSON.stringify(r.body.items)) as Item[];
-  assert.equal(items.length, 17);
+  assert.equal(items.length, 18);
   assert.equal(items[0]!.id, "cheaper_way");
   for (let i = 1; i < items.length; i++) {
     const [a, b] = [items[i - 1]!, items[i]!];
@@ -327,7 +327,7 @@ await ok("the list: every category, the safest first, in the shape the page read
   }
   for (const i of items) {
     assert.deepEqual(Object.keys(i).sort(),
-      ["answer", "canBeGeneral", "decidedAt", "does", "here", "id", "lastUsedAt", "limit", "name", "paused", "risk"]);
+      ["answer", "canBeGeneral", "decidedAt", "does", "here", "id", "lastUsedAt", "limit", "name", "paused", "risk", "yesOrNo"]);
     assert.equal(i.limit !== null, ["hive_buy", "hive_work", "hive_swap"].includes(i.id), i.id);
   }
   const buy = items.find((i) => i.id === "hive_buy")!;

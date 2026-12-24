@@ -15,8 +15,12 @@
  *   X or Esc  puts it away. That isn't an answer, so nothing is sent: a small "1 question" button stays
  *             with BeeZilla, in the strip and (on a phone, where the strip is a drawer) beside the name.
  *
+ * What BeeZilla noticed in the person's own work (notice.ts) comes the same way. A yes to an offer opens
+ * the Hive's form, filled in, and sends nothing; a yes to a look tells here what came back.
+ *
  * It comes when somebody arrives, after a reply, when something changes in the Hive, and otherwise looks
- * once a minute; and it waits while the person types, talks, presses something or has a window open.
+ * once a minute; and it waits while BeeZilla is answering, and while the person types, talks, presses
+ * something or has a window open.
  * In Lockdown there is no bar, no button and no request.
  */
 (function () {
@@ -105,8 +109,10 @@
   function talking() {
     try { var st = window.BeeZillaVoice && window.BeeZillaVoice.state ? window.BeeZillaVoice.state() : null; return !!(st && (st.mic || st.speaking)); } catch { return false; }
   }
+  // What they asked for comes first, in full.
+  function answering() { try { return !!window.bzAnswering && window.bzAnswering(); } catch { return false; } }
   function quiet() {
-    return !document.hidden && !pressed && !dragging && Date.now() - lastAct >= STILL && !document.fullscreenElement
+    return !answering() && !document.hidden && !pressed && !dragging && Date.now() - lastAct >= STILL && !document.fullscreenElement
       && !root.classList.contains("bz-focus") && !typing() && !talking() && !windowOpen();
   }
 
@@ -195,7 +201,7 @@
     var acts = el("div", "bzask-acts");
     if (!talk) {
       acts.appendChild(fold("Say yes or no", [
-        button("Yes", "bzask-btn is-yes", function () { answer("ok"); }),
+        button(q.yes || "Yes", "bzask-btn is-yes", function () { answer("ok"); }),
         button("No", "bzask-btn", function () { answer("no"); }),
       ]));
     }
@@ -251,6 +257,8 @@
       tell("");
       setAway(null);
       if (what === "ok" && mine.kind === "talk") { mode = "told"; expand(true); return; }
+      if (r.back) { q = r.back; parts.line.textContent = q.line; mode = "told"; expand(true); announce(q.line); return; }
+      if (r.open && window.BeeZillaHive) { done(); window.BeeZillaHive.open({ view: "offers", offer: r.open }); return; }
       mode = "thanks";
       var had = parts.bar.contains(document.activeElement);
       parts.fold.remove();
@@ -403,6 +411,7 @@
   }, true);
 
   window.addEventListener("bz:talked", function () { soon(); });
+  window.addEventListener("bz:answered", function () { soon(); });
   window.addEventListener("bz:hive", function () { if (mode !== "busy") soon(); });
   window.addEventListener("bz:privacy", function () { if (locked()) clear(); else soon(); });
   // Another page came in under the header. The bar isn't part of a page, so it stays as it is.

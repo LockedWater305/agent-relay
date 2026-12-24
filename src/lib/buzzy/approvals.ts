@@ -2,7 +2,7 @@
  * What BeeZilla may do without asking first.
  *
  * Everything BeeZilla can do that reaches outside the person's own account, or that can't be taken
- * back, is in one of the categories below. Each has a risk from 1 to 10. For each one the person
+ * back, is in one of the categories below. So is looking through their work, which stays inside. Each has a risk from 1 to 10. For each one the person
  * chooses: ask me every time (what everybody starts on), do it and tell me afterwards, do it and
  * only list it, or never. Spending and money, sending things out and anything private can't be
  * given a standing yes at all.
@@ -38,6 +38,8 @@ export interface Category {
   here: boolean;
   /** False: it is asked every time, whatever is stored. */
   canBeGeneral: boolean;
+  /** True: it is asked once, and the answer is a yes ("general") or a no ("never"). Nothing in between is offered. */
+  yesOrNo?: boolean;
   /** What a standing yes is held to in a month. Honey must have a limit; a count may have one. */
   limited: "honey" | "count" | null;
 }
@@ -47,6 +49,8 @@ export const CATEGORIES: readonly Category[] = [
     does: "BeeZilla switches to a cheaper way of doing a job when the result is just as good." },
   { id: "hive_look", name: "Look in the Hive", risk: 2, here: true, canBeGeneral: true, limited: null,
     does: "BeeZilla looks in the Hive once for a kind of work, and leaves nothing behind there." },
+  { id: "look_through", name: "Look through your work", risk: 3, here: true, canBeGeneral: true, yesOrNo: true, limited: null,
+    does: "BeeZilla looks through your finished work for things you could earn honey from or get done for less, and leaves out what looks personal." },
   { id: "web_search", name: "Search the web", risk: 3, here: false, canBeGeneral: true, limited: null,
     does: "BeeZilla looks something up on the web for your work." },
   { id: "hive_take_free", name: "Take free work", risk: 4, here: true, canBeGeneral: true, limited: null,
@@ -104,7 +108,7 @@ export interface ApprovalRow {
 
 export interface Item {
   id: string; name: string; does: string; risk: number;
-  answer: Answer; canBeGeneral: boolean;
+  answer: Answer; canBeGeneral: boolean; yesOrNo: boolean;
   limit: { honey: number | null; count: number | null; usedHoney: number; usedCount: number } | null;
   here: boolean; decidedAt: string | null; lastUsedAt: string | null; paused: boolean;
 }
@@ -274,7 +278,7 @@ function itemOf(c: Category, row: ApprovalRow | null, paused: boolean, now = new
   const used = row ? usedNow(row, now) : null;
   return {
     id: c.id, name: c.name, does: c.does, risk: c.risk,
-    answer: answerOf(c, row), canBeGeneral: c.canBeGeneral,
+    answer: answerOf(c, row), canBeGeneral: c.canBeGeneral, yesOrNo: !!c.yesOrNo,
     limit: c.limited
       ? {
           honey: whole(row?.limit_honey) ? row.limit_honey : null,
@@ -322,6 +326,8 @@ export async function setApproval(sql: Sql, userId: string, category: string, bo
   const b = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
   const answer = ANSWERS.find((a) => a === b.answer);
   if (!answer) return refuse(400, "bad_request", SAYS.answer);
+  // A no to being looked through also takes away what was noticed before it (notice.ts).
+  if (c.id === "look_through" && !isStandingYes(answer)) await sql`DELETE FROM buzzy_notice_ideas WHERE user_id = ${userId}`;
   // Without a standing yes there is nothing to limit.
   if (!isStandingYes(answer)) return reply(200, { ok: true, item: await save(sql, userId, c, answer, null, null) });
   if (!c.canBeGeneral) return refuse(409, "always_ask", SAYS.always);

@@ -373,7 +373,12 @@
   if (morePanelForSee && window.MutationObserver) new MutationObserver(function () { paintSeeBoard(); }).observe(morePanelForSee, { attributes: true, attributeFilter: ["class"] });
 
   // ── The live process, from talk.html's stream readers ─────────────────
+  // Is an answer on its way? ask-bar.js waits for the end of it. A turn that never said it was over
+  // counts as over after a while, so nothing waits for it for ever.
+  var askedAt = 0;
+  window.bzAnswering = function () { return askedAt > 0 && Date.now() - askedAt < 300000; };
   window.__bzTurnStart = function () {
+    askedAt = Date.now();
     // talk.html stores the new conversation's id just before this; the board still
     // knows it was on "talk".
     var was = board ? boardKey : lastKey;
@@ -408,8 +413,9 @@
   }
   // New conversation while a turn was answering: its steps are no longer on this board,
   // so the face stops showing them as work in progress.
-  window.__bzClearRunning = function () { running = {}; paintFace(); };
+  window.__bzClearRunning = function () { askedAt = 0; running = {}; paintFace(); };
   window.__bzTurnDone = function (data) {
+    askedAt = 0;
     running = {};
     if (!data) { paintFace(); return; }
     // Bots talked to each other this turn (agentTalk.ts): an open bot panel reads its sessions
@@ -437,7 +443,7 @@
       board.flow({ kind: "output", id: id, title: o.title || "Result", url: o.url, contentType: o.contentType || "", state: "done", parent: "agent" });
     });
     paintFace();
-    try { window.dispatchEvent(new CustomEvent("bz:answered")); } catch (_) { /* old browsers */ }   // privacy-note.js
+    try { window.dispatchEvent(new CustomEvent("bz:answered")); } catch (_) { /* old browsers */ }   // privacy-note.js, ask-bar.js
   };
   // The person's edits on the board, sent with their next message (talk.html).
   window.bzBoardInstructions = function () {

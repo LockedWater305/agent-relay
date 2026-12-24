@@ -197,6 +197,17 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
   await sql`
     INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, updated_at) VALUES (${userId}, ${mode}, NULL, now())
     ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL, updated_at = now()`;
+  if (mode === "advocate") {
+    // Chosen on setup's own page for it: that is the yes to being looked out for (notice.ts), so nobody
+    // is asked twice. Chosen anywhere else it isn't, and a no they gave before stays a no.
+    try {
+      await sql`
+        INSERT INTO buzzy_approvals (user_id, category, answer)
+        SELECT user_id, 'look_through', 'general' FROM buzzy_setup
+         WHERE user_id = ${userId} AND step = 'mode' AND updated_at > now() - interval '1 day'
+        ON CONFLICT (user_id, category) DO NOTHING`;
+    } catch (e) { console.error("[buzzy] keeping setup's yes; they will be asked once:", (e as Error)?.message ?? e); }
+  }
   if (mode === "lockdown") {
     // Everything this account has up in the Hive comes down at once. The mode counts either way:
     // each step in the Hive checks it for itself, and the next look at the Hive clears up again.
@@ -1005,14 +1016,19 @@ function boardWords(state: Partial<WhiteboardState>): string[] {
   return out;
 }
 
-interface MyWork { boards: { state: WhiteboardState; title: string }[]; titles: string[]; asked: string[] }
+export interface MyWork {
+  boards: { state: WhiteboardState; title: string }[]; titles: string[]; asked: string[];
+  /** The same conversations one by one, with everything asked in each: for notice.ts. */
+  talks: { id: string; title: string; asked: string[] }[];
+}
 
 /**
- * The person's own work that may be compared: whole conversations at a time, each with its board
+ * The person's own work that may be compared (and, after their yes, looked through by notice.ts): whole conversations at a time, each with its board
  * and its papers, and only the ones leaveOut() lets through. What it answers is used in this
- * loop and forgotten: it is not stored, logged, counted or told to anyone, the person included.
+ * loop and forgotten: which ones were let through is not stored, logged, counted or told to anyone,
+ * the person included.
  */
-async function myWork(sql: Sql, userId: string): Promise<MyWork> {
+export async function myWork(sql: Sql, userId: string): Promise<MyWork> {
   interface Talk { id: string; title: string | null; summary: string | null; job_id: string | null; at: unknown }
   const recent = await sql<Talk>`
     SELECT id, title, summary, job_id, updated_at AS at FROM buzzy_sessions
@@ -1022,7 +1038,7 @@ async function myWork(sql: Sql, userId: string): Promise<MyWork> {
     LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
     WHERE w.user_id = ${userId} AND w.card_count > 0
     ORDER BY w.updated_at DESC LIMIT ${MY_BOARDS}`;
-  const work: MyWork = { boards: [], titles: [], asked: [] };
+  const work: MyWork = { boards: [], titles: [], asked: [], talks: [] };
   const talks = new Map([...onBoards, ...recent].map((t) => [t.id, t] as const));
   if (!talks.size) return work;
   const when = (t: Talk) => new Date(String(t.at)).getTime() || 0;
@@ -1079,6 +1095,9 @@ async function myWork(sql: Sql, userId: string): Promise<MyWork> {
   }
   for (const b of onBoards) if (kept.has(b.id) && states.has(b.id)) work.boards.push({ state: states.get(b.id)!, title: clip(b.title, 120) });
   for (const t of recent) if (kept.has(t.id)) work.titles.push(clip(t.title, 120));
+  for (const id of kept) {
+    work.talks.push({ id, title: clip(talks.get(id)!.title, 120), asked: messages.filter((m) => m.role === "user" && m.session_id === id).map((m) => clip(m.content, 2000)) });
+  }
   for (const m of messages) if (m.role === "user" && kept.has(m.session_id) && work.asked.length < MY_QUESTIONS) work.asked.push(clip(m.content, 2000));
   return work;
 }
@@ -1092,6 +1111,18 @@ async function talkedBeforeSetup(sql: Sql, userId: string): Promise<boolean> {
   return r[0]?.before === true;
 }
 
+/**
+ * Setup is under way and no mode has been chosen: Advocate is only the default then, not the
+ * person's choice, so a new person's work isn't looked through yet, whether they go on with setup
+ * or put it off. Who never opened setup (no row), or had a conversation before they did, is
+ * answered as before: Advocate already worked for them, and opening setup doesn't take it away.
+ */
+export async function stillChoosing(sql: Sql, userId: string, mode: ModeState): Promise<boolean> {
+  if (mode.saved) return false;
+  const waiting = await sql`SELECT 1 FROM buzzy_setup WHERE user_id = ${userId} AND finished_at IS NULL LIMIT 1`;
+  return waiting.length > 0 && !(await talkedBeforeSetup(sql, userId));
+}
+
 async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise<Reply> {
   if (mode.mode !== "advocate") {
     return reply(200, {
@@ -1102,15 +1133,8 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
       message: "BeeZilla looks for these while you are in Advocate.",
     });
   }
-  // Setup is under way and no mode has been chosen: Advocate is only the default then, not the
-  // person's choice, so a new person's work isn't looked through yet, whether they go on with setup
-  // or put it off. Who never opened setup (no row), or had a conversation before they did, is
-  // answered as before: Advocate already worked for them, and opening setup doesn't take it away.
-  if (!mode.saved) {
-    const waiting = await sql`SELECT 1 FROM buzzy_setup WHERE user_id = ${userId} AND finished_at IS NULL LIMIT 1`;
-    if (waiting.length && !(await talkedBeforeSetup(sql, userId))) {
-      return reply(200, { ok: true, mode: "advocate", active: true, opportunities: [], message: "Choose a mode in Setup first. In Advocate, BeeZilla looks here for shared work that could help with yours." });
-    }
+  if (await stillChoosing(sql, userId, mode)) {
+    return reply(200, { ok: true, mode: "advocate", active: true, opportunities: [], message: "Choose a mode in Setup first. In Advocate, BeeZilla looks here for shared work that could help with yours." });
   }
   // My side: my boards, my conversations' names and what I asked lately, sorted first. Read here,
   // used here, never stored or sent.

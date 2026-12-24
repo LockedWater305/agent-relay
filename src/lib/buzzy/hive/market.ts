@@ -12,6 +12,7 @@ import { blend, type Blended, type Terms } from "./blend";
 import { kindOf, matchSkill, type SkillKind } from "./catalogue";
 import { rankOffers, type Ranked } from "./compare";
 import { agree, callOff, takeOffer } from "./deals";
+import { keepMadeWith, myFlows } from "./madeWith";
 import { freshId, oneTimeNumber, stepUp } from "./numbers";
 import { fewerPieces, lessHoney, swapFor } from "./swap";
 import { ALIKE_MIN, AMOUNTS, DAYS, HONEY_STEPS, MAX_NEW_A_DAY, MAX_OPEN_NEEDS, MAX_OPEN_SKILLS, SIGNAL_DAYS } from "./settings";
@@ -19,7 +20,7 @@ import {
   installOf, isAmount, isDays, isHoney, isTaken, note, notLocked, paceOf, purseOf,
   type Actor, type AskRow, type HiveOptions, type OfferRow, type PostRow, type TradeRow,
 } from "./store";
-import { counterAnswer, doneLine, offerTitle, SAYS, trialHoney } from "./words";
+import { counterAnswer, doneLine, offerTitle, SAYS, skillWords, trialHoney } from "./words";
 
 export class Refusal extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly extra: Record<string, unknown> = {}) { super(message); }
@@ -265,23 +266,22 @@ export function shownBy(seller: Seller, all: readonly Seller[], o: HiveOptions):
   return blend(seller.terms, all.filter((s) => s.actor.id !== seller.actor.id).map((s) => s.terms), { crowdMin: o.crowdMin, alikeMin: o.alikeMin });
 }
 
-export async function addSkill(sql: Sql, me: Actor, body: unknown, o: HiveOptions): Promise<{ skill: PostRow; ask: AskRow | null }> {
-  const b = objectOf(body);
-  const kind = skillOf(b);
-  if (!isHoney(b.honey)) throw refuse.bad();
+const lastSkill = async (sql: Sql, me: Actor, skill: string): Promise<PostRow | undefined> => (await sql<PostRow>`
+  SELECT * FROM buzzy_hive_posts WHERE install_id = ${me.id} AND kind = 'skill' AND skill = ${skill} ORDER BY created_at DESC LIMIT 1`)[0];
+
+/** Do they take work in return? A price is needed then, because it says how much work is fair. */
+function swapsOf(b: Record<string, unknown>): boolean {
   const swaps = field(b.swaps, (v): v is boolean => typeof v === "boolean", false);
   if (swaps && b.honey === 0) throw new Refusal(400, "bad_request", SAYS.freeSwap);
-  const days = stepUp(DAYS, field(b.days, isDays, 7));
-  await roomFor(sql, me);
-  const same = await sql<PostRow>`
-    SELECT * FROM buzzy_hive_posts WHERE install_id = ${me.id} AND kind = 'skill' AND skill = ${kind.id} ORDER BY created_at DESC LIMIT 1`;
-  const before = same[0];
-  if (before && (before.state === "open" || before.state === "asking")) throw new Refusal(409, "too_many", SAYS.tooMany);
+  return swaps;
+}
+
+/** The person's own terms and what others would see of them. Said before anything is asked: terms that nobody else has would tie this person's offers together. */
+async function termsShown(sql: Sql, me: Actor, skill: string, honey: number, days: number, before: PostRow | undefined, swaps: boolean, o: HiveOptions): Promise<{ terms: Terms; shown: Extract<Blended, { ok: true }> }> {
   const terms: Terms = {
-    honey: b.honey, days, delivered: Number(before?.delivered ?? 0), starsSum: Number(before?.stars_sum ?? 0), starsCount: Number(before?.stars_count ?? 0),
+    honey, days, delivered: Number(before?.delivered ?? 0), starsSum: Number(before?.stars_sum ?? 0), starsCount: Number(before?.stars_count ?? 0),
   };
-  // Said before anything is asked: terms that nobody else has would tie this person's offers together.
-  const all = await sellersOf(sql, me.hive, kind.id), others = all.filter((s) => s.actor.id !== me.id);
+  const others = (await sellersOf(sql, me.hive, skill)).filter((s) => s.actor.id !== me.id);
   const shown = blend(terms, others.map((s) => s.terms), { crowdMin: o.crowdMin, alikeMin: o.alikeMin });
   if (!shown.ok) {
     throw shown.held === "crowd" ? new Refusal(409, "stands_out", SAYS.crowd, { prices: [] })
@@ -291,12 +291,49 @@ export async function addSkill(sql: Sql, me: Actor, body: unknown, o: HiveOption
     const self: Seller = { actor: me, skillId: null, terms: { ...terms, honey: shown.honey }, auto: true, swaps: true };
     if (!swapping([...others, self], o).some((s) => s.seller === self)) throw new Refusal(409, "stands_out", SAYS.swapCrowd, { prices: [] });
   }
+  return { terms, shown };
+}
+
+/** The words an offer would go out with, while it is still being filled in. Nothing is kept and nobody is asked. */
+export async function skillPreview(sql: Sql, me: Actor, body: unknown, o: HiveOptions): Promise<string> {
+  const b = objectOf(body);
+  const kind = skillOf(b);
+  if (!isHoney(b.honey)) throw refuse.bad();
+  const swaps = swapsOf(b);
+  const { shown } = await termsShown(sql, me, kind.id, b.honey, stepUp(DAYS, field(b.days, isDays, 7)), await lastSkill(sql, me, kind.id), swaps, o);
+  return skillWords(kind, { ...shown, swaps });
+}
+
+/** A price and a time to start the form with: what most others ask, so it doesn't stand out. */
+export async function usualTerms(sql: Sql, me: Actor, skill: string, o: HiveOptions): Promise<{ honey: number; days: number }> {
+  const others = (await sellersOf(sql, me.hive, skill)).filter((s) => s.actor.id !== me.id);
+  const steps = HONEY_STEPS.map((honey) => ({ honey, n: others.filter((s) => s.terms.honey === honey).length })).filter((s) => s.honey > 0 && s.n > 0).sort((a, b) => b.n - a.n);
+  for (const { honey } of steps) {
+    if (blend({ honey, days: 7, delivered: 0, starsSum: 0, starsCount: 0 }, others.map((s) => s.terms), { crowdMin: o.crowdMin, alikeMin: o.alikeMin }).ok) return { honey, days: 7 };
+  }
+  return { honey: 0, days: 7 };
+}
+
+export async function addSkill(sql: Sql, me: Actor, body: unknown, o: HiveOptions): Promise<{ skill: PostRow; ask: AskRow | null }> {
+  const b = objectOf(body);
+  const kind = skillOf(b);
+  if (!isHoney(b.honey)) throw refuse.bad();
+  const swaps = swapsOf(b);
+  const days = stepUp(DAYS, field(b.days, isDays, 7));
+  await roomFor(sql, me);
+  const before = await lastSkill(sql, me, kind.id);
+  if (before && (before.state === "open" || before.state === "asking")) throw new Refusal(409, "too_many", SAYS.tooMany);
+  // Looked up among their own, private ones left out, before anything is kept.
+  const flow = b.madeWith === undefined || b.madeWith === null || b.madeWith === "" ? null : b.madeWith;
+  if (flow !== null && !(await myFlows(sql, me.userId)).some((f) => f.id === flow)) throw new Refusal(400, "bad_request", SAYS.flowGone);
+  const { terms, shown } = await termsShown(sql, me, kind.id, b.honey, days, before, swaps, o);
   const post = await inFreeSlot(() => sql.query<PostRow>(
     `INSERT INTO buzzy_hive_posts (id, user_id, hive, install_id, kind, slot, skill, user_number, install_number, days, honey, delivered, stars_sum, stars_count, swap_ok, ends_at)
      SELECT $2::text, $3::text, $4::text, $1::text, 'skill', f.s, $5::text, $6::text, $7::text, $8::int, $9::int, $10::int, $11::int, $12::int, $14::boolean,
             now() + make_interval(days => $13::int) FROM ${freeSlot("skill")} AS f RETURNING *`,
     [me.id, freshId("sk"), me.userId, me.hive, kind.id, oneTimeNumber(), oneTimeNumber(), days, shown.honey, terms.delivered, terms.starsSum, terms.starsCount, SIGNAL_DAYS, swaps]));
   try {
+    if (typeof flow === "string") await keepMadeWith(sql, me.userId, post.id, flow);
     const r = orSay(await raise(sql, me, "hive_offer", { subject: `skill:${post.id}`, skill: kind.id, skillId: post.id }));
     if (r.verdict !== "go") return { skill: post, ask: r.ask };
     const up = await openPost(sql, post.id, o);

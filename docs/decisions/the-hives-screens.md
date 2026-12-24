@@ -22,6 +22,8 @@ what other people's BeeZillas need or offer, or to say yes or no to it.
 6. **BeeZilla asks one thing at a time, in a bar at the top** that moves the page down and covers nothing.
    OK only shows more; Yes is the yes. X or Esc puts it away as "1 question" beside her, and that isn't an
    answer. The other look, a bubble beside her in the strip, is one constant away (`WHERE` in `ask-bar.js`).
+   It comes on arrival and right after an answer, and never while BeeZilla is answering. What she noticed in
+   the person's own work comes the same way ([she notices, and asks](she-notices-and-asks-once.md)).
 7. **In Lockdown** the views, the bar and its buttons are gone, and the page asks the server nothing about
    the Hive. The approvals are listed as paused, and the answers are kept.
 8. **Honey here is made up,** and the window says so. No made-up people or offers are in these files: what is

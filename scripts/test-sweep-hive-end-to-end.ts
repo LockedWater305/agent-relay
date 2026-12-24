@@ -118,7 +118,7 @@ await step("the other way round: a skill is offered, somebody says yes, and the 
 });
 
 await step("work for work: the page's own calls take a swap from the form to its end", async () => {
-  const s = await D.skill({ skill: "icons", honey: 20, days: 5, swaps: true });
+  const s = await D.skill({ skill: "icons", honey: 10, days: 5, swaps: true });
   await D.answerAsk((await D.market()).asks.find((a: any) => a.skillId === s.skill.id).id, "yes");
   const n = await D.need({ skill: "slides", amount: 2, days: 7, pay: "swap", give: "icons" });
   assert.deepEqual([n.ok, n.need.pay, n.need.give.name], [true, "swap", "icons"], n.error);
@@ -129,7 +129,7 @@ await step("work for work: the page's own calls take a swap from the form to its
   const less = o.counter.choices[0];
   assert.equal((await D.askForLess(o.id, less.value)).offer.counter.asked.words, less.words);
   const m = await until("their answer", (x) => ["yes", "no"].includes(x.offers.find((f: any) => f.id === o.id).counter.state) && x);
-  const said = m.offers.find((f: any) => f.id === o.id), t = said.counter.state === "yes" ? m.trades.find((x: any) => x.swap && x.swap.make.title === less.words) : (await D.answerOffer(o.id, "yes")).trade;
+  const said = m.offers.find((f: any) => f.id === o.id), t = said.counter.state === "yes" ? m.trades.find((x: any) => !x.selling && x.swap && x.swap.make.title === less.words) : (await D.answerOffer(o.id, "yes")).trade;
   assert.equal(t.swap.make.title, said.counter.state === "yes" ? less.words : o.swap.title);
   await until("both agreed", (x) => x.trades.find((k: any) => k.id === t.id && k.state === "making" && k.canStop));
   const honey = (await D.market()).honey;
@@ -143,8 +143,8 @@ await step("work for work: the page's own calls take a swap from the form to its
 
 await step("every kind is listed with its risk, safest first, and an approval can be taken back", async () => {
   const items = (await D.approvals()).items;
-  assert.equal(items.length, 17);
-  assert.deepEqual([items[0].risk, items[16].risk], [1, 10]);
+  assert.equal(items.length, 18);
+  assert.deepEqual([items[0].risk, items[17].risk], [1, 10]);
   assert.equal((await D.setApproval("hive_buy", { answer: "ask" })).item.answer, "ask");
   assert.equal((await D.setApproval("send_file", { answer: "general" })).code, "always_ask");
 });

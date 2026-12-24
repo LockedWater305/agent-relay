@@ -10,7 +10,8 @@
  * is asked of the server, and the window says so in one line (agents.js hiveSays).
  *
  *   BeeZillaHive.addView(id, { label, order, build(box, tools), paint(box, market, tools) })
- *   BeeZillaHive.open({ view, offerId })     opens the window there
+ *   BeeZillaHive.open({ view, offerId, offer })   opens the window there; offer: the form for something the
+ *                                                 person makes, filled in with { skill, honey, days }
  */
 (function () {
   "use strict";
