@@ -37,7 +37,10 @@ app.
    can hear and speak in the same request shapes (OpenRouter for now), and is off otherwise, with the
    reason shown before the microphone opens (`voiceAccount.ts`). Asked before every request, so it
    counts in the middle of a spoken conversation.
-8. **Lockdown that did not save says so.** The setting says it is on in this browser only so far, and
+8. **Nothing from other sites on the board.** A picture, sound, video or 3D model kept at another site's
+   address isn't loaded; a quiet placeholder names the site, and the address stays saved
+   (`public/buzzy/outside-media.js`).
+9. **Lockdown that did not save says so.** The setting says it is on in this browser only so far, and
    `privacy.js` keeps trying, on the next pages too, until the account has it or something else is
    chosen. It is kept with the account's id, so on a shared computer it is never saved for the next
    person.
@@ -56,8 +59,6 @@ app.
 - **An open page on another device may lag.** The server asks for the mode every time, but a page learns it
   when it loads. Until it is loaded again, such a page may still use the browser's speech service or
   count its page views.
-- **A picture dropped onto the board from another site** may still be loaded from that site by the browser.
-  That is separate work.
 - **Scheduled jobs still run,** as Lockdown turns: no web, no makers, one AI.
 - **People on the same team** still see a project already shared with them.
 - **The app and the website keep separate modes.** On the website, what a person makes is already in their
