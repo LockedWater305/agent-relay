@@ -29,6 +29,7 @@
       "preload.cjs",
       "connect.mjs",
       "links.mjs",
+      "secret-lock.mjs",
       "paths.mjs",
       "logger.mjs",
       "window-rules.mjs"

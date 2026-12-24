@@ -116,7 +116,7 @@ Watch: on Windows, Resource Monitor › Network › **TCP Connections**, tick ev
 Known and allowed: `github.com` and its download servers a few seconds after each start (the update check);
 with a connected account
 `beezilla.net`, for its pass and for what comes down. Outside Lockdown the window also asks
-`redirector.gvt1.com`, once, for the spelling dictionary (Chromium's own). Anything else is a finding: note the address and the time.
+`redirector.gvt1.com`, once, on the second start, for the spelling dictionary (Chromium's own). Anything else is a finding: note the address and the time.
 
 ## F. The practice Hive
 

@@ -18,6 +18,7 @@ import { RuntimeSupervisor } from "./supervisor.mjs";
 import { ROOT } from "./paths.mjs";
 import { installLogging, logLine, logPaths, withoutTheirWords } from "./logger.mjs";
 import { whereLinkOpens } from "./links.mjs";
+import { secretLock } from "./secret-lock.mjs";
 import { offersSettings, spellingAllowed } from "./window-rules.mjs";
 import { browserSignIn, cloudBaseUrl, connectAccount, DEFAULT_CLOUD_URL } from "./connect.mjs";
 
@@ -57,6 +58,14 @@ const supervisor = new RuntimeSupervisor({
  * disk was current.
  */
 app.commandLine.appendSwitch("disable-http-cache");
+
+/**
+ * Chromium fetches a spelling dictionary from Google while the app starts, before any page or
+ * setting can stop it. So the last start leaves a note when the mode allows it (window-rules.mjs),
+ * and without the note Google's address leads nowhere: never on a first start, never in Lockdown.
+ */
+const spellingNote = () => join(supervisor.dataDir, "spelling-ok");
+if (!existsSync(spellingNote())) app.commandLine.appendSwitch("host-resolver-rules", "MAP *.gvt1.com ~NOTFOUND");
 
 // Silence is the worst failure mode in a packaged app. The logger installs the
 // process handlers (uncaught exception → dialog naming the log file); here we
@@ -121,10 +130,7 @@ function registerSettingsIpc() {
     const handlers = createSettingsHandlers({
       dataDir: () => supervisor.dataDir,
       supervisor,
-      cipher: {
-        encrypt: (s) => safeStorage.encryptString(s),
-        decrypt: (b) => safeStorage.decryptString(Buffer.from(b)),
-      },
+      cipher: secretLock({ safeStorage, dataDir: () => supervisor.dataDir }),
       beforeRestart: applyIdentityToEnv,
     });
 
@@ -625,22 +631,22 @@ async function createWindow() {
     callback({ requestHeaders: details.requestHeaders });
   });
 
-  // The dictionary is fetched as soon as a language is set, whether or not the checker is on, so
-  // there is no language until the mode is known. Asked again on every page and every change of it.
-  // (A Mac checks spelling itself and fetches nothing: there the list has no effect.)
+  // Asked again on every page and every change of the mode.
   const spelling = (on) => {
-    const known = ses.availableSpellCheckerLanguages;
-    const mine = [app.getLocale(), app.getLocale().split("-")[0], "en-US"].find((l) => known.includes(l));
-    ses.setSpellCheckerLanguages(on && mine ? [mine] : []);
     ses.setSpellCheckerEnabled(on);
+    try {
+      if (on) writeFileSync(spellingNote(), "The spelling dictionary may be fetched.\n");
+      else rmSync(spellingNote(), { force: true });
+    } catch (err) {
+      console.warn("[desktop] spelling note:", err?.message ?? err);
+    }
   };
-  spelling(false);
   const followMode = async () => {
     let privacy = null;
     try {
       const r = await fetch(`${base}/api/buzzy/privacy`, { headers: { Authorization: `Bearer ${supervisor.token}` } });
       if (r.ok) privacy = await r.json();
-    } catch { /* the engine is restarting: stays off until the next page */ }
+    } catch { return; /* the engine is restarting: the next page asks again */ }
     spelling(spellingAllowed({ url: mainWindow?.webContents.getURL() ?? "", privacy }));
   };
   ses.webRequest.onCompleted({ urls: [`${base}/api/buzzy/privacy*`] }, ({ method }) => { if (method !== "GET") void followMode(); });
