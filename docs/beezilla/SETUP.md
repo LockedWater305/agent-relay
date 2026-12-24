@@ -37,6 +37,14 @@ finished nor put off, no mode chosen, no conversation yet. A Talk address that a
 (`?job=`, `?agent=`) is left alone, and so is the page shell's own fetch. Unset, the default, nobody is
 sent anywhere.
 
+## The website and the app on a computer
+
+One code serves both (`BZ_RUNTIME=local` is the app): the steps, the mode in Settings and the shapes are the
+same files. What differs is said on the page: in the app there is no one to share with, so Open and a
+board's Share say why; Lockdown says that nothing goes up to the cloud account; talking counts toward the
+AI use. The first-visit setting works in the app too, which knows its owner without a cookie. The app gets
+all of it when its release line takes this code in (`docs/parity/functions.json`, `setup.flow`).
+
 ## What isn't there yet
 
 Nothing reads the background amount. When something does, `test-sweep-setup-steps.ts` has to change with
