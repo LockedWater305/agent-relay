@@ -56,6 +56,8 @@ export async function raise(sql: Sql, me: Actor, category: string, s: Subject): 
   const d = await decide(sql, me.userId, category, { honey });
   if (d.verdict === "no" || d.verdict === "paused") return { verdict: d.verdict, ask: null, undo: nothing, tell: nothing };
   const covered = d.verdict !== "ask";
+  const undo = async () => { await giveBack(sql, me.userId, category, { honey, month: d.month }); };
+  const id = freshId("ak");
   const rows = await sql.query<AskRow>(
     `INSERT INTO buzzy_hive_asks (id, user_id, hive, install_id, category, subject, honey, skill, need_id, skill_id, offer_id, trade_id,
             state, decided_by, decided_at)
@@ -68,10 +70,13 @@ export async function raise(sql: Sql, me: Actor, category: string, s: Subject): 
         AND ($11::text IS NULL OR EXISTS (SELECT 1 FROM buzzy_hive_offers f WHERE f.id = $11::text AND f.state = 'waiting'))
         AND ($12::text IS NULL OR EXISTS (SELECT 1 FROM buzzy_hive_trades t WHERE t.id = $12::text AND t.state = 'agreeing'))
      ON CONFLICT DO NOTHING RETURNING *`,
-    [freshId("ak"), me.userId, me.hive, me.id, category, s.subject, honey, s.skill, s.needId ?? null, s.skillId ?? null,
-      s.offerId ?? null, s.tradeId ?? null, covered ? "yes" : "waiting", covered ? "approval" : null]);
+    [id, me.userId, me.hive, me.id, category, s.subject, honey, s.skill, s.needId ?? null, s.skillId ?? null,
+      s.offerId ?? null, s.tradeId ?? null, covered ? "yes" : "waiting", covered ? "approval" : null]).catch(async (e) => {
+    // Broken off, so nothing is done now. It must not use up the month either, or leave a yes behind.
+    if (covered) { await sql`DELETE FROM buzzy_hive_asks WHERE id = ${id}`; await undo(); }
+    throw e;
+  });
   if (!covered) return { verdict: "ask", ask: rows[0] ?? null, undo: nothing, tell: nothing };
-  const undo = async () => { await giveBack(sql, me.userId, category, { honey, month: d.month }); };
   if (!rows.length) { await undo(); return { verdict: "paused", ask: null, undo: nothing, tell: nothing }; }
   const tell = d.tell ? () => note(sql, me, doneLine(category, kindOf(s.skill), honey)) : nothing;
   return { verdict: "go", ask: null, undo, tell };
@@ -347,7 +352,12 @@ export async function suggest(sql: Sql, me: Actor, need: PostRow, o: HiveOptions
     const r = await raise(sql, me, takeCategory(honey), { subject: `take:${need.id}`, skill: need.skill, honey, needId: need.id, offerId: best.id });
     if (r.verdict === "no") { may[honey > 0 ? "paid" : "free"] = false; continue; }
     if (r.verdict !== "go") return;
-    if (await buy(sql, me, best.id, o)) await r.tell(); else await r.undo();
+    const bought = await buy(sql, me, best.id, o).catch(async (e) => {
+      // Broken off: it only counts when the trade is there after all.
+      if (!(await sql`SELECT 1 FROM buzzy_hive_trades WHERE offer_id = ${best.id}`).length) await r.undo();
+      throw e;
+    });
+    if (bought) await r.tell(); else await r.undo();
     return;
   }
 }

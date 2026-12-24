@@ -66,6 +66,10 @@ async function pickUp(sql: Sql, hive: string, o: HiveOptions): Promise<void> {
   // What a one-time look found is there for a day.
   await sql`UPDATE buzzy_hive_offers SET state = 'gone', updated_at = now()
     WHERE hive = ${hive} AND need_id IS NULL AND state = 'waiting' AND created_at < now() - interval '1 day'`;
+  // An offer for a need that is over can't be taken. While its trade can still be called off, the need may open again.
+  await sql`UPDATE buzzy_hive_offers f SET state = 'gone', updated_at = now()
+    WHERE f.hive = ${hive} AND f.state = 'waiting' AND EXISTS (SELECT 1 FROM buzzy_hive_posts p WHERE p.id = f.need_id AND p.state NOT IN ('asking', 'open'))
+      AND NOT EXISTS (SELECT 1 FROM buzzy_hive_trades t WHERE t.need_id = f.need_id AND t.state = 'agreeing')`;
   const posts = await sql<PostRow & { said: string | null }>`
     SELECT p.*, (SELECT a.state FROM buzzy_hive_asks a WHERE (a.need_id = p.id OR a.skill_id = p.id) AND a.category IN ('hive_seek', 'hive_offer') ORDER BY a.created_at DESC LIMIT 1) AS said
       FROM buzzy_hive_posts p WHERE p.hive = ${hive} AND p.state = 'asking' AND p.updated_at < now() - make_interval(secs => ${BROKEN_OFF})
