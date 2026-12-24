@@ -136,6 +136,14 @@ and an installed Playwright browser — `npm ci` downloads neither. Wire it as a
 a CI job installs the browser; until then it runs by hand against a build, which is how the
 evidence in #210 was produced.
 
+**The whole journey runs after the Hive probe.** `posttest:agent-hive` is
+`scripts/probe-whole-journey.mjs`: one new account from setup through a finished trade, earning,
+approvals, Lockdown in the middle of a trade, sharing a board, the question bar and deleting a
+conversation, plus the trade on a phone and with the keyboard alone (about two minutes on a quiet
+machine). It uses the server that `test:agent-hive` was given. npm passes no arguments to a `post`
+script, so it takes the address from the newest sign-in mail in `BZ_MAIL_LOG`. By hand:
+`node scripts/probe-whole-journey.mjs <origin> [main|phone|keyboard]`; its header lists the settings.
+
 ## 9. Pushing to the fork
 
 `git push origin <branch>` is refused ("refusing to allow an OAuth App to create or update
