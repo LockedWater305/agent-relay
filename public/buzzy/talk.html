@@ -7108,7 +7108,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           // the boot path write the same param the same way.
           bzJobUrl();
           updateChrome();
-          restoreTranscript();
+          restoring = restoreTranscript();
           showRecentWork();
           return true;
         },
@@ -8066,6 +8066,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // 0×0 behind the Recipes list (#568). The board is opened through its own hook
     // (window.bzOpenBoard) instead of by clicking a button, so the state voice-stage
     // keeps (folded / wanted) stays its own.
+    var restoring = null;   // a conversation being read back, which would otherwise land on top of what is shown since (raise)
     function showConversation() {
       var box = document.getElementById("chatMessages");
       if (!box || !box.children.length) return;
@@ -8099,7 +8100,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         showConversation();
       } else if (chatState.jobId || chatState.sessionId || chatState.jobContext || chatState.expert) {
         setBackVisible(true);
-        restoreTranscript();
+        restoring = restoreTranscript();
       } else {
         setBackVisible(false);
       }
@@ -8130,9 +8131,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       };
     }
 
-    let restoring = null;   // the conversation being read back, which would otherwise land on top of what is shown since
-    function restoreTranscript() { return (restoring = readTranscriptBack()); }
-    async function readTranscriptBack() {
+    async function restoreTranscript() {
       const askedSession = chatState.jobId ? null : chatState.sessionId;
       // CR-85: the card on screen belongs to the previous conversation until
       // this job's row says otherwise (the job GET below repaints it).
