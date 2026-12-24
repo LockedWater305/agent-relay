@@ -147,6 +147,26 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 .wb-dock .talk-bar { --bz-tip: 14px; --bz-fill: #121418; }
 @media (max-width: 640px) { .talk-bar, .wb-dock .talk-bar { --bz-tip: 10px; } }
 .talk-drop-hint { clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important; }
+/* The Talk button and the box beside it belong together: the box is where BeeZilla says how the talk
+   stands ("Paused. Press Continue when you're ready."). So they fold into each other
+   (docs/BEEZILLA-SCREEN-RULES.md): the button's point sits in a dent in the box, and the pair's two ends
+   point outward. The dent is as tall as the button, which stays one line tall at the top of a box that has
+   grown. The box starts further left by --tb-in and its words by as much less, so nothing you read moves.
+   shapes.js draws the box's outline along whatever clip it has. */
+.talk-bar { --tb-line: 4px; --tb-dent: 14px; --tb-dent-y: calc(var(--tb-h) / 2); --tb-dent-h: var(--tb-h); --tb-in: calc(var(--tb-gap, 0px) + var(--tb-dent) - var(--tb-line)); }
+.talk-bar > .talk-btn + .talk-field {
+  margin-inline-start: calc(var(--tb-in) * -1);
+  clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%,
+    0 var(--tb-dent-h), var(--tb-dent) calc(var(--tb-dent-h) - var(--tb-dent-y)), var(--tb-dent) var(--tb-dent-y)) !important;
+}
+.talk-bar > .talk-btn + .talk-field > #chatInput { margin-inline-start: var(--tb-in); }
+/* While you talk, or have paused, the hint is news and not an example: light enough to read (over 7:1). */
+.talk-bar > .talk-btn:is(.on, .paused) + .talk-field > #chatInput::placeholder { color: #B4B4B4; }
+/* On a phone the button is a regular hexagon standing on its point, 2.9rem each way (above): the dent is the
+   half of it that faces the box, 3px away from it all the way round. */
+@media (max-width: 640px) {
+  .talk-bar { --tb-line: 3px; --tb-dent: calc(1.2557rem - var(--tb-line)); --tb-dent-y: calc(.725rem - .577 * var(--tb-line)); --tb-dent-h: 2.9rem; --tb-in: calc(var(--tb-gap, 0px) + 1.45rem - 2 * var(--tb-line)); }
+}
 /* The drawn line replaces the border. A field the browser fills in by itself (a saved email or password)
    loses every background image, the line with it: there the border comes back above and below. */
 [data-bz-lined]:not(:autofill) { border-color: transparent !important; }
@@ -163,6 +183,8 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
    (and drop-downs) stay plain boxes with their border and a system-colour focus ring. */
 @media (forced-colors: active) {
   :where(.bz-search, .talk-field, [data-bz-shaped-field], select) { clip-path: none !important; }
+  .talk-bar { --tb-in: 0px; }
+  .talk-bar > .talk-btn + .talk-field { clip-path: none !important; }
   :where(.bz-search:focus-within, .talk-field:focus-within, [data-bz-shaped-field]:focus-within, select:focus) { outline: 2px solid Highlight !important; outline-offset: 1px; }
 }
 /* A regular hexagon is as wide as the box is tall times sqrt(3)/2 (owner, 2026-12-08: "some of your
