@@ -168,7 +168,10 @@
   // Best first is the server's order; her pick is always among the ones that show.
   function offersOf(i, open) {
     var got = i.offerIds.map(function (id) { return open.filter(function (o) { return o.id === id; })[0]; }).filter(Boolean);
-    return got.filter(function (o) { return o.id === i.pick; }).concat(got.filter(function (o) { return o.id !== i.pick; }));
+    got = got.filter(function (o) { return o.id === i.pick; }).concat(got.filter(function (o) { return o.id !== i.pick; }));
+    // Free and paid stand side by side: beside the first, the best one of the other sort, when there is one.
+    var other = got.filter(function (o) { return o.free !== got[0].free; })[0];
+    return other ? [got[0], other].concat(got.filter(function (o) { return o !== got[0] && o !== other; })) : got;
   }
 
   // ── what waits for a yes ─────────────────────────────────────────────────
@@ -407,6 +410,8 @@
       if (m.held) put(has, document.createTextNode(", and "), T.words("b", "bzx-honey", "\u25c8 " + m.held.toLocaleString()), document.createTextNode(" set aside"));
       line.push(has);
     }
+    // The first time there is nothing to show but the two buttons, so say what they lead to.
+    if (!m.needs.length && !m.skills.length && !open.length && !m.asks.length) line.push(T.words("p", "bzo-start", "Say what you need, and offers come in here, free ones and ones for honey side by side."));
     fill(parts.line, line);
 
     var lead = T.el("div", "bzo-list"), wait = T.el("div", "bzo-list");

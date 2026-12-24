@@ -152,3 +152,4 @@
 #bzHive .bzt-why > .bzt-pick { padding: 6px 10px; }
 @media (pointer: coarse), (max-width: 700px) { #bzHive .bzt-pick { min-height: 44px; } }
 @media (forced-colors: active) { #bzHive .bzt-steps > .is-now { outline: 2px solid Highlight; outline-offset: -4px; } }
+#bzHive .bzo-start { margin-top: 10px; font-size: 15px; line-height: 1.5; color: #f2f2f2; }
