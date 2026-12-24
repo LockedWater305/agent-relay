@@ -262,7 +262,7 @@ try {
   for (const f of readdirSync(server, { recursive: true }).map(String).filter((f) => /\.m?js$/.test(f))) {
     const text = readFileSync(join(server, f), "utf8");
     const from = nodeModule.createRequire(join(server, f));
-    for (const m of text.matchAll(/^(?:import|export)\s[^"'\n;]*?from\s*["']([^"'.\/][^"']*)["']|^import\s*["']([^"'.\/][^"']*)["']|\bimport\(["']([^"'.\/][^"']*)["']\)/gm)) {
+    for (const m of text.matchAll(/^(?:import|export)\s[^"'\n;]*?from\s*["']([^"'./][^"']*)["']|^import\s*["']([^"'./][^"']*)["']|\bimport\(["']([^"'./][^"']*)["']\)/gm)) {
       const name = m[1] ?? m[2] ?? m[3];
       if (nodeModule.isBuiltin(name) || name.startsWith("#")) continue;
       try { from.resolve(name); } catch (err) { if (err.code === "MODULE_NOT_FOUND") missing.add(`${name} (${f})`); }

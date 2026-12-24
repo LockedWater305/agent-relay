@@ -133,6 +133,7 @@ function registerSettingsIpc() {
         return { ok: true, data: await fn(payload) };
       } catch (err) {
         // The page shows this text, so it must be a sentence a user can act on.
+        console.warn("[desktop] settings:", err instanceof Error ? err.message : err);
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
     };
@@ -624,15 +625,23 @@ async function createWindow() {
     callback({ requestHeaders: details.requestHeaders });
   });
 
-  // Off until the mode is known, then again on every page and every change of the mode.
-  ses.setSpellCheckerEnabled(false);
+  // The dictionary is fetched as soon as a language is set, whether or not the checker is on, so
+  // there is no language until the mode is known. Asked again on every page and every change of it.
+  // (A Mac checks spelling itself and fetches nothing: there the list has no effect.)
+  const spelling = (on) => {
+    const known = ses.availableSpellCheckerLanguages;
+    const mine = [app.getLocale(), app.getLocale().split("-")[0], "en-US"].find((l) => known.includes(l));
+    ses.setSpellCheckerLanguages(on && mine ? [mine] : []);
+    ses.setSpellCheckerEnabled(on);
+  };
+  spelling(false);
   const followMode = async () => {
     let privacy = null;
     try {
       const r = await fetch(`${base}/api/buzzy/privacy`, { headers: { Authorization: `Bearer ${supervisor.token}` } });
       if (r.ok) privacy = await r.json();
     } catch { /* the engine is restarting: stays off until the next page */ }
-    ses.setSpellCheckerEnabled(spellingAllowed({ url: mainWindow?.webContents.getURL() ?? "", privacy }));
+    spelling(spellingAllowed({ url: mainWindow?.webContents.getURL() ?? "", privacy }));
   };
   ses.webRequest.onCompleted({ urls: [`${base}/api/buzzy/privacy*`] }, ({ method }) => { if (method !== "GET") void followMode(); });
 
