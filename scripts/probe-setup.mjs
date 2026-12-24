@@ -127,6 +127,7 @@ try {
       check(`${on} each one's name or number fits in it`, m.row.every((b) => b.fits), m.row.filter((b) => !b.fits).map((b) => b.label));
       check(`${on} each point sits in the next one's dent, on one line, at one height`, m.row.every((b, n) => !n || (b.l < m.row[n - 1].r && b.l > m.row[n - 1].r - b.tip && Math.abs(b.t - m.row[0].t) < 1 && Math.abs(b.h - m.row[0].h) < 1)), m.row.map((b) => [b.l, b.r]));
       check(`${on} square corners, cut to the fold shape`, m.row.every((b) => b.radius === "0px" && /^polygon/.test(b.clip)), m.row[0]);
+      check(`${on} both outside ends of the row point outward, like a button on its own`, /, 0(px|%)? 50%\)$/.test(m.row[0].clip) && m.row.every((b, n) => b.clip.includes("100% 50%") && (!n || !/, 0(px|%)? 50%\)$/.test(b.clip))), [m.row[0].clip, m.row[7].clip]);
       check(`${on} the step you're on is the widest, shows its name and is the current one`, m.row[i].name && m.row.every((b, n) => n === i ? b.here === "step" : b.here === null && b.w < m.row[i].w), m.row.map((b) => [Math.round(b.w), b.here]));
       check(`${on} what is still to come shows less than what is done`, w !== 1280 || i === 0 || i === 7 || m.row[i + 1].w < m.row[i - 1].w, m.row.map((b) => Math.round(b.w)));
       check(`${on} every button and field is 36px high or more`, !m.small.length, m.small);

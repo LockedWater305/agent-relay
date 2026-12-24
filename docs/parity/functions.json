@@ -1139,6 +1139,35 @@
         "evidence": [],
         "note": "not merged into feat/local-runtime yet; the Connect window can open the website's /buzzy/cloud?code=… link."
       }
+    },
+    {
+      "id": "setup.flow",
+      "name": "Setting up BeeZilla in eight steps, the mode as one setting, and Share on each board",
+      "owner": "buzzy",
+      "state": "web-only",
+      "note": "Made for both (BZ_RUNTIME decides the few sentences that differ). The desktop line gets it with its next merge of main; flip this entry to 'both' in that merge. docs/beezilla/SETUP.md.",
+      "web": {
+        "evidence": [
+          "src/lib/buzzy/setup.ts",
+          "src/lib/buzzy/setupSteps.ts",
+          "src/lib/buzzy/boardShare.ts",
+          "public/buzzy/mode-setting.js"
+        ],
+        "pages": [
+          "setup"
+        ],
+        "routes": [
+          "/api/buzzy/setup"
+        ],
+        "migrations": [
+          "0110_buzzy_setup.sql",
+          "0111_buzzy_board_sharing.sql"
+        ]
+      },
+      "desktop": {
+        "evidence": [],
+        "note": "not merged into feat/local-runtime yet."
+      }
     }
   ],
   "open": [

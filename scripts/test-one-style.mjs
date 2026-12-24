@@ -115,10 +115,12 @@ for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter
 // replace the shared shape, for a .fold's own items and nothing else, with straight-cut points and dents.
 {
   const clips = [...stripped(read('public/buzzy/fold.css')).matchAll(/([^{}]+)\{[^{}]*clip-path\s*:\s*([^;{}]*)!important/gi)];
-  assert.equal(clips.length, 3, 'fold.css shapes the first control, the ones between and the last');
+  assert.equal(clips.length, 2, 'fold.css shapes the first control, and all the others alike');
   for (const [, sel, shape] of clips) {
     assert.match(sel.trim(), /^\.fold > \.fold-item(:first-child|:last-child)?$/, `fold.css shapes only a fold's own controls: ${sel.trim()}`);
     assert.match(shape.trim(), /^polygon\(/, 'a fold is cut straight');
+    assert.match(shape, /, 100% 50%,/, 'each control ends in a point, the last one of the row too');
+    assert.equal(/, 0 50%\)/.test(shape), /:first-child/.test(sel), 'the row starts in a point as well: its outside ends point outward');
   }
 }
 // Square corners everywhere (owner, 2026-12-16: "Make sure nothing has rounded edges in the whole UI
