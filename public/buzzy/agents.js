@@ -831,6 +831,8 @@
       var got = res.body.messages, was = S.hive.error;
       S.hive.error = "";
       S.hive.locked = !!res.body.locked;
+      // Lockdown came on somewhere else: the rest of this page should say so too.
+      if (S.hive.locked && window.BeeZillaMode && window.BeeZillaMode.lookAgain && window.BeeZillaMode.get() !== "lockdown") window.BeeZillaMode.lookAgain();
       if (hiveLocked()) { forgetHive(); paintHive(); return; }
       S.hive.loaded = true;
       S.hive.messages = (fresh ? got : S.hive.messages.concat(got)).slice(-HIVE_SHOWN);
