@@ -16,7 +16,7 @@ BeeZilla account you can sign in to. Voice and answers use that key or account, 
 Once, on both: install Git and Node 22.12 or newer, then in a terminal:
 
 ```
-git clone -b feat/beezilla-desktop-all https://github.com/GumbyEnder/agent-relay.git beezilla-test
+git clone -b feat/beezilla-desktop-all https://github.com/LockedWater305/agent-relay.git beezilla-test
 cd beezilla-test
 npm ci
 npm run build
