@@ -37,9 +37,9 @@ const each = (step, list, want) => list.forEach((t) => say(step, t, want));
 const none = { kind: "none" }, doubt = { kind: "none", why: "doubt" };
 
 // Finding your way, on any step.
-each("what", ["Next.", "next please", "Okay, next.", "Go on", "Let's go.", "Let's continue", "um, next step", "I'm ready", "Can we move on?", "What's next?", "Carry on, please"], { kind: "next" });
+each("what", ["Next.", "next please", "Okay, next.", "Go on", "Let's go.", "Let's continue", "um, next step", "I'm ready", "Can we move on?", "What's next?", "Carry on, please", "Skip this.", "Skip this step, please", "I'm finished"], { kind: "next" });
 each("privacy", ["Go back.", "back", "Can you go back, please?", "the previous step", "Could we go back a step"], { kind: "back" });
-each("ai", ["Skip this.", "later", "I'll do it later", "Can I choose later?", "Skip this step, please", "not right now"], { kind: "later" });
+each("ai", ["later", "I'll do it later", "Can I choose later?", "maybe later", "I'll come back later"], { kind: "later" });
 each("control", ["Say that again.", "repeat that please", "Can you say that again?", "Sorry?", "What was that?", "What?", "one more time", "I didn't catch that"], { kind: "repeat" });
 each("mode", ["Stop.", "stop talking", "Okay, stop", "Turn off the microphone", "that's enough", "Please be quiet"], { kind: "stop" });
 say("what", "Go to step six", { kind: "goto", id: "ai" });
@@ -54,7 +54,7 @@ say("what", "skip the privacy part", none);
 // Yes and no. "Okay" is a yes that goes on, never one that saves.
 each("mode", ["Yes.", "yeah", "Yes, please.", "yep", "That's right", "Yes, use it", "use that one", "Yes, that's it.", "Go ahead", "Sure"], { kind: "yes" });
 each("mode", ["Okay.", "got it", "Alright", "fine"], { kind: "yes", soft: true });
-each("mode", ["No.", "no thanks", "Not that one.", "No, not that one", "don't", "never mind", "I don't want that one", "not now", "cancel"], { kind: "no" });
+each("mode", ["No.", "no thanks", "Not that one.", "No, not that one", "don't", "never mind", "I don't want that one", "not now", "not right now", "cancel"], { kind: "no" });
 say("mode", "Yes, next.", { kind: "next", yes: true });
 each("mode", ["Yeah, no.", "yes, I don't think so", "yes and no"], none);
 
