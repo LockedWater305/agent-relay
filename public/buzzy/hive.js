@@ -157,7 +157,7 @@
       box.setAttribute("aria-labelledby", "bzxTab-" + id);
     });
     bar.addEventListener("keydown", function (e) {
-      var tabs = Array.prototype.slice.call(bar.children), i = tabs.indexOf(document.activeElement);
+      var tabs = Array.prototype.slice.call(this.children), i = tabs.indexOf(document.activeElement);
       var to = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : -9;
       if (i < 0 || to === -9) return;
       e.preventDefault();
