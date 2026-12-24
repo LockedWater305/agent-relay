@@ -170,6 +170,15 @@ try {
     if (!net) fail(`${vp.w}x${vp.h} talk: page is not the viewport width`);
     if (rest.hits.length) fail(`${vp.w}x${vp.h} talk at rest: ${rest.hits.map((h) => `"${h.text}" left=${h.left} overlap=${h.overlapX}`).join(", ")}`);
     else console.log(`  ok   0 text boxes under the handle at rest`);
+    // It is the only way to the agents and the Hive on a phone: BeeZilla's face shows at its top, and
+    // it can be pressed there and all the way down (icon buttons are cut to hexagons, this one isn't).
+    const face = await page.evaluate(() => {
+      const tab = document.getElementById("bzAgentsTab"), i = tab.querySelector("img").getBoundingClientRect(), r = tab.getBoundingClientRect();
+      const hit = (y) => tab.contains(document.elementFromPoint(r.left + r.width / 2, y));
+      return { face: hit(i.top + i.height / 2), middle: hit(r.top + r.height / 2), low: hit(r.bottom - r.height / 5) };
+    });
+    if (!face.face || !face.middle || !face.low) fail(`${vp.w}x${vp.h} talk: the handle is cut off: ${JSON.stringify(face)}`);
+    else console.log("  ok   the handle shows BeeZilla's face and can be pressed there and all the way down");
     // The handle is fixed over long content: three scroll positions, same rule.
     for (const y of [320, 900, 1800]) {
       await page.evaluate((top) => window.scrollTo(0, top), y);

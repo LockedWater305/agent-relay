@@ -19,8 +19,9 @@ import { join } from "node:path";
 import { setApproval } from "../src/lib/buzzy/approvals";
 import { hiveRoute } from "../src/lib/buzzy/hive/route";
 import { HIVE_REAL_TRADING, hiveOf } from "../src/lib/buzzy/hive/settings";
-import type { HiveOptions } from "../src/lib/buzzy/hive/store";
+import { myInstall, type HiveOptions } from "../src/lib/buzzy/hive/store";
 import type { AskView, Market, NeedView, OfferView, SkillView, TradeView } from "../src/lib/buzzy/hive/types";
+import { marketView } from "../src/lib/buzzy/hive/views";
 import { setMode } from "../src/lib/buzzy/openBoards";
 import { deleteAccountData } from "../src/lib/buzzy/portability";
 import type { Sql } from "../src/lib/db";
@@ -152,6 +153,9 @@ await ok("a paid offer that wasn't suggested can be taken too: honey is set asid
   assert.deepEqual([r.offer.state, trade.side, trade.state, trade.turn, trade.honey], ["yes", "buying", "agreeing", "them", paid.honey]);
   assert.notEqual(trade.who, paid.who, "the trade goes by the offer's number");
   assert.equal(r.honey, 100, "honey left before the maker agreed");
+  const meanwhile = await marketView(sql, await myInstall(sql, ada.id), {});
+  assert.equal(meanwhile.trades[0]!.state, "agreeing");
+  assert.ok(!meanwhile.offers.some((f) => f.needId === need.id && f.state === "waiting"), "offers that can't be taken while the maker thinks are still shown with a yes");
   assert.equal((await ada.market()).asks.length, 0, "the question about the other offer still stands");
   await ada.until("set aside", (x) => x.held === paid.honey && x.honey === 100 - paid.honey);
   await everyDrop(hiveOf(ada.id));
@@ -163,6 +167,7 @@ await ok("a paid offer that wasn't suggested can be taken too: honey is set asid
   await everyDrop(hiveOf(ada.id));
   const lines = (await ada.call("GET", "honey")).body.lines as any[];
   assert.deepEqual(lines.map((l) => [l.delta, l.after]), [[-paid.honey, 100 - paid.honey], [100, 100]]);
+  assert.deepEqual(lines.map((l) => l.why), ["Paid for a trade", "To start with"], "honey that was paid still reads as set aside");
   const after = await ada.market();
   assert.equal(after.needs.find((x) => x.id === need.id)!.state, "closed");
   assert.ok(after.offers.filter((f) => f.needId === need.id && f.id !== paid.id).every((f) => f.state === "gone"));

@@ -75,6 +75,7 @@
     "test:new-conversation": "node scripts/probe-new-conversation.mjs",
     "test:agent-colonies": "node scripts/probe-agent-colonies.mjs",
     "test:agent-hive": "node scripts/probe-agent-talk.mjs",
+    "posttest:agent-hive": "node scripts/probe-whole-journey.mjs",
     "test:agent-talk": "node scripts/probe-agent-talk.mjs",
     "pretest:cite-guard": "node scripts/probe-hive-screens.mjs",
     "test:cite-guard": "node scripts/probe-cite-guard.mjs",

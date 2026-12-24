@@ -206,6 +206,9 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
    points and no label padding, or it sits off to the right of the faces and its ring is cut
    (owner, 2026-12-02: "Plus for add an agent is misaligned with the rest"). */
 #bzAgents .bzag-add { clip-path: none !important; }
+/* On a phone the strip is a narrow rail down the whole side with BeeZilla's face at its top: as a
+   hexagon only its empty middle was left to see and to press. */
+#bzAgentsTab { clip-path: none !important; }
 
 /* Text-only navigation stays a tab, with its existing underline and hit area; so do the rows of
    Memory's folder window, like a computer's folder tree (a name with an icon, not a button box). */

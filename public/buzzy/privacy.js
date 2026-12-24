@@ -127,7 +127,9 @@
   var openSays = "";
 
   // Resolves { ok, status, confirmNeeded, confirm }. Nothing here throws.
+  var saving = 0, sent = 0; // choices on their way to the account, and how many have gone
   function save(body) {
+    saving++; sent++;
     return fetch("/api/buzzy/privacy", {
       method: "PUT",
       credentials: "same-origin",
@@ -139,7 +141,7 @@
         return { ok: false, status: r.status, confirmNeeded: r.status === 409 && !!j && j.code === "confirm_needed", confirm: j && j.confirm,
           code: j && j.code, error: j && typeof j.error === "string" ? j.error : "" };
       });
-    }).catch(function () { return { ok: false, status: 0 }; });
+    }).catch(function () { return { ok: false, status: 0 }; }).then(function (res) { saving--; return res; });
   }
 
   function tell(name, detail) {
@@ -236,6 +238,7 @@
    *                                   a button that says what Open shares may pass. The page's mode
    *                                   changes only once the account has it.
    *   BeeZillaMode.pick(mode)         Lockdown or Advocate from the setting itself: see pick() above.
+   *   BeeZillaMode.lookAgain()        asks the account again, for a choice made on another device
    *   BeeZillaMode.order, words(mode) the order they stand in, and { label, desc } for each.
    */
   var api = window.BeeZillaMode = {
@@ -310,6 +313,31 @@
       sure = true;
     })
     .catch(function () { askAgain(5); if (owed()) keepTrying(5000); });
+
+  // Chosen in another tab of this browser: this page says so at once, and sends nothing, because that
+  // tab does. The sign must never say Advocate while the account is in Lockdown.
+  window.addEventListener("storage", function (e) {
+    if (e.key !== KEY || !MODES[e.newValue]) return;
+    onAccount = e.newValue;
+    tell("bz:privacy", { mode: e.newValue });
+  });
+  // Chosen on another device: asked again when somebody comes back to this page, and when the open Hive
+  // window hears another mode from the server (agents.js). What was chosen here stands: an answer that
+  // was asked for while a choice was on its way may be older than that choice.
+  var lookedAt = Date.now();
+  function lookAgain() {
+    if (!sure || saving || owed() || Date.now() - lookedAt < 3000) return;
+    lookedAt = Date.now();
+    var mine = sent;
+    ask().then(function (j) {
+      if (!j || !j.saved || mine !== sent || owed()) return;
+      if (account && j.owner !== account) return; // somebody else signed in: the next page sorts that out
+      onAccount = j.mode;
+      if (j.mode !== read()) apply(j.mode);
+    }).catch(function () { /* it stays as it was */ });
+  }
+  api.lookAgain = lookAgain;
+  window.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") lookAgain(); });
 
   // A key saved or removed on this page (voice-stage.js) can change that sentence.
   window.addEventListener("bz:ai-key", function () { ask().catch(function () { /* the server still refuses */ }); });
