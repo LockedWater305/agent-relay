@@ -7,7 +7,7 @@
 //      page, and it tells search engines to keep out (header AND meta tag).
 //   4. Untick Block searches → Update: index, follow. Tick it again → noindex again.
 //   5. Stop sharing: the address answers 410 (noindex) and the copy is gone.
-//   6. Advocate refuses and says how to switch; nothing is made.
+//   6. In Advocate the window asks the same question; Lockdown refuses and says how to switch.
 //   7. It opens, styled, from another page (Library); a corner drags to resize.
 // usage: node scripts/probe-page-share.mjs [origin]   (BZ_PROBE_CDP=<DevTools URL> to reuse a browser;
 //        BZ_SHOT=<folder> writes a picture of each state; sign-in as in probe-bee-home.mjs)
@@ -80,7 +80,7 @@ const textOf = async (sel) => (await page.locator(sel).first().innerText().catch
 const checks = {};
 const note = (name, ok, detail) => { checks[name] = { ok: !!ok, detail }; };
 
-// Everyone starts on Advocate and only Open shares (owner, 2026-11-28): choose Open, with the yes.
+// Everyone starts on Advocate (owner, 2026-11-28); this walk is in Open, chosen with the yes.
 const opened = await api("PUT", "/api/buzzy/privacy", { mode: "open", confirm: true });
 if (opened.status !== 200) throw new Error("could not choose Open: " + JSON.stringify(opened));
 await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
@@ -174,20 +174,33 @@ await shot("5-stopped");
 await page.locator(".pshare-btn", { hasText: "Close" }).click();
 await settle(300);
 
-// 6. Advocate refuses
-await api("PUT", "/api/buzzy/privacy", { mode: "advocate" });
-await page.evaluate(() => { try { localStorage.setItem("bz.privacy", "advocate"); } catch (_) { /* storage can be off; the server value still stands */ } });
+// 6. Advocate asks the same question; Lockdown refuses
+const choose = async (m) => {
+  await api("PUT", "/api/buzzy/privacy", { mode: m });
+  await page.evaluate((v) => { try { localStorage.setItem("bz.privacy", v); } catch (_) { /* storage can be off; the server value still stands */ } }, m);
+};
+await choose("advocate");
+await page.locator("#bzCopy").click();
+await box().waitFor({ state: "visible" });
+await page.locator(".pshare-list").waitFor({ timeout: 8000 });
+const adv = await textOf(".pshare-box");
+note("6: Advocate asks, and says the rest stays private", /Share this page\?/.test(adv) && /Only this page is shared/.test(adv), adv);
+const advNow = await api("GET", "/api/buzzy/page-shares/preview?board=talk");
+note("6: and nothing is shared by asking", advNow.json && advNow.json.active === null);
+await shot("6-advocate");
+await page.keyboard.press("Escape");
+await choose("lockdown");
 await page.locator("#bzCopy").click();
 await box().waitFor({ state: "visible" });
 await page.waitForFunction(() => /can't be shared right now/.test(document.querySelector(".pshare-box")?.innerText || ""), null, { timeout: 8000 });
-const adv = await textOf(".pshare-box");
-note("6: Advocate says why, and how to switch", /your pages stay private/.test(adv) && /Switch to Open/.test(adv), adv);
+const locked = await textOf(".pshare-box");
+note("6: Lockdown says why, and how to switch", /nothing can be shared/.test(locked) && /in Settings/.test(locked), locked);
 note("6: no Yes button is offered", (await page.getByRole("button", { name: "Yes, share this page" }).count()) === 0);
-await shot("6-advocate");
+await shot("6-lockdown");
 await page.keyboard.press("Escape");
-const advPost = await api("POST", "/api/buzzy/page-shares", { board: "talk", confirm: true });
-note("6: the server refuses too", advPost.status === 409 && advPost.json.code === "privacy_advocate");
-await api("PUT", "/api/buzzy/privacy", { mode: "open" });
+const lockedPost = await api("POST", "/api/buzzy/page-shares", { board: "talk", confirm: true });
+note("6: the server refuses too", lockedPost.status === 409 && lockedPost.json.code === "privacy_lockdown");
+await api("PUT", "/api/buzzy/privacy", { mode: "open", confirm: true });
 await page.evaluate(() => { try { localStorage.setItem("bz.privacy", "open"); } catch (_) { /* storage can be off; the server value still stands */ } });
 
 // 7. From another page, styled; a corner resizes

@@ -262,6 +262,7 @@
       nb.addEventListener("click", function () { fresh.click(); });
       tools.insertBefore(nb, tools.firstChild);
     }
+    if (window.BeeZillaBoardShare) window.BeeZillaBoardShare.attach(tools, boardKey);   // Share, on every board
     // The real controls move with their listeners and privacy state intact.
     // Keep the same tab order: message, paper, privacy, board actions.
     var extras = composer.querySelector(".talk-extras");

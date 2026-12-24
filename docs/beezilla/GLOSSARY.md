@@ -40,6 +40,8 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **recipe** | A saved, re-runnable chain of steps made on the Idea Board | "workflow", "template" in UI copy |
 | **Honey Drops** | BeeZilla's credits; the place where they live is called **Honey** | "credits", "tokens" in UI copy |
 | **modes** | Open (green), Advocate (yellow), Lockdown (red): what may leave BeeZilla and be shared. Everyone starts on Advocate; Open asks first (`docs/decisions/the-modes-do-what-they-say.md`) | "privacy setting" alone |
+| **Share** (on a board) | The button in an open Idea Board's tools with three choices: **By link**, **My business** (the people on the owner's team, signed in) and **The world** (everyone signed in; switched off for now). Each needs its own yes and shares a copy of the words, never the live board (`docs/decisions/one-board-is-shared-on-its-own-yes.md`) | "publish", "permissions" in UI copy |
+| **Shared with me** | The boards the owners of your teams share with their team, listed at the foot of a board's Share | "inbox", "feed" |
 | **build on** | Copy a board someone shares in Open into your own account, as a new conversation | "fork", "remix" in UI copy |
 | **send back** | Offer a board's owner what you added or improved on your copy; they accept or decline. Removals are never sent | "pull request", "merge" in UI copy |
 | **the cloud** | The person's BeeZilla account on the website (beezilla.net), as seen from the BeeZilla app on a computer | "server", "remote", "sync server" in UI copy |

@@ -22,6 +22,7 @@ and the memo is deleted or marked superseded.
 
 | Decision | Date |
 |---|---|
+| [One board is shared on its own yes](one-board-is-shared-on-its-own-yes.md) (implementation choice) | 2026-12-24 |
 | [An idea in, a finished video book out](a-video-book-from-an-idea.md) | 2026-12-16 |
 | [BeeZilla runs on Linux servers, feature for feature with the Windows app](beezilla-runs-on-linux-servers.md) | 2026-12-10 |
 | [The bounding box: where a board opens, and "How it works" outside it](the-bounding-box.md) | 2026-12-23 |

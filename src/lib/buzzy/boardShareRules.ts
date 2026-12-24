@@ -132,7 +132,7 @@ export function boardShareChoices(f: ShareFacts): ShareChoice[] {
     if (f.mode === null) return no("mode_unread", SAYS.unread);
     if (f.mode === "lockdown") return no("privacy_lockdown", SAYS.lockdown);
     if (key === "world" && f.mode === "open") {
-      return { ...no("open_shows_all", SAYS.openShowsAll), on: !!f.openSince, since: f.openSince };
+      return { ...no("open_shows_all", SAYS.openShowsAll), on: !!f.openSince, since: f.openSince, share: null };
     }
     if (switchedOff) return no("not_open_yet", SAYS.notOpenYet);
     if (key === "business" && f.teamSize < 1) return no("no_team", SAYS.noTeam);
