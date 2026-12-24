@@ -155,6 +155,10 @@
     for (var along = 3; last && chat && along <= 160; along += 8) {
       if (good(area.l + along, chat.y + chat.h + 1, sizes.flat, 3, false, 0)) return found;
     }
+    // No room there either: upright on the line's own end, like a name on a road.
+    for (var on = 0; last && chat && on <= sizes.up.h; on += 4) {
+      if (good(area.l + 3, last.y - on, sizes.up, 3, true)) return found;
+    }
     return null;
   }
 

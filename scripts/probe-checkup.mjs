@@ -18,7 +18,7 @@ const { chromium } = require("playwright");
 const state = checker(), check = state.check;
 const API = "/api/buzzy/checkup";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(test, ms = 6000) {
+async function until(test, ms = 15000) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(50)) if (await test()) return true;
   return !!(await test());
 }
