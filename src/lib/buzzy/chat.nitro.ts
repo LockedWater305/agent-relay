@@ -2563,9 +2563,9 @@ export default defineEventHandler(async (event) => {
         browserNodes,
         chatPictureIds,
         boardPictures,
-        expert,
         // It may be about the Hive, and in Lockdown nothing comes from there.
         raised: privacy === "lockdown" ? null : raised || null,
+        expert,
         // CR-65 (#743): the request's own signal — the turn stops if they leave.
         signal,
         });
