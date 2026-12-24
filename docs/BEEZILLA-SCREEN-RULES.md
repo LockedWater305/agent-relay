@@ -188,6 +188,7 @@ talk area." Reference zMWSgG0.
    See board belongs right of "the little clip icon for attach"). The mode isn't among them: it is
    in Settings, with its sign beside the gear (rule 5). Pressing into the box opens it to at least two lines
    and those buttons move below it; it goes back to one line when it is empty and you leave.
+   On the open board it is always two lines, except on a phone 340px wide or less, where the board needs that line.
    Every button beside or below the box is one height, 44px (`--bar-ctl` in `oneboard.css`) ("All the
    other buttons below got to be the same height instead of all sorts of different heights").
    `scripts/test-talk-box.mjs` holds it.
