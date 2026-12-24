@@ -199,6 +199,13 @@ function migrationFilename(path: string): string {
   return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
 }
 
+/**
+ * One-off repairs of the website's own board data. In the app they would move a card the person
+ * left under Running back to the inbox, so there they are recorded and not run. They change no
+ * table, so the app's database keeps the same shape.
+ */
+const WEBSITE_REPAIRS = new Set(["0055_stale_sweep_backfill.sql"]);
+
 async function createPgliteSql(): Promise<Sql> {
   // Embedded Postgres, imported on demand so it never loads on the Neon path.
   // One in-memory instance per process, shared across HMR module instances, so
@@ -249,7 +256,7 @@ async function createPgliteSql(): Promise<Sql> {
       // Apply + record atomically (parity with scripts/migrate.mjs) so a failed
       // statement can't leave a file half-applied but untracked.
       await pg.transaction(async (tx) => {
-        await tx.exec(text);
+        if (!isLocalRuntime() || !WEBSITE_REPAIRS.has(name)) await tx.exec(text);
         await tx.query("insert into _migrations (name) values ($1)", [name]);
       });
     }
