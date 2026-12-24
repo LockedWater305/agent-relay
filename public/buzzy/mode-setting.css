@@ -20,7 +20,7 @@
 #privacyBtn {
   display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem;
   box-sizing: border-box; width: 136px; height: 40px; min-width: 0; min-height: 0; margin: 0;
-  font: inherit; font-size: 0.85rem; font-weight: 700; line-height: 1; letter-spacing: normal; text-transform: none; white-space: nowrap;
+  font: inherit; font-size: min(0.85rem, 18px); font-weight: 700; line-height: 1; letter-spacing: normal; text-transform: none; white-space: nowrap;   /* its width is fixed: a very large text size must not cut the word */
   border: 1px solid #3A3A3A; box-shadow: none; cursor: pointer;
   --bz-control-padding: .25em;
 }
@@ -28,7 +28,7 @@
 #privacyBtn.bz-hex-icon .pv-label { display: none; }
 #privacyBtn.bz-hex-icon .pv-icons svg + svg { display: none; }
 .pv-icons { display: inline-flex; align-items: center; gap: 0.2rem; }
-.pv-icons svg { width: 1.1rem; height: 1.1rem; display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pv-icons svg { width: min(1.1rem, 22px); height: min(1.1rem, 22px); display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #privacyBtn.bz-hex-icon .pv-icons svg { width: 1.15rem; height: 1.15rem; }
 
 .privacy-btn { background: #161616; color: #CFCFCF; }
@@ -66,7 +66,7 @@
 #bzSettings .bzm-row > .fold-item {
   flex: 1 1 auto; width: auto; height: auto; box-shadow: none; background: #232323;
   padding: 0 calc(var(--fold-tip) + 3px) 0 calc(var(--fold-tip) + 5px) !important;
-  font-size: 0.86rem; font-weight: 700; line-height: 1; letter-spacing: normal; text-transform: none; white-space: nowrap;
+  font-size: min(0.86rem, 17px); font-weight: 700; line-height: 1; letter-spacing: normal; text-transform: none; white-space: nowrap;   /* three words in one row of a panel this wide */
 }
 #bzSettings .bzm-row > .fold-item:first-child { padding-left: 8px !important; }
 #bzSettings .bzm-row > .fold-item:last-child { padding-right: 8px !important; }
@@ -117,6 +117,9 @@
   #privacyBtn { border: 1px solid ButtonText; }
   #bzSettings .bzm-row > .fold-item { border: 1px solid ButtonText; }
   #bzSettings .bzm-row > .fold-item[aria-checked="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  /* shapes.js draws the border as a filled edge with a plain middle: here the middle is the chosen colour too,
+     or the word would be white on white. */
+  #bzSettings .bzm-row > .fold-item[aria-checked="true"]::before { background: Highlight; }
   #bzSettings .bzm-row > .fold-item:focus-visible { outline-color: Highlight; }
   #bzSettings .bzm-row > .fold-item[aria-checked="true"]:focus-visible { outline-color: HighlightText; }
 }
