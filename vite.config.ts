@@ -584,6 +584,15 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/pageShare.nitro.ts",
               },
               {
+                // What BeeZilla may do without asking (approvals.ts). Before the wildcard.
+                route: "/api/buzzy/approvals",
+                handler: "./src/lib/buzzy/approvals.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/approvals/**",
+                handler: "./src/lib/buzzy/approvals.nitro.ts",
+              },
+              {
                 // Open shares boards with everyone signed in; Advocate looks through them
                 // for the person (openBoards.ts, owner 2026-11-28). Before the wildcard.
                 route: "/api/buzzy/open-boards",
