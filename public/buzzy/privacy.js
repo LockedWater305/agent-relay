@@ -76,10 +76,9 @@
   var btn = document.getElementById("privacyBtn");
   var pop = document.getElementById("privacyPop");
   var chip = document.getElementById("privacyChip");
-  if (!btn || !pop) return;
   var desc = document.getElementById("privacyDesc");
-  var radios = Array.prototype.slice.call(pop.querySelectorAll("[data-mode]"));
-  var slider = pop.querySelector(".pp-slider");
+  var radios = pop ? Array.prototype.slice.call(pop.querySelectorAll("[data-mode]")) : [];
+  var slider = pop ? pop.querySelector(".pp-slider") : null;
   var confirmBox = document.getElementById("privacyConfirm");
   var confirmText = document.getElementById("privacyConfirmText");
   var confirmErr = document.getElementById("privacyConfirmErr");
@@ -93,6 +92,7 @@
   var openSays = "";
 
   function paint() {
+    if (!btn) return;
     var mode = read();
     var m = MODES[mode];
     btn.innerHTML = '<span class="pv-icons">' + iconsFor(mode) + "</span>" +
@@ -212,12 +212,43 @@
   if (yesBtn) yesBtn.addEventListener("click", yes);
   if (noBtn) noBtn.addEventListener("click", notNow);
 
+  /**
+   * The mode for any page's script. One setting per account, one writer on the page:
+   *   BeeZillaMode.get()              "advocate" | "lockdown" | "open"
+   *   BeeZillaMode.saved()            the account holds a choice the person made
+   *   BeeZillaMode.info()             { confirm, openSays }: the question Open asks, and why it isn't here
+   *   BeeZillaMode.ready              resolves once the account has answered (or could not be reached)
+   *   BeeZillaMode.choose(mode, yes)  saves it; resolves { ok, confirmNeeded, confirm, code, error }.
+   *                                   Open is refused with confirmNeeded until `yes` is true, which only
+   *                                   a button that says what Open shares may pass. The page's mode
+   *                                   changes only once the account has it.
+   */
+  var accountHas = false;
+  var api = window.BeeZillaMode = {
+    get: read,
+    saved: function () { return accountHas; },
+    info: function () { return { confirm: confirmSaid || CONFIRM_FALLBACK, openSays: openSays }; },
+    ready: null,
+    choose: function (mode, yes) {
+      if (!MODES[mode]) return Promise.resolve({ ok: false, status: 400, error: "There is no such mode." });
+      if (mode === "open" && yes !== true) {
+        return Promise.resolve({ ok: false, status: 409, confirmNeeded: true, confirm: confirmSaid || CONFIRM_FALLBACK });
+      }
+      return save(yes === true ? { mode: mode, confirm: yes } : { mode: mode }).then(function (res) {
+        if (res.ok) { accountHas = true; apply(mode); }
+        if (res.code === "not_available_here" && res.error) openSays = res.error;
+        return res;
+      });
+    },
+  };
+
   // The account is the source of truth. A choice made in this browser before it
   // was saved to the account is carried up once.
-  fetch("/api/buzzy/privacy", { credentials: "same-origin" })
+  api.ready = fetch("/api/buzzy/privacy", { credentials: "same-origin" })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (j) {
       if (!j || !j.ok || !MODES[j.mode]) return;
+      accountHas = j.saved === true;
       if (j.confirm) confirmSaid = j.confirm;
       if (j.openAvailable === false && j.openSays) openSays = String(j.openSays);
       // Open without sharing cannot happen any more; if it does, this page treats it as Advocate.
@@ -232,6 +263,8 @@
       else if (j.mode !== read()) paintDefault(j.mode);
     })
     .catch(function () {});
+
+  if (!btn || !pop) return;   // a page without the control still has the mode, above
 
   function open() {
     pop.classList.remove("hidden");
