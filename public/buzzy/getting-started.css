@@ -274,6 +274,6 @@ body[data-bz-active="getting-started"] { margin: 0; background: #0A0A0A; }
 @media (forced-colors: active) {
    .gs-cell { border: 1px solid ButtonText !important; }
   /* The system paints every fill the same: what is chosen, and the step you are on, by their edge. */
-  :is(.gs-steps, .gs-modes, .gs-shares) > button, .gs-pick { border: 1px solid ButtonText !important; }
-  :is(.gs-modes, .gs-shares) > button[aria-pressed="true"], .gs-pick[aria-pressed="true"], .gs-steps > button[aria-current="step"] { border: 3px solid Highlight !important; }
+  .gs-steps > button, .gs-modes > button, .gs-shares > button, .gs-pick { border: 1px solid ButtonText !important; }
+  .gs-modes > button[aria-pressed="true"], .gs-shares > button[aria-pressed="true"], .gs-pick[aria-pressed="true"], .gs-steps > button[aria-current="step"] { border: 3px solid Highlight !important; }
 }
