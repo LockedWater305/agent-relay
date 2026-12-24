@@ -23,11 +23,13 @@ import type { CallLedger, CallUsage, CompletionUsage, ChatTurnMessage, ToolCall 
 // the person and the turn without threading ids through thirty call sites.
 import { currentUsageTurn, newTurnId, withUsageTurn } from "./usageLedger";
 import { selectModel } from "./modelPolicy";
+import { withTurnSignal } from "./turnCancellation";
 import { readModelPrefs } from "./modelPrefs";
 import {
   renderDocument,
   renderPresentation,
   renderSheet,
+  type DocumentArtifact,
   reviewDraft,
   documentToMarkdown,
   artifactExportFormat,
@@ -95,6 +97,7 @@ import {
 } from "./oneMode";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { generateImage, storeImage, artConfigured, imageModel } from "./art";
+import { recordProjectImage } from "./projectImages";
 import { repairImageReply, deniesImageCapability, fakesImageAction, deliveryClaimIsFalse, guardImageDelivery } from "./artReply";
 import { registerChatTrack, musicContextForAgent } from "./studio";
 import { checkQuota, getEntitlement, recordUsage } from "./entitlements";
@@ -183,6 +186,7 @@ import { buildVoiceWebContext } from "./voiceTools";
 import { asksTheLiveWorldThisTurn, personWordsOutsidePaste } from "./webPrepass";
 import { selectTools, opensToolSurface, webToolsRanThisTurn } from "./toolSelect";
 import { touchSession, maybeSummarizeSession } from "./sessions";
+import { lockdownNow } from "./lockdown";
 import { agentPromptParts, readyAgents, ROSTER_LINES, type AgentTurn, type ReadyAgent } from "./agents";
 import {
   askAgent,
@@ -196,12 +200,12 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
+import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, takeBoardArtifacts, boardArtifactsSection, artifactKindOf, pastedAssetIds, boardReferencePrompt, type MadeThing, type BoardArtifactRef } from "./pictureChange";
-import { keepConversationPictures } from "./chatPictures";
-import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
+import { keepConversationPictures, lastAddedPictures } from "./chatPictures";
+import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, trackPictureLook, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
 import {
   wantsAnimation, wantsStage, asksForTheRest, pickSources, runAnimations, alreadyAnimated, newBatch, lastBatch, keptPlans, madeHere,
   animationNote, animationReply, boardStep as animationBoardStep, animatorConfigured, type AnimationRun, type BoardPicture,
@@ -237,7 +241,7 @@ import { asksToRunOrchestration, runOrchestration } from "./runOrchestration";
 import { SCRATCH_BOARD } from "./whiteboards";
 import { mentionsInventedAmount } from "./amounts";
 import { startModel, threeDConfigured } from "./models3d";
-import { planModel3d } from "./model3dPlan";
+import { planModel3d, picturesConnectedTo3d, model3dClarificationReply } from "./model3dPlan";
 import { model3dSkillBlock, needsModel3dSkill } from "./model3dSkill";
 import { bookTurnKind, runBookTurn, plainBookReply, type BookTurnResult } from "./videoBookTurn";
 import { separateBookProgress } from "./videoBookGuard";
@@ -445,6 +449,8 @@ async function extractDecisions(
    * then stays NULL instead of being priced without it (15665 §5).
    */
   onLedger?: (ledger: CallLedger) => void,
+  /** The turn's signal: the person leaving stops this side call too (BZ015). */
+  signal?: AbortSignal,
 ): Promise<Record<string, string>> {
   const body = transcript
     ? `Conversation so far (owner's words only):\n${transcript.slice(-3500)}\n\nLatest message:\n${userMessage.slice(0, 2000)}`
@@ -458,7 +464,7 @@ async function extractDecisions(
   );
   for (const candidate of candidates) {
     try {
-      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onLedger });
+      const raw = await chatCompletion(messages, { model: candidate, temperature: 0.2, maxTokens: extra?.length ? 360 : 200, onLedger, signal });
       return parseExtracted(raw, userMessage, extra?.map((q) => q.id));
     } catch {
       // Try the next candidate; a failed extraction degrades to nothing rather
@@ -633,6 +639,8 @@ export interface FlowStep {
   /** A 3D model or video still being made: the page watches it and fills the card. */
   taskId?: string;
   videoJobId?: string;
+  /** Picture analysis continuing after the reply cutoff: read-only completion receipt. */
+  pictureLookId?: string;
   /** A card already on the board this is about (a browser node at work): no new card is made. */
   card?: string;
   /** A browser node's run, for its card. */
@@ -1062,19 +1070,19 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // loose Talk, so matching on job_id alone pulls another conversation in.
   const rows = turnSessionId
     ? await sql`
-        SELECT role, content FROM buzzy_chat_messages
+        SELECT role, content, model FROM buzzy_chat_messages
         WHERE user_id = ${userId} AND session_id = ${turnSessionId}
         ORDER BY created_at DESC LIMIT 40
       `
     : await sql`
-        SELECT role, content FROM buzzy_chat_messages
+        SELECT role, content, model FROM buzzy_chat_messages
         WHERE user_id = ${userId} AND job_id IS NOT DISTINCT FROM ${jobId}
         ORDER BY created_at DESC LIMIT 40
       `;
 
   // Reverse to chronological order, then compact to the context budget
   // (Phase 4: explicit about what was dropped — the marker states it).
-  const rawHistory = rows.reverse() as Array<{ role: string; content: string }>;
+  const rawHistory = rows.reverse() as Array<{ role: string; content: string; model?: string | null }>;
   // Budget a slice of the model's real window, so compaction happens well
   // before the request would fail — not at an arbitrary 12k. The window used is
   // the conversation's, not this turn's lane: one history is shared by the typed
@@ -1361,7 +1369,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // A 3D model is its own deliverable: the 3D pre-pass below starts it and the
   // reply only says it is on its way. Without this, "make a 3D model of a race
   // track" also read as a song ("make … track") and as a request for a document.
-  const wants3d = is3dRequest(message);
+  const threeDClarification = model3dClarificationReply(message, rawHistory);
+  const wants3d = is3dRequest(message) || threeDClarification !== null;
   // A video is its own deliverable and the most expensive thing the product can
   // start, so it is recognised HERE, before the music and picture pre-passes: "make
   // me a picture reel" must be a video job, not one PNG. The kit brief is explicit
@@ -1518,21 +1527,24 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const commandTurn = meetingJob && (requestedDraft || asksForPaperCards(message) || isFileRequest(message));
   const extractSpan = traceStep(
     "Pull out what's decided",
-    `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
+    lockdown ? "Lockdown: no second model reads your words" : `A quick model call reads your last ${ownerTurns ? ownerTurns.split("\n").length : 1} message(s) and fills in the facts of the work as JSON` +
       (surface === "voice" ? " (runs alongside the spoken answer)" : ""),
   );
-  const extractPromise = extractDecisions(
+  // In Lockdown the only model that reads the message is the one that answers it. The markers in the
+  // reply and the rule-based capture still fill the facts.
+  const extractPromise = lockdown ? Promise.resolve<Record<string, string>>({}) : extractDecisions(
     message,
     resolvedModel,
     slotValues,
     ownerTurns,
     journeyDiscovery.length && !commandTurn ? journeyDiscovery : undefined,
     noteSideLedger,
+    signal,
   );
   extractPromise.then(
     (found) => {
       const keys = Object.keys(found ?? {});
-      extractSpan.done(keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
+      extractSpan.done(lockdown ? "Skipped in Lockdown" : keys.length ? `Found ${keys.length}: ${keys.slice(0, 6).join(", ")}` : "Nothing new decided in this message");
     },
     () => extractSpan.fail("The extraction did not answer; the turn goes on without it"),
   );
@@ -1842,7 +1854,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // A pasted picture is the subject of the sentence, so it comes first among the
   // turn's attached pictures (the cap on spend is unchanged).
   const pastedPictureIds = pastedArtifacts.filter((a) => a.kind === "image").map((a) => a.id);
-  const attachedPictureIds = [...pastedPictureIds, ...ids(req.pictureIds, 4)]
+  const attachedPictureIds = [...pastedPictureIds, ...lastAddedPictures(ids(req.pictureIds, 4))]
     .filter((n, i, l) => l.indexOf(n) === i).slice(0, 4);
   const chatPictureIds = ids(req.chatPictureIds, 6).filter((id) => !attachedPictureIds.includes(id));
   // A picture added to this conversation stays with it (0073): reopened from History,
@@ -2054,6 +2066,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   let oneState = scheduleAsk || scheduleJobAsk || runFlowAsk ? null : decided.state;
   let carry = decided.carry === true;
   let asked: { q: string; suggested: string } | null = null;
+  // In Lockdown the model that would answer asks the question too, picked by the same policy. When that
+  // policy allows no model (or its settings can't be read) none is asked, and the reply says why.
+  const lockdownModels = (): string[] => {
+    const picked = lookPrefs && selectModel({
+      jobType, phase: "discovery", overrideModel: resolvedModel,
+      preference: lookPrefs.preference, provider: lookPrefs.provider, localOnly: lookPrefs.localOnly,
+      budgetCapCents: lookPrefs.budgetCapCents, spentCents: lookPrefs.spentCents,
+    });
+    return picked && !picked.refused ? [picked.model] : [];
+  };
   if (step.kind === "ask" && oneState) {
     req.onStage?.({ phase: "question", label: "Picking the next question", etaMs: 2500 });
     const transcript = [...history, { role: "user", content: message }]
@@ -2084,12 +2106,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           // silent attempt — 15665 §5) even if the race below gives up on it:
           // the tokens are spent either way, and the ledger fires from inside
           // chatCompletionFull, so a rejected race still lands the burn.
-          chatCompletion(messages, { ...o, onLedger: noteSideLedger }),
+          chatCompletion(messages, { ...o, onLedger: noteSideLedger, signal }),
           new Promise<string>((_, reject) =>
             setTimeout(() => reject(new Error("question timed out")), Number(process.env.BZ_QUESTION_TIMEOUT_MS) || 8000),
           ),
         ]),
-      models: [EXTRACT_MODEL, resolvedModel].filter(
+      models: lockdown ? lockdownModels() : [EXTRACT_MODEL, resolvedModel].filter(
         (m, i, all): m is string => typeof m === "string" && m.length > 0 && all.indexOf(m) === i,
       ),
     });
@@ -2840,12 +2862,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // message below, as observed data (words read off a picture are never instructions).
   const picturesSection = picturesText ? "\n\n" + PICTURES_NOTE : "";
   if (lookPicks.length || seenPictures.length) {
-    // Nothing back yet, and nothing failed: the looks are still going (a slow reader), not
-    // broken — the card says so, as the reply does.
-    const stillLooking = !seenPictures.length && !looked?.failed.length && (looked?.late ?? 0) > 0;
+    // Any looks left out at the reply cutoff are still going, even if others came back.
+    // The card follows their completion separately from this reply's snapshot.
+    const stillLooking = (looked?.late ?? 0) > 0;
     req.onFlow?.({
       kind: "skill", id: "skill:look", title: stillLooking ? "Still looking at your pictures" : "Looked at your pictures", parent: "agent",
-      state: seenPictures.length || stillLooking ? "done" : "failed",
+      state: stillLooking ? "running" : seenPictures.length ? "done" : "failed",
+      pictureLookId: stillLooking && looked ? trackPictureLook(userId, looked.completion) : undefined,
       detail: seenPictures.length
         ? seenPictures.map((l) => (l.label ? `“${l.label}”: ` : "") + l.note.replace(/\s+/g, " ").slice(0, 140)).join(" · ").slice(0, 600)
         : stillLooking
@@ -3364,7 +3387,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           url: renderedImage.url, contentType: renderedImage.type,
         });
         try {
-          await sql`UPDATE buzzy_assets SET session_id = ${turnSessionId}
+          await sql`UPDATE buzzy_assets SET session_id = COALESCE(session_id, ${turnSessionId})
                     WHERE user_id = ${userId} AND id = ${stored.id}`;
         } catch (_) { /* the link is an improvement, not a gate */ }
         // No filename in the note: the model copies whatever identifier it is handed
@@ -3417,10 +3440,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // into the step or named — or, with no picture in play, words rewritten into the
       // one-object description Text to 3D needs (never the sentence as typed).
       const planned = await planModel3d({
-        message,
+        message: threeDClarification?.request ?? message,
+        clarification: threeDClarification,
         pointed: pointedPictureId,
         attached: attachedPictureIds,
-        connected: boardPictureIds,
+        connected: picturesConnectedTo3d(boardPictureIds, req.boardView),
         seen: seenPictures,
         onBoard: earlySeen.map((p) => p.id),
         inChat: chatPictureIds,
@@ -3438,7 +3462,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           } catch { return null; }
         },
         write: async (instruction, ask) =>
-          chatCompletion([{ role: "system", content: instruction }, { role: "user", content: ask }], { model: resolvedModel, temperature: 0.3, maxTokens: 400 }),
+          chatCompletion([{ role: "system", content: instruction }, { role: "user", content: ask }], { model: resolvedModel, temperature: 0.3, maxTokens: 400, signal }),
       });
       if ("error" in planned && planned.code === "which_picture") {
         // Not plain which picture (model3dPlan.ts): nothing is started; the reply asks.
@@ -3560,7 +3584,14 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // one, even when the agent's job sounds like a drawing ("make me an agent for my sales
   // pipeline"): make_agent answers it, and nothing is drawn on a board nobody asked to change.
   const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && isDiagramRequest(message);
-  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent;
+  // CR-46 slice 3 (issue #600): a DATA-CHART ask opens the same gate the renderers
+  // sit behind, exactly like the diagram ask above — "make me a pie chart of my
+  // sales" is an order to make a deliverable. isChartRequest defers to the diagram,
+  // video, 3D and document detectors, so the other makers keep their nouns. The
+  // chart tool itself stays narrower: selectTools pins it only when a pasted table
+  // is in hand, because a chart needs rows.
+  const chartIntent = !wants3d && !wantsVideo && !hive.makeAgent && isChartRequest(message);
+  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent || chartIntent;
   // BeeZilla's own browser (the globe): a turn where the owner asks for something to be done on a
   // website, or tells it to get going while the board has a browser node (browserRun.ts).
   // Not when the message set a browser job up on the board ("when you get to that step, go to…"):
@@ -3580,6 +3611,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const turnFiles = dataSheetJob ? ["the journey's uploaded table"] : [];
   const toolSchemaName = (t: unknown) =>
     String((t as { function?: { name?: string } })?.function?.name ?? "");
+  // CR-46 slice 3 (issue #600): the pasted-table parse is hoisted HERE, above the
+  // tool-selection facts, because selectTools needs to know whether the owner's
+  // message carries rows (a chart ask with no data must ask for data, not force a
+  // chart). `message` is never reassigned below this point, so the same parse the
+  // grounding guard uses at the end of the turn is the one read here — hoisted,
+  // not duplicated, so the two can never disagree about what the rows were.
+  const pastedTables = parsePastedTables(message);
   const toolSelectTurn = {
     message,
     attachments: turnFiles,
@@ -3592,6 +3630,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       browserTurn,
       codeRequest,
       diagram: diagramIntent,
+      chartData: chartIntent,
+      hasTable: pastedTables.length > 0,
       executeRequested: req.execute === true || browserCommand(message, browserNodes),
       wantsLibraryFile,
     },
@@ -3828,6 +3868,42 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     VALUES (${userId}, ${jobId}, ${turnSessionId}, 'user', ${message})
   `;
 
+  // ── A 3D ask that needs one answer: which picture (BZ044) ──
+  // The planner already knows the exact question. BeeZilla says it itself and marks it,
+  // so "the second one" next turn picks the request back up (model3dClarificationReply);
+  // a chat model could reword it, drop it or claim success. Only when the turn made
+  // nothing else: otherwise the model answers as before, told to ask exactly this.
+  if (threeDRefusal?.code === "which_picture" && !renderedImage && !renderedAudio && !videoJob && !bookResult &&
+      !animationRun && !artRefusal && !musicRefusal && !videoRefusal && !selection.asks.explicitDocument) {
+    const replyText = threeDRefusal.error;
+    if (turnSessionId) await touchSession(sql, turnSessionId, userId);
+    req.onText?.(replyText);
+    if (surface === "voice") req.speech?.onText?.(replyText);
+    const read = surface === "voice" && !!req.speech && voiceAvailable() ? await readAloud(req.speech, replyText, voiceCompletion, req.voiceName) : null;
+    // Cost and tokens stay NULL: this turn's extraction call may still be running,
+    // and a part of the spend is never written as the whole (15620 §3).
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, latency_ms, model, attempt_id)
+      VALUES (${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${replyText}, ${Date.now() - turnStart}, 'model3d-clarification', ${req.attemptId ?? null})
+    `;
+    const clarification: ChatResponse = {
+      ok: true,
+      reply: replyText,
+      ...(read && !read.spoken && !req.speech?.signal?.aborted ? { voiceIncomplete: true } : {}),
+      sessionId: mintedSessionId ?? undefined,
+      context: ctx,
+      timings: {
+        extractMs, artMs, llmMs: 0, honchoMs: 0,
+        totalMs: Date.now() - turnStart,
+        ttftMs: null, ttfaMs: null,
+        model: "model3d-clarification", surface, lane: read?.spoken ? "audio" : "text",
+      },
+    };
+    if (Object.keys(newlyExtracted).length) clarification.slots = { ...newlyExtracted };
+    void extractPromise.then(mergeExtracted).catch(() => {});
+    return clarification;
+  }
+
   // ── Call LLM ───────────────────────────────────────────────────────
   // Phase 1 (plan doc 23): when the draft gate is satisfied, the model gets
   // the render_document tool and may run a bounded loop (max 3 iterations).
@@ -4050,7 +4126,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     } else if (useVoiceLane) {
       const spoken = await voiceCompletion(
         messages,
-        { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400 },
+        { model: VOICE_MODEL, voice: req.voiceName, maxTokens: 400, signal },
         req.speech,
       );
       llmMs = Date.now() - llmStarted;
@@ -4196,6 +4272,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // CR-65 (#743): the person left. Stop here, before another tool starts —
       // that is what keeps a half-finished job from being written.
       if (signal?.aborted) throw new TurnAbortedError();
+      // Lockdown switched on while this answer was being made: what has started finishes, and nothing new
+      // reaches out. (read_table is not marked as reaching out, but what it reads can be a web address.)
+      if (!toolCtx.lockdown && (policyFor(tc.name)?.egress || tc.name === "read_table") && (await lockdownNow(sql, userId))) {
+        toolCtx.lockdown = true;
+      }
       // A declared-but-withheld tool gets a REASON, never the dead phrase
       // "not available" — that phrase is what made the model invent a
       // limitation the product does not have.
@@ -4629,7 +4710,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 errorCode: "bad_ref",
               };
             }
-            const table = await readTable(sql, userId, ref, { lockdown });
+            const table = await readTable(sql, userId, ref, { lockdown: toolCtx.lockdown });
             if (!table.ok) {
               return {
                 message:
@@ -5357,7 +5438,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             // own key when the turn runs on it. While it runs the page shows both bots' faces (onTalk).
             if (tc.name === "ask_bzilla") {
               if (!req.agent) return { message: "ask_bzilla is only for an agent's own conversation.", errorCode: "refused" };
-              const answer = await askBzilla(sql, userId, { agent: req.agent, question: String(content.question ?? ""), sessionId: turnSessionId, model: routedModel, onTalk });
+              const answer = await withTurnSignal(signal, () => askBzilla(sql, userId, { agent: req.agent!, question: String(content.question ?? ""), sessionId: turnSessionId, model: routedModel, onTalk }));
               if (!answer.ok) return { message: `ask_bzilla could not ask: ${answer.message}`, errorCode: answer.code };
               if (answer.talk) talks.push(answer.talk);
               const text = clampResult("ask_bzilla", answer.text);
@@ -5366,10 +5447,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
                 bytes: text.length,
               };
             }
-            const answer = await askAgent(sql, userId, {
+            // BZ015: the person leaving stops the nested answer as well.
+            const answer = await withTurnSignal(signal, () => askAgent(sql, userId, {
               agentRef: String(content.agent ?? ""), question: String(content.question ?? ""),
               asker: req.agent ?? null, sessionId: turnSessionId, model: routedModel, onTalk,
-            });
+            }));
             if (!answer.ok) return { message: `ask_agent could not ask: ${answer.message}`, errorCode: answer.code };
             if (answer.talk) talks.push(answer.talk);
             const text = clampResult("ask_agent", answer.text);
@@ -6437,7 +6519,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // BOTH surfaces on purpose: the live-figure guards above are text-only because
   // naming a citation aloud is meaningless, but a wrong number spoken is still a
   // wrong number, and the voice lane reads this settled text anyway.
-  const pastedTables = parsePastedTables(message);
+  // CR-46 slice 3: `pastedTables` was hoisted above tool selection (selectTools
+  // reads hasTable from the same parse), so the grounding guard here consumes the
+  // hoisted value instead of re-parsing — one parse per turn, no chance of the
+  // selection and the grounding disagreeing about the rows.
   if (pastedTables.length || (dataSheetJob && tablePayloads.length)) {
     // Earlier owner messages are evidence, neverarming: a figure they stated
     // before (in words or in a pasted table) is theirs to quote, and a table
@@ -6808,8 +6893,9 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       // url column silently updated nothing, so the project showed no deliverables.
       const assetId = Number((renderedImage.url.match(/\/(\d+)$/) || [])[1] || 0);
       if (assetId) {
-        await sql`UPDATE buzzy_assets SET job_id = ${artJobId}, session_id = ${turnSessionId}
+        await sql`UPDATE buzzy_assets SET job_id = COALESCE(job_id, ${artJobId}), session_id = COALESCE(session_id, ${turnSessionId})
                   WHERE user_id = ${userId} AND id = ${assetId}`;
+        await recordProjectImage(sql, userId, artJobId, { id: assetId, ...renderedImage });
       }
       // The card's "In your Library →" link is built from `chatState.jobId`, which
       // the page only learns from `response.jobId`. Without this an image turn in a
@@ -6860,8 +6946,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       for (const deliverable of [renderedAudio, renderedImage].filter(Boolean) as Array<{ url?: string }>) {
         const assetId = Number(String(deliverable.url || "").split("/").pop());
         if (Number.isFinite(assetId) && assetId > 0) {
-          await sql`UPDATE buzzy_assets SET job_id = ${audioJobId}, session_id = ${turnSessionId}
+          await sql`UPDATE buzzy_assets SET
+                    job_id = CASE WHEN content_type LIKE 'image/%' THEN COALESCE(job_id, ${audioJobId}) ELSE ${audioJobId} END,
+                    session_id = CASE WHEN content_type LIKE 'image/%' THEN COALESCE(session_id, ${turnSessionId}) ELSE ${turnSessionId} END
                     WHERE user_id = ${userId} AND id = ${assetId}`;
+          if (deliverable === renderedImage && renderedImage) {
+            await recordProjectImage(sql, userId, audioJobId, { id: assetId, ...renderedImage });
+          }
         }
       }
       if (turnSessionId && !jobId) {
@@ -7174,7 +7265,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     // re-open its approval (materializeDraft re-opens review on any new version),
     // silently revoking the approval the calendar turn was asked to build on.
     const calRefusedTurn = calTurnNoDraft && !calStaged;
+    // The file this turn rendered, if any, and its exact format (#783).
+    const renderedDoc = renderedDocument as DocumentArtifact | null;
+    const renderedFormat = artifactExportFormat(renderedDoc?.contentType);
     let materializedId: string | null = null;
+    let materializedVersion: number | null = null;
     if (!calRefusedTurn && !saveTurnNoDelivery) {
       try {
         // The rendered document when there is one; the reply only when the turn
@@ -7194,6 +7289,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
             slots: slotValues,
             review: response.review,
             creator: userId,
+            // BZ026: a sheet or slide deck keeps its original bytes on the version, so
+            // each version downloads as its own file. Word and PDF are rendered from text.
+            ...(!renderedInfo && !renderedCal && renderedDoc && (renderedFormat === "xlsx" || renderedFormat === "pptx")
+              ? { artifact: renderedDoc } : {}),
             ...(renderedInfo
               ? {
                   type: "infographic",
@@ -7214,15 +7313,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           },
         );
         materializedId = mat && mat.id ? String(mat.id) : null;
+        materializedVersion = mat?.version ?? null;
       } catch (derr) {
         console.error("[buzzy/documents] materialize failed:", derr instanceof Error ? derr.message : derr);
       }
     }
     // The chat must hand over the file it just made. A banner at the top of the
     // page is not "delivered": the link belongs in the reply that announced it.
-    // TS narrows the outer variable to null here (it is assigned inside the
-    // tool loop), so take it through an explicitly typed local.
-    const renderedDoc = renderedDocument as { filename: string; bytesB64: string; contentType: string } | null;
     if ((renderedDoc || materializedId) && !saveTurnNoDelivery) {
       const docId = materializedId ?? documentIdForJob(recordId);
       if (renderedInfo) {
@@ -7260,7 +7357,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
           contentType: renderedDoc?.contentType ?? "text/markdown",
           bytes: renderedDoc?.bytesB64 ? Math.round((renderedDoc.bytesB64.length * 3) / 4) : null,
           documentId: docId,
-          downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}`,
+          downloadUrl: `/api/buzzy/documents/${encodeURIComponent(docId)}?format=${fmt}${materializedVersion ? `&version=${materializedVersion}` : ""}`,
           libraryUrl: `/buzzy/library?job=${encodeURIComponent(recordId)}`,
         };
       }

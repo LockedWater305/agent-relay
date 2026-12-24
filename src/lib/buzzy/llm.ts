@@ -14,6 +14,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { recordModelCall } from "./usageLedger";
+import { turnSignal } from "./turnCancellation";
 import { traceModel, type TraceSpan } from "./boardTrace";
 
 const env = (key: string): string => {
@@ -48,6 +49,22 @@ export function withLlmOverride<T>(o: LlmOverride | null | undefined, fn: () => 
 /** True while the current turn is running on the person's own key. */
 export function usingOwnKey(): boolean {
   return !!overrideStore.getStore();
+}
+
+const oneModelStore = new AsyncLocalStorage<true>();
+
+/**
+ * Run fn with every completion inside it kept to the model it asked for. A model that fails is
+ * still tried again, but the call never moves on to another one: in Lockdown the words go to
+ * the AI that answers and to nobody else (theirAi.ts).
+ */
+export function withSameModelOnly<T>(on: boolean, fn: () => Promise<T>): Promise<T> {
+  return on ? oneModelStore.run(true, fn) : fn();
+}
+
+/** True inside withSameModelOnly. */
+export function sameModelOnly(): boolean {
+  return oneModelStore.getStore() === true;
 }
 
 /** Where this call goes: the person's endpoint inside an override, else the deployment's. */
@@ -302,7 +319,9 @@ export async function sendLateSystemSafely<T extends { role: string; content: un
   ep: { url: string; model: string; key?: string },
   messages: ReadonlyArray<T>,
   send: (messages: T[]) => Promise<R>,
+  signal = turnSignal(),
 ): Promise<R> {
+  signal?.throwIfAborted();
   if (!hasLateSystem(messages)) return send([...messages]);
   const who = createHash("sha256").update(ep.key || "").digest("hex").slice(0, 12);
   const remembered = ep.url + " " + ep.model + " " + who;
@@ -310,6 +329,7 @@ export async function sendLateSystemSafely<T extends { role: string; content: un
   try {
     return await send([...messages]);
   } catch (err) {
+    signal?.throwIfAborted();
     if (!refusesLateSystem(providerWords(err))) throw err;
     const folded = foldLateSystem(messages);
     if (hasLateSystem(folded)) throw err; // a shape folding can't fix: neither remembered nor resent
@@ -799,6 +819,8 @@ async function chatCompletionFullRaw(
     retry?: boolean;
   },
 ): Promise<FullCompletion> {
+  // BZ015: the turn's signal as well as the caller's, so nested calls stop too.
+  const signal = turnSignal(opts?.signal);
   // BASE_URL may or may not end in "/v1" — endpoint() joins paths, never new URL()
   // (an absolute path would REPLACE the base path and drop "/v1").
   const ep = endpoint(opts?.model);
@@ -831,7 +853,7 @@ async function chatCompletionFullRaw(
     // catalog. Measured on glm-5.3-flash: a fact-bearing message returned an empty
     // first choice 8 times in a row, so two tries on one model is not a ceiling
     // that survives a bad provider day (#541).
-    const ladder = modelLadder(model);
+    const ladder = sameModelOnly() ? [model] : modelLadder(model);
     let lastError: unknown = null;
     // T-16: attempts the ladder burns before one answers still spent tokens
     // (the provider reports usage on the empty completion too). They are kept
@@ -859,7 +881,7 @@ async function chatCompletionFullRaw(
       let retriedHere = 0;
       for (let attempt = 0; attempt < 2; attempt++) {
         // The person left: do not even send the next attempt.
-        if (opts?.signal?.aborted) {
+        if (signal?.aborted) {
           opts?.onLedger?.(burnedSoFar());
           throw new TurnAbortedError();
         }
@@ -868,7 +890,7 @@ async function chatCompletionFullRaw(
           body.temperature = Math.min((opts?.temperature ?? 0.7) + 0.2, 1);
         }
         try {
-          const full = await postCompletionFull(body, { signal: opts?.signal, timeoutMs: opts?.timeoutMs });
+          const full = await postCompletionFull(body, { signal, timeoutMs: opts?.timeoutMs });
           // T-16: the call's ledger is the dropped attempts plus the winner,
           // each with its own model. It rides on the result (the main path
           // reads it there) and through onLedger (the side calls).
@@ -961,7 +983,7 @@ async function chatCompletionFullRaw(
       console.error(`[buzzy/llm] gave up after ${retry.attempts} attempt(s): ${transportKind(lastError)}`);
     }
     throw last;
-    }),
+    }, signal),
   );
 }
 
@@ -1012,6 +1034,8 @@ async function chatCompletionStreamRaw(
   // Internal: the retry budget this ladder has spent (CR-65). Callers never pass this.
   _retry?: RetryState,
 ): Promise<FullCompletion> {
+  const signal = turnSignal(opts?.signal);
+  if (signal?.aborted) throw new TurnAbortedError();
   const ep = endpoint(opts?.model);
   // The "How it works" box (boardTrace.ts): each attempt is one blue line, with its model and who
   // serves it. A retry on the next model is its own line (it runs this function again).
@@ -1037,13 +1061,15 @@ async function streamAttempt(
 ): Promise<FullCompletion> {
   const ep = endpoint(opts?.model);
   const model = ep.model;
-  const ladder = _ladder ?? modelLadder(model);
+  // The turn's signal (cancel / leaving), joined with the caller's own.
+  const signal = turnSignal(opts?.signal);
+  const ladder = _ladder ?? (sameModelOnly() ? [model] : modelLadder(model));
   const retry = _retry ?? { attempts: 0, firstAt: 0 };
   const started = Date.now();
   // CR-65 (#743): the first word within 10 s, and no 45 s of silence between
   // words after it — a stream that stalls is a named timeout, not a turn that
   // never ends. The turn's signal ends it the moment the person leaves.
-  const deadline = callDeadline(opts?.firstTokenMs ?? LLM_FIRST_TOKEN_MS, opts?.signal);
+  const deadline = callDeadline(opts?.firstTokenMs ?? LLM_FIRST_TOKEN_MS, signal);
   const decoder = new TextDecoder();
   let buffer = "";
   let content = "";
@@ -1082,50 +1108,58 @@ async function streamAttempt(
       throw requestFailed("LLM", r.status, text);
     }
     return r;
-  });
+  }, signal);
 
   // send() above already threw when there was no body; this only tells TypeScript.
   if (!res.body) throw new Error(`LLM request failed (${res.status}): no body`);
   const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl: number;
-    while ((nl = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (!payload) continue;
-      if (payload === "[DONE]") { completed = true; continue; }
-      let parsed: any;
-      try { parsed = JSON.parse(payload); } catch { continue; }
-      if (parsed.error) throw new Error("LLM stream interrupted by provider error");
-      if (parsed.model) servedModel = String(parsed.model);
-      // T-16: read the usage BEFORE the choices:[] skip drops the frame. An
-      // all-zero usage object is a real zero and flows through; a frame that
-      // never arrives leaves streamUsage null — unknown, not zero.
-      if (parsed.usage && typeof parsed.usage === "object") {
-        streamUsage = {
-          promptTokens: parsed.usage.prompt_tokens ?? 0,
-          completionTokens: parsed.usage.completion_tokens ?? 0,
-          totalTokens: parsed.usage.total_tokens ?? 0,
-        };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      signal?.throwIfAborted();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        signal?.throwIfAborted();
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (!payload) continue;
+        if (payload === "[DONE]") { completed = true; continue; }
+        let parsed: any;
+        try { parsed = JSON.parse(payload); } catch { continue; }
+        if (parsed.error) throw new Error("LLM stream interrupted by provider error");
+        if (parsed.model) servedModel = String(parsed.model);
+        // T-16: read the usage BEFORE the choices:[] skip drops the frame. An
+        // all-zero usage object is a real zero and flows through; a frame that
+        // never arrives leaves streamUsage null — unknown, not zero.
+        if (parsed.usage && typeof parsed.usage === "object") {
+          streamUsage = {
+            promptTokens: parsed.usage.prompt_tokens ?? 0,
+            completionTokens: parsed.usage.completion_tokens ?? 0,
+            totalTokens: parsed.usage.total_tokens ?? 0,
+          };
+        }
+        const choice = parsed.choices?.[0];
+        if (!choice) continue;
+        const delta = choice.delta?.content;
+        if (typeof delta === "string" && delta) {
+          content += delta;
+          emitted = true;
+          // CR-65: past the first word, the clock is silence between words.
+          deadline.rearm(LLM_TIMEOUT_MS);
+          onText(delta);
+        }
+        if (choice.finish_reason) finishReason = String(choice.finish_reason);
       }
-      const choice = parsed.choices?.[0];
-      if (!choice) continue;
-      const delta = choice.delta?.content;
-      if (typeof delta === "string" && delta) {
-        content += delta;
-        emitted = true;
-        // CR-65: past the first word, the clock is silence between words.
-        deadline.rearm(LLM_TIMEOUT_MS);
-        onText(delta);
-      }
-      if (choice.finish_reason) finishReason = String(choice.finish_reason);
     }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
   }
+  signal?.throwIfAborted();
   if (!completed && !finishReason) throw new Error("LLM stream interrupted before completion");
   } catch (err) {
     // CR-65 (#743): nothing reached the person, so the SAME call on the next

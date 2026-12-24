@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { getSql } from "@/lib/db";
+import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "./lockdown";
 
 /**
  * Music, from ElevenLabs.
@@ -198,11 +199,17 @@ export async function generateMusic(prompt: string, lengthMs = 20000, opts: { in
  * audio from the web while the gateway refused the same account (measured:
  * plan=free, POST /api/buzzy/music → 200, 144,620 B). Every server-side call goes
  * through this function so there is one place that can spend our music quota.
+ *
+ * It is also the one place that keeps Lockdown for music: asked here, before anything is
+ * reserved, so a route, the studio, a book and the desktop app all get the same answer.
  */
 export async function gatedMusic(userId: string, prompt: string, lengthMs = 20000, opts: { instrumental?: boolean } = {}): Promise<MusicResult> {
+  if (await lockdownNow(await getSql(), userId)) {
+    return { ok: false, code: LOCKDOWN_CODE, uncharged: true, error: `Music is off in Lockdown. ${LOCKDOWN_WHERE}` };
+  }
   const seconds = Math.max(3, Math.round(lengthMs / 1000));
-  const { checkQuota, recordUsage } = await import("./entitlements");
-  const verdict = await checkQuota({ userId, scope: "music", units: seconds });
+  const { reserveMusic, recordUsage } = await import("./entitlements");
+  const verdict = await reserveMusic({ userId, seconds, model: "music_v2_5" });
   if (!verdict.ok) {
     await recordUsage({
       userId,
@@ -220,6 +227,7 @@ export async function gatedMusic(userId: string, prompt: string, lengthMs = 2000
   await recordUsage({
     userId,
     scope: "music",
+    reservationId: verdict.reservationId,
     units: made.ok ? seconds : 0,
     ms: Date.now() - started,
     status: made.ok ? "ok" : "failed",
