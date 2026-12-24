@@ -35,6 +35,8 @@ export class RuntimeSupervisor {
     this.onLog = onLog;
     this.child = null;
     this.runtime = null;
+    this.starting = null;
+    this.lastPort = null;
     this.stopping = false;
   }
 
@@ -53,9 +55,14 @@ export class RuntimeSupervisor {
     return this.runtime.token;
   }
 
-  async start({ timeoutMs = 90_000 } = {}) {
-    if (this.runtime) return this.runtime;
+  /** One start at a time: two launchers would open the same database. */
+  start(opts) {
+    if (this.runtime) return Promise.resolve(this.runtime);
+    this.starting ??= this.launch(opts).finally(() => { this.starting = null; });
+    return this.starting;
+  }
 
+  async launch({ timeoutMs = 90_000 } = {}) {
     const launcher = join(this.root, "scripts", "beezilla-local.mjs");
     if (!existsSync(launcher)) throw new Error(`local runtime launcher missing: ${launcher}`);
 
@@ -76,6 +83,8 @@ export class RuntimeSupervisor {
         ELECTRON_RUN_AS_NODE: "1",
         BZ_DATA_DIR: this.dataDir,
         BZ_RUNTIME: "local",
+        // An open window's address holds the port, so a restart asks for the same one again.
+        ...(this.lastPort ? { PORT: String(this.lastPort) } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -109,6 +118,7 @@ export class RuntimeSupervisor {
         const probe = await this.probe(rt);
         if (probe.ok) {
           this.runtime = rt;
+          this.lastPort = rt.port;
           return rt;
         }
         lastProbe = probe;
@@ -142,9 +152,12 @@ export class RuntimeSupervisor {
       if (rt) {
         this.onLog(`[supervisor] BZ_SKIP_READY_PROBE=1 — opening the window without a healthy probe. ${message}`);
         this.runtime = rt;
+        this.lastPort = rt.port;
         return rt;
       }
     }
+    // Not left behind: the next start would open the database beside it.
+    if (alive) child.kill("SIGTERM");
     throw new Error(message);
   }
 
@@ -217,8 +230,16 @@ export class RuntimeSupervisor {
   /** Graceful stop: the runtime flushes PGLite before exiting. */
   async stop({ timeoutMs = 20_000 } = {}) {
     this.stopping = true;
+    // One that is still starting is let come up first, then stopped like any other.
+    if (this.starting) await Promise.race([this.starting.catch(() => {}), new Promise((r) => setTimeout(r, timeoutMs).unref())]);
     const rt = this.runtime ?? this.readRuntimeFile();
     if (!rt?.pid) return;
+    // A file left by a crash or a power cut: its process is gone, and the number may be another
+    // program's by now. Only one that still answers as BeeZilla is ended.
+    if (!this.runtime && !(await this.isHealthy(rt))) {
+      rmSync(this.runtimeFile, { force: true });
+      return;
+    }
     try {
       process.kill(rt.pid, "SIGTERM");
     } catch {
