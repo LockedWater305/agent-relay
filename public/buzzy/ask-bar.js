@@ -49,6 +49,7 @@
   var seq = 0, asking = false, again = false, off = false;
   var soonTimer = 0, lookTimer = 0, thanksTimer = 0, raf = 0;
   var pressed = false, dragging = false, lastAct = 0;
+  var byHerFace = false;  // the person asked for it: it stays under the mouse
   var cameFrom = null, ro = null, now = 0, aim = 0, leaving = null, away = null, sayTimer = 0;
 
   function Data() { return window.BeeZillaHiveData; }
@@ -190,6 +191,12 @@
     p.said.hidden = true;
     p.inner.appendChild(p.said);
     p.bar.appendChild(p.inner);
+    // The bubble hovers over the page, so it may never be in the way: the mouse coming near, or a tap on it
+    // beside its buttons, sends it to her. Brought back by hand it stays until it is answered or put away.
+    if (where === "bubble") {
+      p.bar.addEventListener("pointerenter", function (e) { if (e.pointerType === "mouse" && !byHerFace && mode === "up" && !p.bar.contains(document.activeElement)) putAway(); });
+      p.bar.addEventListener("click", function (e) { if (!byHerFace && mode === "up" && !e.target.closest("button, .bzask-more")) putAway(); });
+    }
     p.bar.addEventListener("focusin", function (e) { if (e.relatedTarget && !p.bar.contains(e.relatedTarget)) cameFrom = e.relatedTarget; });
     return p;
   }
@@ -277,6 +284,7 @@
     clearTimeout(lookTimer);
     if (leaving) leaving();                                 // the one before is still on its way out
     mode = "up";
+    byHerFace = !!byHand;
     parts = build();
     cameFrom = null;
     setAway(null);
@@ -314,11 +322,28 @@
   function putAway() {
     if (!parts || mode === "busy") return;
     if (mode !== "up") { done(); return; }                  // heard or answered already: nothing is left of it
-    var had = parts.bar.contains(document.activeElement);
+    var had = parts.bar.contains(document.activeElement), from = parts.bar.getBoundingClientRect();
     setAway(q.id);
     mark();
+    drift(from);
     if (had) { var b = shows(headBtn) ? headBtn : stripBtn; if (b && b.isConnected) b.focus({ preventScroll: true }); }
     leave();
+  }
+  // Put away, it goes into her face as a little cloud: where to find it, shown once. Only a picture; nothing
+  // waits for it, and with reduced motion there is none.
+  function drift(from) {
+    var b = shows(headBtn) ? headBtn : stripBtn, face = document.querySelector('#bzAgents [data-agent="bzilla"]');
+    var to = shows(face) && shows(stripBtn) && b === stripBtn ? face : b;
+    if (calm() || !shows(to) || !to.animate) return;
+    var end = to.getBoundingClientRect(), cloud = el("span", "bzask-cloud", { "aria-hidden": "true" });
+    for (var i = 0; i < 4; i++) cloud.appendChild(el("i"));
+    var x = where === "bar" ? from.left + 36 : from.left + from.width / 2, y = from.top + Math.min(from.height, 90) / 2;
+    cloud.style.left = x - 28 + "px"; cloud.style.top = y - 20 + "px";
+    document.body.appendChild(cloud);
+    var dx = end.left + end.width / 2 - x, dy = end.top + end.height / 2 - y;
+    cloud.animate([{ transform: "scale(.6)", opacity: 0 }, { transform: "scale(1.15)", opacity: .95, offset: .3 }, { transform: "translate(" + dx + "px," + dy + "px) scale(.25)", opacity: .2 }],
+      { duration: 420, easing: "ease-in" }).onfinish = function () { cloud.remove(); };
+    setTimeout(function () { cloud.remove(); }, 900);         // a tab in the background never says finished
   }
   // Back to where the person was before they came into the bar, or to BeeZilla.
   function giveBack() {
@@ -408,6 +433,16 @@
     e.preventDefault();
     e.stopImmediatePropagation();                           // one press, one thing closed
     putAway();
+  }, true);
+
+  // While a question waits with her, a press on her own face brings it up at once. The next press opens her
+  // panel (or, on a phone, goes home) as always.
+  document.addEventListener("click", function (e) {
+    if (!isAway() || locked() || !e.target.closest || e.target.closest(".bzask-one")) return;
+    if (!e.target.closest('#bzAgents [data-agent="bzilla"], header .bz-brandrow > .bz-brand')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    reopen();
   }, true);
 
   window.addEventListener("bz:talked", function () { soon(); });

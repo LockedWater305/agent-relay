@@ -110,6 +110,12 @@ html.bz-focus #bzAsk { display: none; }
   #bzAskHead::after { content: "?"; font-size: 22px; font-weight: 800; line-height: 1; }
 }
 
+/* The cloud that carries it to her: four hexagons, since nothing here is round. */
+.bzask-cloud { position: fixed; z-index: 60; width: 56px; height: 40px; pointer-events: none; }
+.bzask-cloud i { position: absolute; width: 26px; height: 30px; background: #f2f2f2; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.bzask-cloud i:nth-child(1) { left: 0; top: 10px; } .bzask-cloud i:nth-child(2) { left: 15px; top: 0; } .bzask-cloud i:nth-child(3) { left: 30px; top: 10px; } .bzask-cloud i:nth-child(4) { left: 15px; top: 12px; background: #dcdcdc; }
+@media (forced-colors: active) { .bzask-cloud { display: none; } }
+
 .bzask-sr { position: fixed; top: 0; left: 0; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (forced-colors: active) { #bzAsk .bzask-btn, #bzAsk .bzask-x, #bzAskStrip, #bzAskHead { border: 1px solid ButtonText; } #bzAsk .bzask-more:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; } }
 @media print { #bzAsk, #bzAskStrip, #bzAskHead { display: none !important; } html.bz-asking header.bz-chrome-head { border-top-width: 0 !important; } }

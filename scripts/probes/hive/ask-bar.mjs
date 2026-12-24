@@ -295,6 +295,16 @@ export async function run(browser, check) {
     check(`${width}: the bubble hovers beside her and moves nothing`, b.where === "bubble" && b.h > 40 && b.left >= Math.max(0, b.strip) && b.right <= width && b.top < 20 && !b.asking, b);
     clean(check, `${width}: the bubble`, await audit(page, BAR));
     await shot(page, `ask-bar-${width}-bubble`);
+    // It never stands in the way: the mouse, or a tap beside its buttons, sends it to her. Her face brings it back,
+    // and then it stays under the mouse until the X.
+    if (width < 700) await page.touchscreen.tap(b.left + b.h / 2 + 60, 66 + 24); else await page.mouse.move(b.left + 90, 34 + 20, { steps: 3 });
+    await gone(page);
+    check(`${width}: the bubble is out of the way at once, with nothing sent`, posts(hive).length === 0 && await page.locator(width < 700 ? "#bzAskHead" : "#bzAskStrip").isVisible());
+    await page.mouse.move(width - 5, height - 5);
+    await page.click(width < 700 ? "header .bz-brandrow > .bz-brand" : '#bzAgents [data-agent="bzilla"]');
+    await up(page);
+    await page.mouse.move(b.left + 90, 34 + 60, { steps: 3 });
+    check(`${width}: a press on her own face brings it back, and it stays`, !!(await page.$("#bzAsk:not([inert])")) && !(await page.evaluate(() => document.documentElement.classList.contains("bz-agent-panel"))));
     await press(page, "Put it away for now");
     await gone(page);
     check(`${width}: the bubble's X puts it away too`, posts(hive).length === 0 && await page.locator(width < 700 ? "#bzAskHead" : "#bzAskStrip").isVisible());
