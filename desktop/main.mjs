@@ -18,7 +18,7 @@ import { RuntimeSupervisor } from "./supervisor.mjs";
 import { ROOT } from "./paths.mjs";
 import { installLogging, logLine, logPaths, withoutTheirWords } from "./logger.mjs";
 import { whereLinkOpens } from "./links.mjs";
-import { offersSettings } from "./window-rules.mjs";
+import { offersSettings, spellingAllowed } from "./window-rules.mjs";
 import { browserSignIn, cloudBaseUrl, connectAccount, DEFAULT_CLOUD_URL } from "./connect.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
@@ -624,6 +624,18 @@ async function createWindow() {
     callback({ requestHeaders: details.requestHeaders });
   });
 
+  // Off until the mode is known, then again on every page and every change of the mode.
+  ses.setSpellCheckerEnabled(false);
+  const followMode = async () => {
+    let privacy = null;
+    try {
+      const r = await fetch(`${base}/api/buzzy/privacy`, { headers: { Authorization: `Bearer ${supervisor.token}` } });
+      if (r.ok) privacy = await r.json();
+    } catch { /* the engine is restarting: stays off until the next page */ }
+    ses.setSpellCheckerEnabled(spellingAllowed({ url: mainWindow?.webContents.getURL() ?? "", privacy }));
+  };
+  ses.webRequest.onCompleted({ urls: [`${base}/api/buzzy/privacy*`] }, ({ method }) => { if (method !== "GET") void followMode(); });
+
   mainWindow = new BrowserWindow({
     width: 1200,
     height: 840,
@@ -649,6 +661,7 @@ async function createWindow() {
   });
 
   openLinksWhereTheyBelong(mainWindow);
+  mainWindow.webContents.on("did-finish-load", () => void followMode());
 
   mainWindow.webContents.on("did-fail-load", (_e, code, desc, url) =>
     console.log(`[desktop] load failed ${code} ${desc} ${url}`),

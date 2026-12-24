@@ -20,10 +20,10 @@ import { HERE, STANDIN_SAYS, isLoopback, must, packagedApp, processesWith, redac
 /** What a new person may see first: setup, or Talk itself. */
 const FIRST_PAGE = /^\/buzzy\/(setup|talk)$/;
 /**
- * Addresses the window itself may ask for beyond this computer: the update check, and Chromium's
- * spelling dictionary, which Electron downloads once from Google's file server.
+ * Addresses the window itself may ask for beyond this computer: the update check and nothing else.
+ * The run chooses Lockdown, where Chromium's spelling dictionary (from Google) isn't fetched either.
  */
-const MAY_ASK = [/(^|\.)github\.com$/, /(^|\.)githubusercontent\.com$/, /^redirector\.gvt1\.com$/, /\.gvt1\.com$/];
+const MAY_ASK = [/(^|\.)github\.com$/, /(^|\.)githubusercontent\.com$/];
 
 const program = process.argv[2] || packagedApp()?.program;
 if (!program || !existsSync(program)) {
@@ -209,6 +209,7 @@ try {
   await step("Talk has its box and its microphone button", async () => {
     // Somebody who left setup for later goes straight to Talk from then on.
     await win.run(`await fetch("/api/buzzy/setup", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ later: true }) });`);
+    await win.run(`await fetch("/api/buzzy/privacy", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "lockdown" }) });`);
     await win.load(`${origin}/buzzy/talk`);
     must((await win.run("return location.pathname")) === "/buzzy/talk", "Talk sent the owner away", await win.run("return location.href"));
     for (const id of ["chatInput", "micBtn"]) must((await win.run(`return ${seen(id)}`)) === "seen", `#${id} is not on the screen`, await win.run(`return ${seen(id)}`));
@@ -262,7 +263,7 @@ try {
     must(!readFileSync(file, "utf8").includes(theirKey), "the key is in main.log");
   });
 
-  await step("the window asked nobody outside this computer but the update check and the spelling dictionary", () => {
+  await step("the window asked in Lockdown nobody outside this computer but the update check", () => {
     must(existsSync(netLog), "Chromium wrote no record of its requests, so nothing can be said about them");
     const hosts = new Set();
     for (const m of readFileSync(netLog, "utf8").matchAll(/"url":"((?:https?|wss?):\/\/[^"]+)"/g)) { try { hosts.add(new URL(m[1]).hostname); } catch { /* cut off at the end of the file */ } }

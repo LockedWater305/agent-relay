@@ -8,6 +8,16 @@ const pathOf = (url) => {
 };
 
 /**
+ * May the spelling checker be on? Chromium fetches its dictionary from Google once, so it is off in
+ * Lockdown, and off while someone new is still in setup and has chosen no mode. A mode that can't
+ * be read counts as Lockdown.
+ */
+export function spellingAllowed({ url, privacy }) {
+  if (!privacy?.mode || privacy.mode === "lockdown") return false;
+  return Boolean(privacy.saved) || pathOf(url) !== "/buzzy/setup";
+}
+
+/**
  * Should the Settings window open by itself now?
  *
  * Without an AI the app can only refuse, so a start with none opens Settings, once. Someone new

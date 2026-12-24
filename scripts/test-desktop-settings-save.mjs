@@ -47,6 +47,7 @@ async function page(state = {}, overrides = {}) {
       getClientRects() { return this.hidden ? [] : [{}]; },
       focus() {
         if (this.disabled || this.hidden || activeElement === this) return;
+        // eslint-disable-next-line @typescript-eslint/no-this-alias -- the fake page has to know which element has the focus
         activeElement = this;
         for (const notice of focusListeners) notice({ target: this });
       },

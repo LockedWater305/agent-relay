@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { withoutTheirWords } from "../desktop/logger.mjs";
 import { whereLinkOpens } from "../desktop/links.mjs";
-import { offersSettings } from "../desktop/window-rules.mjs";
+import { offersSettings, spellingAllowed } from "../desktop/window-rules.mjs";
 
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 let pass = 0, fail = 0;
@@ -43,6 +43,15 @@ ok("the launcher sends a first visit to setup and rations nothing; the Linux ser
   assert.match(launcher, /BZ_SETUP_FIRST_VISIT: \(process\.env\.BZ_SETUP_FIRST_VISIT \?\? ""\)\.trim\(\) \|\| "1"/);
   assert.match(launcher, /BZ_DEFAULT_PLAN: \(process\.env\.BZ_DEFAULT_PLAN \?\? ""\)\.trim\(\) \|\| "pro"/);
   assert.match(read("linux/gateway.mjs"), /BZ_SETUP_FIRST_VISIT: process\.env\.BZ_SETUP_FIRST_VISIT \|\| "0"/);
+});
+
+ok("the spelling dictionary is fetched only once a mode other than Lockdown counts", () => {
+  const at = (url, privacy) => spellingAllowed({ url, privacy });
+  assert.equal(at(TALK, { mode: "lockdown", saved: true }), false);
+  assert.equal(at(TALK, null), false, "a mode that can't be read counts as Lockdown");
+  assert.equal(at(SETUP, { mode: "advocate", saved: false }), false, "nothing is chosen yet");
+  assert.equal(at(SETUP, { mode: "advocate", saved: true }), true);
+  assert.equal(at(TALK, { mode: "advocate", saved: false }), true);
 });
 
 console.log("\nThe window that holds the keys\n");

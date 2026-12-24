@@ -58,6 +58,12 @@ export default tseslint.config(
     files: ["desktop/**/*.cjs"],
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
+  {
+    // The Linux server has no React in it (its `use` is a TLS helper), and its checks look for
+    // control characters in names and headers on purpose.
+    files: ["linux/**/*.mjs"],
+    rules: { "react-hooks/rules-of-hooks": "off", "no-control-regex": "off" },
+  },
   // Disable rules that conflict with Prettier formatting.
   prettier,
 );

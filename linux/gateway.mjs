@@ -41,7 +41,7 @@ function config(env) {
   let publicOrigin;
   if (env.BZ_PUBLIC_URL?.trim()) {
     let url;
-    try { url = new URL(env.BZ_PUBLIC_URL.trim()); } catch {}
+    try { url = new URL(env.BZ_PUBLIC_URL.trim()); } catch { /* best effort */ }
     if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password
       || url.pathname !== "/" || url.search || url.hash || !authority(url.host)) {
       throw new Error("Set BZ_PUBLIC_URL to an HTTP or HTTPS origin, such as https://beezilla.example.org.");
@@ -126,8 +126,8 @@ function serviceLogs(dir) {
 function appVersion() {
   // The packaged version sits next to app/. The checkout's root package has
   // the shared engine version, so use the desktop BeeZilla release version.
-  try { return readFileSync(join(ROOT, "../VERSION"), "utf8").trim(); } catch {}
-  try { return JSON.parse(readFileSync(join(ROOT, "desktop/package.json"), "utf8")).version; } catch {}
+  try { return readFileSync(join(ROOT, "../VERSION"), "utf8").trim(); } catch { /* best effort */ }
+  try { return JSON.parse(readFileSync(join(ROOT, "desktop/package.json"), "utf8")).version; } catch { /* best effort */ }
   return "unknown";
 }
 

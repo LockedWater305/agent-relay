@@ -407,7 +407,8 @@ async function makeOldFolder(dir) {
   const LATER = new Set(["0052_mission_lanes.sql", "0053_project_lanes_enforce.sql", "0055_stale_sweep_backfill.sql"]);
   const files = readdirSync(join(APP, "migrations")).filter((f) => f.endsWith(".sql") && f < "0056" && !LATER.has(f)).sort();
   mkdirSync(dir, { recursive: true });
-  const { PGlite } = await import(pathToFileURL(createRequire(join(APP, "package.json")).resolve("@electric-sql/pglite")).href);
+  // The installed runtime carries PGlite inside its bundle, so this takes the package it was built from.
+  const { PGlite } = await import(pathToFileURL(createRequire(join(HERE, "..", "package.json")).resolve("@electric-sql/pglite")).href);
   const pg = new PGlite({ dataDir: dir });
   try {
     await pg.exec("create table if not exists _migrations (name text primary key, applied_at timestamptz not null default now())");

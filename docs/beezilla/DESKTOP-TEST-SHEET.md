@@ -114,8 +114,9 @@ Watch: on Windows, Resource Monitor › Network › **TCP Connections**, tick ev
 | 22 | Choose Open | It says why Open isn't there on a computer, and the mode stays |
 
 Known and allowed: `github.com` and its download servers a few seconds after each start (the update check);
-`redirector.gvt1.com`, once, for the spelling dictionary (Chromium's own); with a connected account
-`beezilla.net`, for its pass and for what comes down. Anything else is a finding: note the address and the time.
+with a connected account
+`beezilla.net`, for its pass and for what comes down. Outside Lockdown the window also asks
+`redirector.gvt1.com`, once, for the spelling dictionary (Chromium's own). Anything else is a finding: note the address and the time.
 
 ## F. The practice Hive
 

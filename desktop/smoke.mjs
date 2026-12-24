@@ -22,7 +22,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import * as nodeModule from "node:module";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -254,7 +254,26 @@ try {
   fail(`threw: ${err?.message ?? err}`);
 }
 
-console.log(`\nsmoke: ${ok}/7 checks passed against ${APP}`);
+// The installer leaves node_modules out, so whatever the server imports by name has to be in the
+// bundle or in Node itself. A missing one shows only when somebody first uses that feature.
+{
+  const server = join(APP, ".output/server");
+  const missing = new Set();
+  for (const f of readdirSync(server, { recursive: true }).map(String).filter((f) => /\.m?js$/.test(f))) {
+    const text = readFileSync(join(server, f), "utf8");
+    const from = nodeModule.createRequire(join(server, f));
+    for (const m of text.matchAll(/^(?:import|export)\s[^"'\n;]*?from\s*["']([^"'.\/][^"']*)["']|^import\s*["']([^"'.\/][^"']*)["']|\bimport\(["']([^"'.\/][^"']*)["']\)/gm)) {
+      const name = m[1] ?? m[2] ?? m[3];
+      if (nodeModule.isBuiltin(name) || name.startsWith("#")) continue;
+      try { from.resolve(name); } catch (err) { if (err.code === "MODULE_NOT_FOUND") missing.add(`${name} (${f})`); }
+    }
+  }
+  if (missing.size) fail(`the installed server imports what it doesn't carry: ${[...missing].join(", ")}`);
+  console.log("PASS  everything the server imports by name is inside the app");
+  ok++;
+}
+
+console.log(`\nsmoke: ${ok}/8 checks passed against ${APP}`);
 
 // The two below start the app themselves, on folders of their own.
 await new Promise((gone) => {
@@ -281,6 +300,14 @@ if (program) {
   bad.push("smoke-window");
 } else {
   console.log("SKIP  smoke-window: only the staged runtime is here, not the packaged program, so NO window was opened");
+}
+// The desktop line's own suites, where the checkout, its build and Electron are all at hand. Left
+// out: the two that talk to the real beezilla.net and to a real search account.
+if (process.env.CI) {
+  console.log("\nrun-local-suites.mjs");
+  const suites = ["local runtime", "cli", "orphans", "supervisor", "settings", "first run", "inference", "expiry", "search credentials", "search managed", "search reconnect", "recipe"];
+  const r = spawnSync("xvfb-run", ["-a", process.execPath, join(ROOT, "scripts/run-local-suites.mjs"), ...suites], { cwd: ROOT, stdio: "inherit", timeout: 12 * 60_000, killSignal: "SIGKILL" });
+  if (r.status !== 0) bad.push("the desktop suites");
 }
 if (bad.length) fail(`${bad.join(" and ")} did not pass`);
 stop(0);
