@@ -20,7 +20,7 @@ function browser(who) {
     const window = { addEventListener: (t, f) => (on[t] ||= []).push(f), dispatchEvent: (e) => { if (e.type === "bz:privacy") heard.push(e.detail.mode); (on[e.type] || []).forEach((f) => f(e)); } };
     const tab = { window, heard, mode: () => window.bzPrivacy(), fire: (t, e = {}) => (on[t] || []).forEach((f) => f({ type: t, ...e })),
       comesBack: () => { doc.visibilityState = "hidden"; tab.fire("visibilitychange"); doc.visibilityState = "visible"; tab.fire("visibilitychange"); } };
-    const write = (key, v) => { const was = kept.get(key) ?? null; if (v === was) return; v === null ? kept.delete(key) : kept.set(key, v); tabs.forEach((t) => t !== tab && t.fire("storage", { key, newValue: v, oldValue: was })); };
+    const write = (key, v) => { const was = kept.get(key) ?? null; if (v === was) return; if (v === null) kept.delete(key); else kept.set(key, v); tabs.forEach((t) => t !== tab && t.fire("storage", { key, newValue: v, oldValue: was })); };
     let now = 1e6;
     tab.later = (ms) => { now += ms; };
     const ctx = vm.createContext({
@@ -30,7 +30,7 @@ function browser(who) {
       setTimeout: () => 0,
       fetch: async (_url, init) => {
         const put = init.method === "PUT";
-        put ? who.puts++ : who.gets++;
+        if (put) who.puts++; else who.gets++;
         if (put && who.hold) await who.hold;
         if (who.down) return { ok: false, status: 500, json: async () => ({}) };
         if (put) who.mode = JSON.parse(init.body).mode;

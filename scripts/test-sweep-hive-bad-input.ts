@@ -20,7 +20,7 @@ const me = new Person(sql, o), other = new Person(sql, o), third = new Person(sq
 await other.skill({ skill: "logos", honey: 20, days: 3 });
 await me.skill({ skill: "logos", honey: 20, days: 3 });
 const SECRET = "Zebulon Quartermaine 0612345678";
-const ODD: unknown[] = [undefined, null, true, false, 0, -1, 1.5, 1e309, -1e309, Number.NaN, 2 ** 31, 2 ** 53, "", " ", "5", "1e3", "\u0000", "\uD800", "\u202Elogos", "ｌｏｇｏｓ", "логотип", "🐝".repeat(50),
+const ODD: unknown[] = [undefined, null, true, false, 0, -1, 1.5, Infinity, -Infinity, Number.NaN, 2 ** 31, 2 ** 53, "", " ", "5", "1e3", "\u0000", "\uD800", "\u202Elogos", "ｌｏｇｏｓ", "логотип", "🐝".repeat(50),
   "'; DROP TABLE buzzy_hive_posts; --", "$1", "%s", "../../etc/passwd", "__proto__", "constructor", "toString", "hasOwnProperty", SECRET, [], ["logos"], [[]], {}, { skill: "logos" }, { toString: "x" }, "x".repeat(1_000_000)];
 const what = (v: unknown): string => { const s = typeof v === "string" ? JSON.stringify(v) : v === undefined ? "undefined" : Number.isNaN(v) ? "NaN" : JSON.stringify(v); return String(s).slice(0, 40); };
 

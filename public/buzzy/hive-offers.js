@@ -430,7 +430,7 @@
     // One of their own flows, to keep with the offer. Its steps are for them.
     var flow = T.el("select", "", { name: "madeWith", "data-key": "skill:flow" }), flowBox = T.el("div", "bzo-made", { hidden: true }), flows = null;
     var steps = T.el("ol", "bzo-steps", { hidden: true });
-    put(flowBox, field("Made with (optional)", flow), steps, T.words("p", "bzx-hint", "A flow or recipe you saved. It stays in your account, and others never see it. Ones that may hold something private aren\u2019t in this list."));
+    put(flowBox, field("Made with (optional)", flow), steps, T.words("p", "bzx-hint", "A flow or recipe you saved, or a draft BeeZilla made from your finished work. Pick the draft and it\u2019s kept with your recipes when you send this. It all stays in your account, and others never see it. Ones that may hold something private aren\u2019t in this list."));
     function look(kind) {
       clearTimeout(wait);
       var mine = ++asked;

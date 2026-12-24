@@ -23,7 +23,7 @@ const schema = async () => ({
   indexes: await rows("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public' ORDER BY 1"),
 });
 /** What is in every table, by the columns it had to begin with. */
-let columnsOf: Record<string, string[]> = {};
+const columnsOf: Record<string, string[]> = {};
 const contents = async () => {
   const out: Record<string, unknown[]> = {};
   for (const [table, columns] of Object.entries(columnsOf)) {
