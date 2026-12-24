@@ -17,9 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [after, before]
+        side: [after]
         kind: [probes]
-        shard: [0]
+        shard: [0, 1, 2]
     env:
       SITE: ${{ github.workspace }}/site
       OUT: ${{ github.workspace }}/out
@@ -56,8 +56,7 @@ jobs:
           (cd site && nohup node scripts/stand-in-model.mjs --port 8246 --delay 900 > /tmp/model.log 2>&1 &)
           (cd site && PORT=8090 NITRO_PORT=8090 HOST=127.0.0.1 BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8090,http://localhost:8090 BZ_CONSUMER_HOSTS=127.0.0.1 BZ_DEFAULT_PLAN=pro AGENT_RELAY_DEV_MAIL=1 BZ_CHAT_BASE_URL=http://127.0.0.1:8246/v1 BZ_CHAT_KEY=ci-stand-in BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in nohup node .output/server/index.mjs > /tmp/server.log 2>&1 &)
           for _ in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:8090/buzzy/login && break; sleep 1; done
-          cp kit/look/probe-dbg-*.mjs site/scripts/
-          ONLY="dbg-view board-view" node kit/look/probes.mjs 0 1 || true
+          node kit/look/probes.mjs $SHARD 3 || true
           mkdir -p out && tail -c 200000 /tmp/server.log > "out/server-$SHARD.log"
       - name: A video book, made with stand-ins
         if: matrix.kind == 'book'
