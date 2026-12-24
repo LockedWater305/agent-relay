@@ -761,7 +761,7 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
     return `${name} is not offered in this turn — the material in hand is the subject and the words never asked for the web. Ask for the web in words and it comes back.`;
   }
   if (ctx.lockdown && policy.egress) {
-    return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy mode in Settings switches it back.`;
+    return `${name} is off in Lockdown, because it reaches outside BeeZilla. The privacy mode in Settings switches it back.`;
   }
   if (ctx.lockdown && policy.lockdownReason) return `${name} is off in Lockdown — ${policy.lockdownReason}`;
   if (policy.gate === "hive" && !allowed(policy, ctx)) {

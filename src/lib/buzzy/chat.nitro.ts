@@ -1312,7 +1312,7 @@ export default defineEventHandler(async (event) => {
       const sqlStart = await getSql();
       if (body.privacy === "lockdown" || (await lockdownOn(sqlStart, user.id))) {
         setResponseStatus(event, 403);
-        return { ok: false, error: "Videos are off in Lockdown — nothing leaves BeeZilla.", code: "lockdown" };
+        return { ok: false, error: "Videos are off in Lockdown, because an outside video maker makes them.", code: "lockdown" };
       }
       if (!clipConfigured()) {
         setResponseStatus(event, 503);
@@ -3776,7 +3776,7 @@ export default defineEventHandler(async (event) => {
         key: "localOnly",
         label: "Private — stay on this machine",
         kind: "toggle",
-        hint: "only models that run here; nothing leaves your computer",
+        hint: "only AI models on this computer answer you; other parts, like looking on the web, can still go out",
       },
       {
         key: "provider",
@@ -5672,7 +5672,7 @@ export default defineEventHandler(async (event) => {
     const modes = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
     if (modes[0]?.mode === "lockdown") {
       setResponseStatus(event, 403);
-      return { code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch privacy modes in Settings if you want to share this document." };
+      return { code: "privacy_lockdown", error: "Lockdown is on, so documents are not shared. Switch privacy modes in Settings if you want to share this one." };
     }
     // Retry idempotent (QA-16): an active link for the same doc+version is
     // returned, never duplicated.

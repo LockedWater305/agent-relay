@@ -125,7 +125,8 @@ export const MODE_WORDS: Record<PrivacyMode, string> = {
 };
 export const CONFIRM_OPEN =
   "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
-  "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
+  "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once. " +
+  "Open isn't meant for a business, client work or anything private.";
 /** The product's host, printed in the copy. Review (room 14771): a hardcoded
  *  app.beezilla.net would keep saying the new host after a rollback, so the words
  *  follow the same knob the links do. */

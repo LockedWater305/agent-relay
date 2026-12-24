@@ -3060,7 +3060,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     if (wantsVideo) {
       videoRefusal = { code: "lockdown", error: "Videos are off in Lockdown" };
       messages[0]!.content +=
-        "\n\nThe owner asked for a video, but they chose Lockdown, so nothing leaves BeeZilla. " +
+        "\n\nThe owner asked for a video, but they chose Lockdown, so the video maker is off. " +
         "Say it is off in Lockdown and that the privacy mode in Settings switches it back. " +
         "Do not describe the video.";
     }
@@ -3524,7 +3524,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       if (made && !plan) {
         threeDRefusal = { code: "lockdown", error: "3D models are off in Lockdown" };
         req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "failed", detail: threeDRefusal.error });
-        messages[0]!.content += "\n\nNo 3D model was started: Lockdown came on, and nothing leaves BeeZilla in that mode. Say so in one sentence, and that the privacy mode in Settings switches it back.";
+        messages[0]!.content += "\n\nNo 3D model was started: Lockdown came on, and the 3D maker is off in that mode. Say so in one sentence, and that the privacy mode in Settings switches it back.";
       }
       const fromWords = from
         ? `their picture${from.label ? ` “${from.label}”` : ""}${from.ids.length > 1 ? ` and ${from.ids.length - 1} more view${from.ids.length > 2 ? "s" : ""} of it` : ""}`

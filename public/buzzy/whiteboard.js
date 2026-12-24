@@ -6381,7 +6381,7 @@
         return;
       }
       if (window.bzPrivacy && window.bzPrivacy() === "lockdown") {
-        videoFailed(v, "Videos are off in Lockdown — nothing leaves BeeZilla.");
+        videoFailed(v, "Videos are off in Lockdown, because an outside video maker makes them.");
         return;
       }
       var attempt = uid();

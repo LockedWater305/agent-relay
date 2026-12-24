@@ -178,7 +178,7 @@ export async function runBookTurn(opts: {
   if (t.kind === "start") {
     if (opts.lockdown) {
       return {
-        note: "\n\nThe person asked for a video book, but they chose Lockdown, so nothing leaves BeeZilla and no pictures, voices or music can be made. Say it is off in Lockdown and that the privacy mode in Settings switches it back. Do not describe a book.",
+        note: "\n\nThe person asked for a video book, but they chose Lockdown, so no pictures, voices or music can be made. Say it is off in Lockdown and that the privacy mode in Settings switches it back. Do not describe a book.",
         refusal: { code: "lockdown", error: "Video books are off in Lockdown" },
       };
     }
