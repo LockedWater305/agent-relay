@@ -122,6 +122,7 @@ await ok("a need waits for a yes, and until then nothing is up", async () => {
   assert.equal(m.offers.length, 0, "an offer came in for something that was never sent");
   assert.equal(m.asks.length, 1);
   assert.equal(m.question?.id, ask.id);
+  assert.match(`${m.question!.line} ${m.question!.detail}`, /practice Hive.*made up/, "the question doesn't say it is practice");
   const kept = JSON.stringify(await run("SELECT * FROM buzzy_hive_posts WHERE user_id = $1", [ada.id])) + JSON.stringify(m);
   assert.ok(!/harbour|spring|launch/i.test(kept), "the person's own words were kept or shown");
 });
@@ -193,6 +194,8 @@ await ok("a skill: a yes to offer it, somebody made up wants it, a yes to do it,
   await p.post(`asks/${r.ask.id}`, { answer: "yes" });
   const work = await p.until("somebody who wants it", (m) => m.asks.find((a) => a.category === "hive_work"), 80);
   assert.equal(work.risk, 8);
+  assert.match(work.line, /^A made-up buyer wants your infographics for \d+ trial honey\. Do it\?$/);
+  assert.match(work.words, /trial honey.*made-up buyer/);
   const t0 = (await p.market()).trades.find((t) => t.id === work.tradeId)!;
   assert.deepEqual([t0.side, t0.state, t0.turn], ["selling", "agreeing", "you"]);
   const yes = await p.post(`asks/${work.id}`, { answer: "yes" });
@@ -374,7 +377,9 @@ await ok("a signal ends by itself after thirty days, with its offers and its que
   await p.until("a suggestion", (m) => m.asks[0]);
   await run("UPDATE buzzy_hive_posts SET ends_at = now() - interval '1 minute' WHERE id IN ($1, $2)", [r.need.id, s.skill.id]);
   const m = await p.market();
-  assert.deepEqual([m.needs.find((x) => x.id === r.need.id)!.state, m.skills[0]!.state, m.asks.length], ["ended", "stopped", 0]);
+  // A buyer who ordered before the skill ran out still waits for an answer, and that one stays.
+  assert.deepEqual([m.needs.find((x) => x.id === r.need.id)!.state, m.skills[0]!.state, m.asks.filter((a) => !a.tradeId).length], ["ended", "stopped", 0]);
+  for (const a of m.asks) assert.ok(a.category === "hive_work" && m.trades.some((t) => t.id === a.tradeId && t.state === "agreeing"), `still asked: ${a.line}`);
   assert.ok(m.offers.filter((f) => f.needId === r.need.id).every((f) => f.state === "gone"));
 });
 
@@ -414,8 +419,12 @@ await ok("a mode that can't be read stops everything and takes nothing down", as
     /FROM buzzy_privacy_mode WHERE user_id/.test(strings.join("?")) ? Promise.reject(new Error("gone for a moment")) : sql(strings, ...values)) as unknown as Sql;
   (broken as unknown as { query: unknown }).query = sql.query;
   const seen = await hiveRoute(broken, p.id, "GET", "market", null, PRACTICE);
-  assert.equal(seen.body.locked, true);
-  assert.equal((await hiveRoute(broken, p.id, "POST", "needs", { skill: "logos" }, PRACTICE)).status, 403);
+  // Refused as in Lockdown, but not called Lockdown: nobody knows that it is on.
+  for (const r2 of [seen, await hiveRoute(broken, p.id, "GET", "question", null, PRACTICE), await hiveRoute(broken, p.id, "POST", "needs", { skill: "logos" }, PRACTICE)]) {
+    assert.deepEqual([r2.status, r2.body.ok, r2.body.code], [503, false, "mode_unread"]);
+    assert.match(String(r2.body.error), /couldn't be read.*Try again/);
+    assert.doesNotMatch(JSON.stringify(r2.body), /Lockdown/);
+  }
   const m = await p.market();
   assert.deepEqual([m.locked, m.needs[0]!.state, m.asks[0]!.id], [false, "asking", r.ask.id]);
 });

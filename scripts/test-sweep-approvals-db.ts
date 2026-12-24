@@ -214,6 +214,13 @@ await ok("Lockdown: everything is paused, the answers stay, and they work again 
   const items = list.body.items as Item[];
   assert.ok(items.length === 16 && items.every((i) => i.paused));
   assert.equal(items.find((i) => i.id === "hive_look")?.answer, "dont_ask");
+  assert.equal(list.body.unread, false);
+  // A mode that can't be read pauses everything as well, and says that it is that.
+  const broken = ((strings: TemplateStringsArray, ...values: unknown[]) =>
+    /FROM buzzy_privacy_mode/.test(strings.join("?")) ? Promise.reject(new Error("gone for a moment")) : sql(strings, ...values)) as unknown as Sql;
+  (broken as unknown as { query: unknown }).query = sql.query;
+  const gone = await listApprovals(broken, u);
+  assert.deepEqual([gone.body.paused, gone.body.unread], [true, true]);
   const changed = await set(u, "hive_seek", { answer: "general" });
   assert.equal(changed.paused, true);
   assert.equal(await verdict(u, "hive_seek"), "paused");
@@ -309,7 +316,7 @@ await ok("the list: every category, the safest first, in the shape the page read
   await decide(sql, u, "hive_buy", { honey: 20 });
   const r = await approvalsRoute(sql, u, "GET", "", null);
   assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.body).sort(), ["items", "ok", "paused"]);
+  assert.deepEqual(Object.keys(r.body).sort(), ["items", "ok", "paused", "unread"]);
   assert.equal(r.body.paused, false);
   const items = JSON.parse(JSON.stringify(r.body.items)) as Item[];
   assert.equal(items.length, 16);

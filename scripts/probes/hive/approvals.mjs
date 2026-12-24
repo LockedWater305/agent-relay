@@ -41,7 +41,7 @@ async function main(browser, check, width) {
   kind(hive, "share_board").here = true;
   const { page } = await openPage(browser, { width, path: PATH, hive });
   check(at("the rows show"), await ready(page));
-  check(at("one line says what the numbers mean"), (await text(page, "#apLede")) === "BeeZilla asks first unless you say otherwise. 1 is the safest, 10 the riskiest.");
+  check(at("one line says what the numbers mean"), (await text(page, "#apLede")) === "BeeZilla asks first unless you say otherwise. 1 is the safest, 10 the riskiest. The Hive is practice: its people and honey are made up.");
   const first = await page.evaluate(() => [...document.querySelectorAll("#apList > li")].map((li) => ({ risk: Number(li.querySelector(".ap-num").textContent), on: li.querySelectorAll(".ap-pips i.on").length, all: li.querySelectorAll(".ap-pips i").length, words: li.textContent, hidden: li.querySelector(".ap-pips").getAttribute("aria-hidden") })));
   check(at("six rows at most in the first view"), first.length === 6, first.length);
   check(at("safest first"), first.every((r, i) => !i || r.risk >= first[i - 1].risk), first.map((r) => r.risk));

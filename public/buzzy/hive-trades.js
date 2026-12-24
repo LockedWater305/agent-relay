@@ -273,7 +273,7 @@
   function honeyPart() {
     var s = section("honey", "Your honey");
     if (M.honey !== null) s.appendChild(para("bzt-sum", T.honey(M.honey), " to use", M.held ? ", " : "", M.held ? T.honey(M.held) : null, M.held ? " set aside for trades" : ""));
-    if (trial()) s.appendChild(T.words("p", "bzx-hint", "This is trial honey. It\u2019s made up, and no real money is in it."));
+    if (trial()) s.appendChild(T.words("p", "bzx-hint", "This is practice: the people and the honey are made up, and no real money is in it."));
     var f = folded("honey", "Where it came from and went", function (body, shut) {
       function draw() {
         body.textContent = "";

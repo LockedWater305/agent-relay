@@ -17,8 +17,8 @@
   var IDEAS = 2, OFFERS = 2, ASKS = 2, ROWS = 3;      // how many show before "Show N more"
   var WANT_FOR = 10000;                               // how long an offer asked for by name is looked for
   var ALWAYS = {
-    hive_take_free: "From now on BeeZilla takes free things after a safety check, and tells you afterwards. You can take it back in Approvals.",
-    hive_buy: "From now on BeeZilla buys with honey within this amount a month, and tells you afterwards. You can take it back in Approvals.",
+    hive_take_free: "From now on BeeZilla takes free offers by herself, and tells you afterwards. You can take it back in Approvals.",
+    hive_buy: "From now on BeeZilla buys with trial honey within this amount a month, and tells you afterwards. You can take it back in Approvals.",
     hive_seek: "From now on BeeZilla asks the Hive for things like this by herself, and tells you afterwards. You can take it back in Approvals.",
     hive_offer: "From now on BeeZilla offers what you\u2019re good at by herself, and tells you afterwards. You can take it back in Approvals.",
   };
@@ -252,7 +252,7 @@
     var rest = spec.fields(form);
     put(form, put(top, name, x), field("Kind of work", kind), again);
     rest.nodes.forEach(function (n) { form.appendChild(n); });
-    put(form, T.words("p", "bzx-hint", "Other people see only these choices and a new number. They can\u2019t see who you are."), bad, send);
+    put(form, T.words("p", "bzx-hint", "Others in the Hive see only these choices and a new number. They can\u2019t see who you are."), bad, send);
     fillKinds(kind);
 
     // The answer can come after the window was closed or built again: then these are only loose elements.
