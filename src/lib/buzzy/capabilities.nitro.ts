@@ -14,6 +14,8 @@
 import { defineEventHandler } from "h3";
 import { TOOL_POLICIES } from "./toolRegistry";
 import { musicConfigured } from "./music";
+import { getSql } from "@/lib/db";
+import { ownKeyFor } from "./userKeys";
 import { artConfigured } from "./art";
 import { managedHere, noLocalAi } from "./localAi";
 import { searchAvailable, searchNeedsReconnect, searchProvider } from "./search";
@@ -32,6 +34,17 @@ function headersFromEvent(event: any): Headers {
     rawHeaders as Record<string, string | string[] | undefined>,
   ).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : (v ?? "")]);
   return new Headers(init);
+}
+
+/** Has the person using the app saved an AI key of their own that opens? */
+async function ownKeyHere(): Promise<boolean> {
+  try {
+    const sql = await getSql();
+    const [row] = await sql<{ user_id: string }>`SELECT user_id FROM buzzy_user_ai_keys LIMIT 1`;
+    return !!row && (await ownKeyFor(sql, row.user_id)).kind === "ready";
+  } catch {
+    return false;
+  }
 }
 
 export default defineEventHandler(async (event) => {
@@ -77,14 +90,15 @@ export default defineEventHandler(async (event) => {
   }));
 
   // The app on a computer with no AI connected, or a sign-in that ran out (localAi.ts).
-  const noAi = noLocalAi();
+  // Their own key saved under "Your AI key" answers chat too.
+  const noAi = noLocalAi() && !(await ownKeyHere()) ? noLocalAi() : null;
 
   const capabilities = [
     {
       id: "chat",
       label: "Conversation and drafting",
-      ok: !noAi && (has("BZ_CHAT_KEY") || has("BZ_CHAT_BASE_URL")),
-      detail: noAi ? noAi.says : has("BZ_CHAT_KEY")
+      ok: isLocalRuntime() ? !noAi : has("BZ_CHAT_KEY") || has("BZ_CHAT_BASE_URL"),
+      detail: noAi ? noAi.says : has("BZ_CHAT_KEY") || isLocalRuntime()
         ? detail(
             `model ${process.env.BZ_CHAT_MODEL?.trim() || "z-ai/glm-5.3-flash"} via ${process.env.BZ_CHAT_BASE_URL?.trim() || "Nous inference"}`,
             "connected — the model this deployment is configured with",

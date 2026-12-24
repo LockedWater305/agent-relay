@@ -114,6 +114,16 @@ try {
       assert.equal(await capability("desktop_connect"), undefined);
       if (STATE === "expired") assert.match((await capability("search"))!.detail, /reconnect/);
     });
+    if (STATE === "none") {
+      await ok("a key saved under Your AI key is enough to chat, and the list says so", async () => {
+        const { saveKey } = await import("../src/lib/buzzy/userKeys");
+        assert.equal((await saveKey(sql, me, { provider: "custom", baseUrl: "http://127.0.0.1:48790/v1", apiKey: "saved-in-talk", model: "answers" })).ok, true);
+        const { json } = await talk();
+        assert.equal(json.ok, true, JSON.stringify(json));
+        assert.ok(asked.length > 0);
+        assert.equal((await capability("chat"))!.ok, true);
+      });
+    }
     if (STATE === "expired") {
       await ok("a lookup says the search sign-in ran out, not that search is missing", async () => {
         const { buildVoiceWebContext } = await import("../src/lib/buzzy/voiceTools");
@@ -172,6 +182,12 @@ try {
   }
 
   if (STATE === "website") {
+    await ok("only the app may be given an AI on its own computer", async () => {
+      const { cleanBaseUrl } = await import("../src/lib/buzzy/userKeys");
+      process.env.BZ_CHAT_BASE_URL = "https://ai.example.test/v1";
+      assert.equal(cleanBaseUrl("http://localhost:11434/v1"), null);
+      process.env.BZ_CHAT_BASE_URL = GATE;
+    });
     await ok("the website is as it was: its plans count, and none of the app's states apply", async () => {
       assert.equal((await checkQuota({ userId: me, scope: "image", units: 1 })).code, "plan_required");
       assert.equal((await reserveInference({ userId: me, model: "some-lab/some-model" })).code, "model_not_allowed");

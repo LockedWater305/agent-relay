@@ -150,6 +150,7 @@ export function openSecret(sealed: string | null | undefined): string | null {
  * server call its own private services with whatever the person typed (SSRF).
  */
 function allowPrivate(): boolean {
+  if (isLocalRuntime()) return true;
   if ((process.env.BZ_ALLOW_LOCAL_AI_KEY_URL ?? "").trim() === "1") return true;
   return /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])\b/i.test((process.env.BZ_CHAT_BASE_URL ?? "").trim());
 }
