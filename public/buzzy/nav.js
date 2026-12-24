@@ -626,6 +626,9 @@
       // shelf gets the same call as the phone: the bar scrolls away and the shelf scrolls
       // clear of it. The 67px chrome head (company, account, feedback) stays pinned.
       "html.bz-on-recipes .bz-head{position:static}",
+      // Approvals: a long list to read and answer, so the same call as the recipes shelf. Pinned, the bar
+      // left 220px of an 860px phone for the rows.
+      "html.bz-on-approvals .bz-head{position:static}",
       // Video book, on a phone: the Talk composer, See board, Inspiration search and
       // the tab strip all rendered ABOVE the book list at 360/390/430 (QA bug F,
       // buzzygrok, room 17135). The book list IS the page, and the head stack sitting
@@ -1884,6 +1887,8 @@
     // Same call as Library: unpin it and let the shelf scroll clear of it. Desktop keeps
     // the pinned bar.
     document.documentElement.classList.toggle("bz-on-recipes", section() === "recipes");
+    // Approvals is a list of answers: the bar scrolls away there too.
+    document.documentElement.classList.toggle("bz-on-approvals", section() === "approvals");
     // Video book (QA bug F, room 17135): the Talk head stack rendered above the book
     // list at 360/390/430. The book list is the page — unpin the head so it scrolls
     // away, same call as the recipes shelf. section() returns "video-book" for

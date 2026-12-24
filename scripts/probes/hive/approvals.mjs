@@ -51,6 +51,8 @@ async function main(browser, check, width) {
 
   check(at("the rest is behind a button that says how many"), (await text(page, "#apMoreRows")) === "Show 2 more", await text(page, "#apMoreRows"));
   await page.locator("#apMoreRows").click();
+  const bar = await page.evaluate(() => { const top = scrollY; scrollTo(0, document.body.scrollHeight); const h = document.querySelector(".bz-head"), r = h && h.getBoundingClientRect(), left = innerHeight - Math.max(0, r ? r.bottom : 0); scrollTo(0, top); return { left, high: innerHeight }; });
+  check(at("scrolled down, the website's bar is out of the way of the list"), bar.left >= bar.high * 0.6, bar);
   check(at("Show 2 more shows them"), await page.evaluate(() => document.querySelectorAll("#apList > li").length === 8 && document.querySelector("#apMoreRows").getAttribute("aria-expanded") === "true"));
   check(at("the kinds that aren't here yet are folded, with a count"), (await text(page, "#apLaterBtn")) === "Not here yet (8)" && (await page.evaluate(() => document.querySelector("#apLater").hidden)), await text(page, "#apLaterBtn"));
   await page.locator("#apLaterBtn").click();
