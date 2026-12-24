@@ -2,6 +2,8 @@
 //  - A runtime that was killed leaves runtime.json behind, and the next one takes the same port. The
 //    window must get the new token: with the old one every page came up signed out.
 //  - A launcher that dies is reported at once, not after the whole wait.
+//  - In a restart (saving a key does one) the old launcher can end after the new one began. That end
+//    must not count as the new one's.
 //
 // Run: node scripts/test-sweep-desktop-supervisor-start.mjs   (run by run-sweep-tests.mjs)
 import assert from "node:assert/strict";
@@ -41,6 +43,22 @@ try {
   await assert.rejects(new RuntimeSupervisor({ root, dataDir }).start({ timeoutMs: 15_000 }), /process exited/);
   assert.ok(Date.now() - began < 8_000, `it took ${Date.now() - began} ms to say the runtime had died`);
   console.log("  ok   a launcher that dies is reported at once");
+
+  launcher(`import { createServer } from "node:http";
+    import { rmSync, writeFileSync } from "node:fs";
+    const file = process.env.BZ_DATA_DIR + "/runtime.json";
+    const server = createServer((_req, res) => res.end("{}")).listen(0, "127.0.0.1", () => writeFileSync(file,
+      JSON.stringify({ pid: process.pid, host: "127.0.0.1", port: server.address().port, token: "of " + process.pid })));
+    process.on("SIGTERM", () => { server.close(); server.closeAllConnections(); rmSync(file, { force: true }); setTimeout(() => process.exit(0), 900); });`);
+  const again = new RuntimeSupervisor({ root, dataDir });
+  const old = await again.start({ timeoutMs: 15_000 });
+  await again.stop();
+  const next = await again.start({ timeoutMs: 15_000 });
+  assert.notEqual(next.token, old.token);
+  await new Promise((r) => setTimeout(r, 1500)); // the old launcher is gone by now
+  assert.equal(again.runtime?.token, next.token, "the end of the old launcher took the new runtime away");
+  again.child.kill("SIGKILL");
+  console.log("  ok   the last launcher's end doesn't count as the next one's");
 } finally {
   server.close();
   server.closeAllConnections();

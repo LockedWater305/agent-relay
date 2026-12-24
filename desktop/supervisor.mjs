@@ -64,7 +64,7 @@ export class RuntimeSupervisor {
     // window would come up signed out. Only a handshake written from here on counts.
     const before = this.readRuntimeFile()?.token ?? null;
 
-    this.child = spawn(process.execPath, [launcher], {
+    const child = spawn(process.execPath, [launcher], {
       cwd: this.root,
       env: {
         ...process.env,
@@ -80,9 +80,13 @@ export class RuntimeSupervisor {
       stdio: ["ignore", "pipe", "pipe"],
     });
 
-    this.child.stdout?.on("data", (b) => this.onLog(String(b).trimEnd()));
-    this.child.stderr?.on("data", (b) => this.onLog(String(b).trimEnd()));
-    this.child.on("exit", (code) => {
+    this.child = child;
+
+    child.stdout?.on("data", (b) => this.onLog(String(b).trimEnd()));
+    child.stderr?.on("data", (b) => this.onLog(String(b).trimEnd()));
+    child.on("exit", (code) => {
+      // In a restart the last launcher can end after the next one began: that end isn't this one's.
+      if (this.child !== child) return;
       if (!this.stopping) this.onLog(`[supervisor] runtime exited unexpectedly (code ${code})`);
       this.runtime = null;
       this.child = null;
