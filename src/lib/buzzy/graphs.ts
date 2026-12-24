@@ -1,4 +1,5 @@
 import { getSql, type Sql } from "@/lib/db";
+import { isLocalRuntime } from "./cloudSync";
 import { toGraphRows, validateOrchestration, type OrchSpec } from "./orchestration";
 
 /**
@@ -166,7 +167,7 @@ export async function listGraphRevisions(userId: string, graphId: string, sqlIn?
   `;
 }
 
-export async function loadGraphRevision(userId: string, graphId: string, revision: number, sqlIn?: Sql): Promise<null | { revision: number; spec: OrchSpec }> {
+export async function loadGraphRevision(userId: string, graphId: string, revision: number, sqlIn?: Sql): Promise<null | { revision: number; spec: OrchSpec | GraphInput }> {
   const sql = sqlIn ?? await getSql();
   const rows = await sql<{ revision: number; spec: unknown }>`
     SELECT r.revision, r.spec
@@ -177,7 +178,11 @@ export async function loadGraphRevision(userId: string, graphId: string, revisio
   `;
   if (!rows.length) return null;
   const v = validateOrchestration(rows[0]!.spec);
-  return v.ok ? { revision: Number(rows[0]!.revision), spec: v.spec } : null;
+  if (v.ok) return { revision: Number(rows[0]!.revision), spec: v.spec };
+  // The app on a computer kept whiteboard flows ({ title, nodes, edges }) in this same history
+  // before it had the editor: they read back as they were saved.
+  const older = isLocalRuntime() ? validateGraph(rows[0]!.spec) : null;
+  return older?.ok ? { revision: Number(rows[0]!.revision), spec: rows[0]!.spec as GraphInput } : null;
 }
 
 /** Save an authored orchestration. The spec is canonicalised once, here, so the

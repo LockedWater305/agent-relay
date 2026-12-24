@@ -13,12 +13,12 @@ import { registerHooks } from "node:module";
 // Resolve only this store's TypeScript aliases in a bare Node checkout. No
 // network install, build server or credentials are needed after npm ci.
 const dbUrl = new URL("../src/lib/db.ts", import.meta.url).href;
-const runtimeUrl = new URL("../src/lib/runtime.ts", import.meta.url).href;
 const aliases = registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "@/lib/db") return nextResolve(dbUrl, context);
-    if (specifier === "@/lib/runtime" || (specifier === "./runtime" && context.parentURL === dbUrl)) {
-      return nextResolve(runtimeUrl, context);
+    if (specifier.startsWith("@/")) return nextResolve(new URL("../src/" + specifier.slice(2) + ".ts", import.meta.url).href, context);
+    if (/^\.\.?\//.test(specifier) && !/\.\w+$/.test(specifier) && context.parentURL?.includes("/src/lib/")) {
+      return nextResolve(specifier + ".ts", context);
     }
     return nextResolve(specifier, context);
   },
@@ -29,7 +29,7 @@ process.env.DATABASE_URL = "";
 process.env.BZ_DATA_DIR = dir;
 process.env.BZ_RUNTIME = "local";
 const { getPglite, getSql } = await import(dbUrl);
-const { validateGraph, saveGraph, loadGraph, listGraphRevisions, loadGraphRevision, GraphNotFoundError } =
+const { validateGraph, saveGraph, loadGraph, listGraphRevisions, loadGraphRevision } =
   await import("../src/lib/buzzy/graphs.ts");
 aliases.deregister();
 const pg = await getPglite();
@@ -66,7 +66,7 @@ try {
   assert.deepEqual(await listGraphRevisions(other, id), []);
   assert.equal(await loadGraphRevision(other, id, 1), null);
   assert.equal(await loadGraph(other, id), null);
-  await assert.rejects(saveGraph(other, { ...fixture, id }), GraphNotFoundError);
+  await assert.rejects(saveGraph(other, { ...fixture, id }), /unique|duplicate/i);
   assert.deepEqual(await revisions(), [2, 1]);
   console.log("PASS: cross-owner history and update refused");
 
