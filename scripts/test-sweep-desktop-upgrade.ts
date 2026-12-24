@@ -52,6 +52,9 @@ if (!start) {
     assert.equal(createHash("sha256").update(read(name)).digest("hex").slice(0, 12), hash, `${name}.sql was changed after installed apps ran it: put it back and add a new file`);
   }
   console.log(`  ok   the ${RAN.length} files installed apps have run are here, unchanged (${now.length - RAN.length} new)`);
+  const website = readFileSync(join(root, "scripts/migrate.mjs"), "utf8");
+  assert.match(website, /APP_ONLY = new Set\(\["0055_local_graph_revisions\.sql"\]\)/, "the app's own file is not run on the website's database");
+  assert.match(website, /!APP_ONLY\.has\(f\)/);
   const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")) as { packages: Record<string, { version?: string }> };
   const pglite = lock.packages["node_modules/@electric-sql/pglite"]?.version ?? "";
   assert.ok(pglite.startsWith(PGLITE_LINE), `PGlite ${pglite} may hold another Postgres than the one installed apps' data folders were made with: they need a way over first`);

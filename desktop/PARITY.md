@@ -18,7 +18,8 @@ This file describes the desktop review based on the Windows 0.3.7 source. Hosted
 ## Code and database boundaries
 
 - Preserve the shared intent, access and entitlement rules. Test desktop behavior through its local entry point rather than assuming equivalent UI means equivalent permissions.
-- Desktop `migrations/0055_local_graph_revisions.sql` is a local extension. Hosted main uses `0055_stale_sweep_backfill.sql` and has separate graph history in `0063_buzzy_graph_revisions.sql`. Both migrators record the full filename, not the numeric prefix. That does not make the SQL interchangeable. Don't renumber an applied migration, run desktop migrations against hosted data, or port approval and run state by guessing.
+- One `migrations/` folder serves both. Two files belong to one side: `scripts/migrate.mjs` never runs `0055_local_graph_revisions.sql` on the website's database, and in the app `src/lib/db.ts` records `0055_stale_sweep_backfill.sql`, a repair of the website's own board, without running it. Graph history has one table shape on both (`0063_buzzy_graph_revisions.sql`). Never rename or edit a file an installed app has run: `scripts/test-sweep-desktop-upgrade.ts` lists them, and opens the databases of older apps to prove they come up to date in place.
+- PGlite stays on 0.5.x (Postgres 18) until there is a way to carry an installed app's data folder over: 0.6.0 is Postgres 19 and cannot open it.
 - The desktop history migration preserves an existing authored head. It cannot reconstruct unsaved or missing versions.
 - Keep review-only patches and test fixtures separate from installer, update feed, and website publication.
 

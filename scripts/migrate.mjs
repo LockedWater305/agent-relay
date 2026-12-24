@@ -30,6 +30,12 @@ import pg from "pg";
  */
 const ADVISORY_LOCK_KEY = 4_202_081_117;
 
+/**
+ * Files that belong to the desktop app's own database (src/lib/db.ts runs them there). They stay in
+ * migrations/ because installed apps have run them, and never touch the website's rows.
+ */
+const APP_ONLY = new Set(["0055_local_graph_revisions.sql"]);
+
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
   console.log(
@@ -67,7 +73,7 @@ async function main() {
 
     let files;
     try {
-      files = (await readdir(migrationsDir)).filter((f) => f.endsWith(".sql")).sort();
+      files = (await readdir(migrationsDir)).filter((f) => f.endsWith(".sql") && !APP_ONLY.has(f)).sort();
     } catch {
       console.log("[migrate] no migrations/ directory — nothing to do.");
       return;
