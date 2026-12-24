@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Set up BeeZilla</title>
+  <!--
+    Setting up BeeZilla: eight steps that fold into each other (docs/beezilla/SETUP.md).
+    Every word about a step, a mode or an amount comes from the server (GET /api/buzzy/setup,
+    src/lib/buzzy/setupSteps.ts); setup.js draws them. Nothing is lost by going back, and
+    "Later" leaves with everything kept.
+  -->
+  <link rel="stylesheet" href="/buzzy/fold.css" />
+  <link rel="stylesheet" href="/buzzy/setup.css" />
+  <link rel="stylesheet" href="/buzzy/nav.css" />
+</head>
+<body data-bz-active="setup">
+  <header>
+    <div class="header-inner">
+      <a href="/buzzy/talk" class="brand-link"><div class="brand"><img class="mascot-mark" src="/buzzy/brand/revision6_expressions_16-smiling.png" alt="BeeZilla" /><strong>BeeZilla</strong></div></a>
+      <nav id="bzNav">
+      <a href="/buzzy/talk" data-nav="talk">Talk</a>
+      <a href="/buzzy/landing" class="account-link" id="accountLink" aria-label="Account"></a>
+    </nav>
+    </div>
+  </header>
+
+  <main id="setupPage">
+    <!-- The steps, drawn by setup.js: one button each, folded into the next. -->
+    <nav id="setupSteps" class="fold" aria-label="Setup steps" hidden></nav>
+    <!-- Talking your way through setup puts its controls here (setup-talk.js): under the steps, so
+         "Listening" is in view on a phone too. -->
+    <div id="setupTalkSlot"></div>
+
+    <section class="su-step" aria-labelledby="setupTitle">
+      <p class="su-where" id="setupWhere"></p>
+      <h1 id="setupTitle" tabindex="-1" aria-describedby="setupWhere">Setting up BeeZilla</h1>
+      <p class="su-lead" id="setupLead">Loading the steps&hellip;</p>
+      <div id="setupBody"></div>
+      <p class="su-note" id="setupNote" hidden></p>
+    </section>
+
+    <p class="su-says" id="setupSays" role="status" aria-live="polite"></p>
+    <div class="su-foot" id="setupFoot" hidden>
+      <button type="button" class="su-btn" id="setupBack">Back</button>
+      <button type="button" class="su-btn su-main" id="setupNext">Next</button>
+      <button type="button" class="su-btn su-quiet" id="setupLater">Later</button>
+    </div>
+  </main>
+
+  <script src="/buzzy/privacy.js"></script>
+  <script src="/buzzy/key-check.js"></script>
+  <script src="/buzzy/setup.js"></script>
+  <script src="/buzzy/setup-talk.js" defer></script>
+</body>
+</html>

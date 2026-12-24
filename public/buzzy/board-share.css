@@ -1,0 +1,71 @@
+/* A board's Share (board-share.js): a strip between the board's tools and the board, so it covers
+   nothing. The board keeps the height it had and moves down while the strip is open. */
+.wb-share-btn { border-color: #3a4a57; }
+.wb-panel.bzbs-on .wb-body { flex: 0 0 auto; height: var(--bzbs-body, 60vh); }
+#obBoard:has(> .wb-panel.bzbs-on) { height: auto !important; }
+
+.bzbs {
+  position: relative; flex: 0 0 auto; box-sizing: border-box; display: flex; flex-direction: column;
+  min-width: 0; max-height: 34rem; background: #15181d; color: #e8ebef;
+  border-top: 1px solid #30353d; border-bottom: 2px solid #3a4a57;
+  font: 0.92rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; outline: none;
+}
+.bzbs-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px 6px 16px; }
+.bzbs-title { margin: 0; font-size: 1.02rem; line-height: 1.3; color: #fff; }
+.bzbs-x {
+  flex: 0 0 auto; box-sizing: border-box; width: 40px; height: 40px; min-height: 0; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid #3a3f47; background: transparent; color: #e8ebef; cursor: pointer;
+}
+.bzbs-x svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
+.bzbs-x:hover { background: #22272e; }
+.bzbs-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 2px 16px 16px; }
+
+/* The three choices fold into each other (fold.css). The words carry the state; colour only helps. */
+.bzbs .bzbs-tabs { max-width: 46rem; }
+.bzbs .bzbs-tabs > .fold-item { background: #232931; color: #e8ebef; padding-block: 6px !important; line-height: 1.25; }
+.bzbs .bzbs-tabs > .fold-item:hover { background: #2d343e; }
+.bzbs .bzbs-tabs > .fold-item[aria-selected="true"] { background: var(--ob-yellow, #ffc107); color: var(--bz-accent-ink, #141414); }
+.bzbs .bzbs-tabs > .fold-item:focus-visible { outline: 2px solid currentColor; outline-offset: -5px; }
+.bzbs-name { display: block; font-weight: 700; overflow-wrap: anywhere; }
+.bzbs-tabs [aria-selected="true"] .bzbs-name { text-decoration: underline; text-underline-offset: 3px; }
+.bzbs-state { display: block; font-size: 0.8rem; }
+
+.bzbs-view { max-width: 46rem; padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.bzbs-view p, .bzbs-view ul { margin: 0; }
+.bzbs-view[hidden] { display: none; }
+.bzbs-now { font-size: 1rem; font-weight: 700; color: #fff; }
+.bzbs-why { padding: 8px 10px; background: #1f242b; border-inline-start: 3px solid #8fa3b5; }
+.bzbs-sub { font-weight: 700; color: #c9d0d8; }
+.bzbs-list { padding-inline-start: 1.1rem; }
+.bzbs-small { color: #aeb6bf; font-size: 0.86rem; }
+.bzbs-acts { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.bzbs-btn {
+  box-sizing: border-box; min-height: 40px; padding: 0 1.1rem; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid #4a525c; background: transparent; color: #e8ebef; font: inherit; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer;
+}
+.bzbs-btn:hover { background: #22272e; }
+.bzbs-yes { background: var(--ob-yellow, #ffc107); border-color: var(--ob-yellow, #ffc107); color: var(--bz-accent-ink, #141414); }
+.bzbs-yes:hover { background: var(--ob-yellow, #ffc107); filter: brightness(1.12); }
+.bzbs-stop { color: #ff9e96; border-color: #7a3a3a; }
+.bzbs button:disabled { opacity: 0.55; cursor: progress; }
+.bzbs-btn:focus-visible, .bzbs-x:focus-visible { outline: 2px solid currentColor; outline-offset: -5px; }
+.bzbs-status { margin: 10px 0 0; min-height: 1.5em; max-width: 46rem; color: #ffe08a; }
+.bzbs-mine { max-width: 46rem; margin-top: 10px; padding-top: 10px; border-top: 1px solid #30353d; }
+.bzbs-mine h4 { margin: 0 0 4px; font-size: 0.92rem; color: #fff; }
+.bzbs-mine ul { list-style: none; margin: 0 0 8px; padding: 0; }
+.bzbs-mine a { display: block; padding: 8px 0; min-height: 36px; box-sizing: border-box; color: #9fd0ff; overflow-wrap: anywhere; }
+.bzbs-mine a:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+
+/* On a phone the page scrolls, not a box inside it (unless the person made it shorter). */
+@media (max-width: 760px) { .bzbs { max-height: none; } }
+@media (max-width: 480px) {
+  .bzbs-head { padding-inline: 12px 8px; }
+  .bzbs-scroll { padding-inline: 12px; }
+  .bzbs .bzbs-tabs { --fold-tip: 9px; font-size: 0.86rem; }
+  .bzbs-btn { flex: 1 1 100%; }
+}
+@media (forced-colors: active) {
+  .bzbs .bzbs-tabs > .fold-item[aria-selected="true"] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .bzbs .bzbs-tabs > .fold-item { border: 1px solid ButtonText; }
+}

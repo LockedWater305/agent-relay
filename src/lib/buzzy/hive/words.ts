@@ -1,0 +1,98 @@
+/**
+ * Every sentence trading in the Hive says, and what of a need or a skill goes out. All of it is put
+ * together from the catalogue and from numbers, so there is no place where a person's own words, a
+ * name or a client could slip in.
+ */
+import type { SkillKind } from "./catalogue";
+import type { Pay, TrackRecord } from "./types";
+
+const oneOrMore = (n: number, one: string): string => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
+const inDays = (d: number): string => (d === 1 ? "within a day" : `within ${d} days`);
+
+/** What others read. Not in it: the most this person would pay, or what matters to them. Makers aren't told either. */
+export function needWords(s: SkillKind, n: { amount: number; days: number; pay: Pay }): string {
+  const price = n.pay === "free" ? "Free only." : n.pay === "honey" ? "For honey." : "Free or for honey.";
+  return `Looking for ${s.name}: ${oneOrMore(n.amount, s.piece)}, ${inDays(n.days)}. ${price}`;
+}
+
+export function skillWords(s: SkillKind, t: { honey: number; days: number; record: TrackRecord | null }): string {
+  const price = t.honey === 0 ? "free" : `${t.honey} honey for each ${s.piece}`;
+  return `Offers ${s.name}: ${price}, ${inDays(t.days)}.${recordWords(t.record)}`;
+}
+
+export function recordWords(r: TrackRecord | null): string {
+  if (!r) return "";
+  return ` ${r.delivered} finished${r.rating ? `, rated ${r.rating}` : ""}.`;
+}
+
+export const offerTitle = (s: SkillKind, amount: number): string => oneOrMore(amount, s.piece);
+
+/** What the yes is for, in one line, for each category. Each says by itself that it is practice: the line is also read outside the Hive's window. */
+export function askLine(category: string, s: SkillKind | null, honey: number): string {
+  const what = s?.name ?? "work";
+  switch (category) {
+    case "hive_seek": return `Can I ask the practice Hive for ${what}?`;
+    case "hive_look": return `Can I look on the practice Hive for ${what}, once?`;
+    case "hive_offer": return `Can I offer your ${what} on the practice Hive?`;
+    case "hive_take_free": return `Take free ${what} from a made-up maker?`;
+    case "hive_buy": return `Buy ${what} from a made-up maker for ${honey} trial honey?`;
+    case "hive_work": return honey > 0 ? `A made-up buyer wants your ${what} for ${honey} trial honey. Do it?` : `A made-up buyer wants your ${what}, for free. Do it?`;
+    default: return "Is this all right?";
+  }
+}
+
+export const lookWords = (s: SkillKind): string => `Who offers ${s.name}? Asked once, and nothing stays behind.`;
+
+/** Told afterwards, when an approval covered it. */
+export function doneLine(category: string, s: SkillKind | null, honey: number): string {
+  const what = s?.name ?? "work";
+  switch (category) {
+    case "hive_seek": return `Asked the practice Hive for ${what}.`;
+    case "hive_look": return `Looked on the practice Hive for ${what}.`;
+    case "hive_offer": return `Offered your ${what} on the practice Hive.`;
+    case "hive_take_free": return `Took free ${what} from a made-up maker.`;
+    case "hive_buy": return `Agreed to buy ${what} from a made-up maker for ${honey} trial honey.`;
+    case "hive_work": return honey > 0 ? `Said yes to making ${what} for a made-up buyer, for ${honey} trial honey.` : `Said yes to making ${what} for a made-up buyer, for free.`;
+    default: return "Did something you approved.";
+  }
+}
+
+export const PRACTICE_NOTE = "This is practice, so there is no file.";
+/** After words that would go out, where a question shows them outside the Hive's window. */
+export const PRACTICE_ASK = "This is practice: everybody else there is made up.";
+
+export const HONEY_WHY: Record<string, string> = {
+  start: "To start with", set_aside: "Set aside for a trade", back: "Came back from a trade", earned: "Earned",
+};
+export const TRADE_WHY: Record<string, string> = {
+  not_what_was_asked: "It wasn't what was asked for.",
+  not_good_enough: "It wasn't good enough.",
+  too_late: "It came too late.",
+  // A no and Lockdown read the same on purpose: nobody is told that somebody switched Lockdown on.
+  seller_said_no: "It ended before anything moved.",
+  no_answer: "Nobody answered in time.",
+  not_looked_at: "Nobody looked at it in time.",
+  not_enough_honey: "There wasn't enough honey.",
+  stopped: "It ended before anything moved.",
+};
+export const RETURN_REASONS = ["not_what_was_asked", "not_good_enough", "too_late"] as const;
+
+export const SAYS = {
+  lockdown: "Lockdown is on, so nothing goes to the Hive and nothing comes from it.",
+  unread: "Your privacy mode couldn't be read, so nothing goes to the Hive right now. Try again in a moment.",
+  bad: "BeeZilla couldn't read that. Nothing went out.",
+  unknown: "BeeZilla doesn't trade that kind of work yet. Pick one from the list. Nothing went out.",
+  private: "That may hold something private, so nothing went out. Pick the kind of work from the list instead.",
+  notFound: "That isn't here any more.",
+  answered: "That was already answered.",
+  notNow: "That can't be done now.",
+  tooMany: "That's as many as you can have open at once. Stop one first.",
+  tooManyToday: "That's enough for one day. Try again tomorrow.",
+  honey: "You don't have enough honey for that.",
+  never: "You chose \"never\" for this in Approvals. Change it there first.",
+  always: "BeeZilla asks about this one each time.",
+  crowd: "Too few others offer this kind of work, so an offer would stand out. Nothing went out.",
+  price: (prices: readonly number[]) => (prices.length
+    ? `Few others ask that price, so someone could tell your offers belong together. These don't stand out: ${prices.join(", ")}.`
+    : "Few others offer that many days, so someone could tell your offers belong together. Try 7 days or fewer."),
+} as const;
