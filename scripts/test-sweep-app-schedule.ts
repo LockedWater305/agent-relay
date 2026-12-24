@@ -63,6 +63,20 @@ try {
   assert.equal((await localScheduleRound(sql, turn)).ran, 1);
   assert.equal(asked[0]!.privacy, "lockdown");
 
+  // The minute's look at the cloud asks nobody while no account is linked.
+  const { ensureCloudPuller } = await import("../src/lib/buzzy/cloudSyncLocal");
+  const later = globalThis.setTimeout, every = globalThis.setInterval;
+  let first: (() => void) | null = null;
+  globalThis.setTimeout = ((f: () => void) => { first = f; return { unref() {} }; }) as unknown as typeof setTimeout;
+  globalThis.setInterval = (() => ({ unref() {} })) as unknown as typeof setInterval;
+  ensureCloudPuller();
+  globalThis.setTimeout = later;
+  globalThis.setInterval = every;
+  assert.ok(first);
+  (first as () => void)();
+  await new Promise((done) => setTimeout(done, 300));
+  assert.equal(fetched, 0);
+
   // The app starts the clock with its first page; the website never does.
   const started: number[] = [];
   const real = globalThis.setInterval;

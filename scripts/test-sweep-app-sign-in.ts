@@ -14,7 +14,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "bz-app-sign-in-"));
 Object.assign(process.env, { BZ_RUNTIME: "local", BZ_DATA_DIR: dir, BZ_LOCAL_TOKEN: "window-token", DATABASE_URL: "", VITE_AUTH_ENABLED: "true" });
 for (const k of ["BZ_CHAT_KEY", "BZ_CHAT_BASE_URL", "BZ_MANAGED_EXPIRED"]) delete process.env[k];
-globalThis.fetch = (async (u: RequestInfo | URL) => { throw new Error(`nothing may be called here: ${String(u)}`); }) as typeof fetch;
+const called: string[] = [];
+globalThis.fetch = (async (u: RequestInfo | URL) => { called.push(String(u)); throw new Error("nothing may be called here"); }) as typeof fetch;
 
 // Who is asking is decided in one place. A handler that reads the website's session itself would
 // say "sign in" inside the app.
@@ -56,6 +57,8 @@ for (const path of [...used].sort()) {
   assert.ok(refused(await ask(path, { ...inside, authorization: "Bearer window-tokem" })), `${path} wants this launch's token`);
 }
 assert.deepEqual(asked, [], "these would ask the person to sign in, inside the app");
+// The Download page asks GitHub which version is newest; nothing about the person goes along.
+assert.deepEqual(called.filter((u) => !u.startsWith("https://github.com/GumbyEnder/agent-relay/releases/download/")), [], "with no AI and no account, looking at every page calls nobody");
 assert.ok(gated >= 30, `only ${gated} of ${used.size} addresses are for the person alone`);
 assert.equal(JSON.parse((await ask("/api/auth/get-session", inside)).text).user.id, "local_owner");
 assert.equal((await ask("/api/auth/get-session", { host: "127.0.0.1:7331" })).text, "null");
