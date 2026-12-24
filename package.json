@@ -143,7 +143,7 @@
     "private:sync": "node scripts/sync-private.mjs",
     "private:check": "node scripts/sync-private.mjs --check",
     "private:verify": "node scripts/sync-private.mjs --check --require-private",
-    "pretest:ci": "npm run test:mode-colors",
+    "pretest:ci": "npx playwright install --with-deps chromium && (SHOTS=/tmp/shots node scripts/probe-hive-screens.mjs; r=$?; node scripts/print-shots.mjs /tmp/shots; exit $r) && npm run test:mode-colors",
     "test:surface": "npx tsx scripts/test-surface-routing.ts",
     "test:page-shim": "npx tsx scripts/test-page-analytics-shim.ts",
     "test:recipes": "npx tsx scripts/test-recipe-bundle.ts && npx tsx scripts/test-recipe-checks.ts && npx tsx scripts/test-recipe-listing.ts",
