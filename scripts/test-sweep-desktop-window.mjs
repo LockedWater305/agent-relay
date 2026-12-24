@@ -9,12 +9,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { withoutTheirWords } from "../desktop/logger.mjs";
 import { whereLinkOpens } from "../desktop/links.mjs";
-import { offersSettings, spellingAllowed } from "../desktop/window-rules.mjs";
+import { runInNewContext } from "node:vm";
+import { mayUseBridge, offersSettings, spellingAllowed, withLaunchToken } from "../desktop/window-rules.mjs";
 
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 let pass = 0, fail = 0;
 const ok = (name, fn) => {
   try { fn(); pass++; console.log(`  ok   ${name}`); }
+  catch (e) { fail++; console.log(`  FAIL ${name}: ${e.message}`); }
+};
+const okLater = async (name, fn) => {
+  try { await fn(); pass++; console.log(`  ok   ${name}`); }
   catch (e) { fail++; console.log(`  FAIL ${name}: ${e.message}`); }
 };
 const BASE = "http://127.0.0.1:7331";
@@ -63,6 +68,41 @@ ok("only the app's own pages load in it", () => {
 ok("web pages and mail go to the browser; nothing else is handed to the computer", () => {
   for (const url of ["https://example.com/", "http://example.com/", "mailto:a@example.com"]) assert.equal(whereLinkOpens(url, BASE), "browser", url);
   for (const url of ["file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "ms-settings:privacy", "smb://host/x", "", "nonsense"]) assert.equal(whereLinkOpens(url, BASE), "nowhere", url);
+});
+ok("a page from outside gets neither the bridge nor the launch token", () => {
+  for (const url of [TALK, `${BASE}/buzzy/settings.html`]) assert.ok(mayUseBridge({ url, base: BASE }), url);
+  for (const url of ["https://beezilla.net/buzzy/login", "http://127.0.0.1:9999/", "http://127.0.0.1:7331@example.com/", "data:text/html,x", "about:blank", "file:///x/test-settings.html", ""]) assert.ok(!mayUseBridge({ url, base: BASE }), url);
+  assert.ok(mayUseBridge({ url: "file:///x/test-settings.html", base: BASE, probe: true }));
+  const sent = (from, token = "t") => withLaunchToken({ headers: { a: "1" }, from, base: BASE, token }).Authorization;
+  assert.equal(sent(TALK), "Bearer t");
+  assert.equal(sent(""), "Bearer t", "the first page of a new window");
+  assert.equal(sent("https://beezilla.net/buzzy/login"), undefined, "the sign-in window");
+  assert.equal(sent(TALK, null), undefined, "no runtime: nothing to carry, and no error either");
+});
+const lift = (name) => read("desktop/main.mjs").match(new RegExp(`^(?:async )?function ${name}\\([\\s\\S]*?^\\}`, "m"))?.[0] ?? assert.fail(`${name} is not in main.mjs`);
+await okLater("a request made while BeeZilla restarts waits for the new token", async () => {
+  let ask, up;
+  const supervisor = { runtime: null, starting: new Promise((r) => { up = r; }), get token() { throw new Error("runtime not started"); } };
+  const session = { defaultSession: { webRequest: { onBeforeSendHeaders: (_f, fn) => { ask = fn; } } } };
+  runInNewContext(lift("carryLaunchToken") + "\ncarryLaunchToken(base);", { supervisor, session, withLaunchToken, base: BASE });
+  const got = [];
+  ask({ requestHeaders: {}, webContents: { isDestroyed: () => false, getURL: () => TALK } }, (r) => got.push(r.requestHeaders.Authorization));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(got, []);
+  supervisor.runtime = { token: "new" }; supervisor.starting = null; up();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(got, ["Bearer new"]);
+});
+await okLater("opened again with its main window shut, BeeZilla makes a new one, once", async () => {
+  let made = 0;
+  const world = { mainWindow: null, opening: true, console, dialog: {}, createWindow: async () => { made++; await new Promise((r) => setTimeout(r, 20)); } };
+  runInNewContext(lift("showMainWindow"), world);
+  await world.showMainWindow();
+  assert.equal(made, 0, "it is still starting: that makes one itself");
+  world.opening = false;
+  await Promise.all([world.showMainWindow(), world.showMainWindow()]);
+  assert.equal(made, 1);
+  assert.match(read("desktop/main.mjs"), /whenReady\(\)\.then\(async \(\) => \{\s*if \(!onlyInstance\) return;/, "a second program must not start an engine on the same database");
 });
 ok("everything main.mjs loads beside itself is in the installer", () => {
   const files = JSON.parse(read("desktop/package.json")).build.files;

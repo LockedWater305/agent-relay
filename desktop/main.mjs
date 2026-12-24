@@ -19,7 +19,7 @@ import { ROOT } from "./paths.mjs";
 import { installLogging, logLine, logPaths, withoutTheirWords } from "./logger.mjs";
 import { whereLinkOpens } from "./links.mjs";
 import { secretLock } from "./secret-lock.mjs";
-import { offersSettings, spellingAllowed } from "./window-rules.mjs";
+import { mayUseBridge, offersSettings, spellingAllowed, withLaunchToken } from "./window-rules.mjs";
 import { browserSignIn, cloudBaseUrl, connectAccount, DEFAULT_CLOUD_URL } from "./connect.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
@@ -134,8 +134,11 @@ function registerSettingsIpc() {
       beforeRestart: applyIdentityToEnv,
     });
 
-    const wrap = (fn) => async (_event, payload) => {
+    const wrap = (fn) => async (event, payload) => {
       try {
+        // A page from outside that ended up in one of these windows gets nothing.
+        const from = event.senderFrame?.url ?? event.sender.getURL();
+        if (!mayUseBridge({ url: from, base: runtimeBase, probe: Boolean(process.env.BZ_SETTINGS_TEST) })) throw new Error("Only BeeZilla's own pages can do this.");
         return { ok: true, data: await fn(payload) };
       } catch (err) {
         // The page shows this text, so it must be a sentence a user can act on.
@@ -214,15 +217,36 @@ let updateState = { available: null, downloaded: null, downloading: null, error:
 let updaterRef = null;
 let updateCheckPromise = null;
 
-if (!app.requestSingleInstanceLock()) {
+const onlyInstance = app.requestSingleInstanceLock();
+if (!onlyInstance) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
+  app.on("second-instance", () => void showMainWindow());
+}
+
+/** The main window is being made. True from the start of the app, which makes the first one itself. */
+let opening = true;
+
+/**
+ * BeeZilla opened again while it runs. Its main window may be shut while a picture in a window of
+ * its own, or on a Mac nothing at all, is still open: then it gets a new one.
+ */
+async function showMainWindow() {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+    return;
+  }
+  if (opening) return;
+  opening = true;
+  try {
+    await createWindow();
+  } catch (err) {
+    console.error("[desktop] could not open the window again:", err instanceof Error ? err.message : err);
+    dialog.showErrorBox("BeeZilla could not open its window", err instanceof Error ? err.message : String(err));
+  } finally {
+    opening = false;
+  }
 }
 
 function installMenu() {
@@ -259,8 +283,10 @@ function installMenu() {
           { role: "quit" },
         ],
       },
-      { label: "Edit", submenu: [{ role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+      // On a Mac the keys for these work only while they are in the menu.
+      { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
       { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }] },
+      ...(process.platform === "darwin" ? [{ label: "Window", submenu: [{ role: "minimize" }, { role: "close" }] }] : []),
     ]),
   );
 }
@@ -493,6 +519,8 @@ async function refreshManagedAccount({ interactive = false } = {}) {
   } finally {
     release();
     accountBusy = null;
+    // The main window was shut during the sign-in, and window-all-closed left the app to it.
+    if (!opening && process.platform !== "darwin" && !BrowserWindow.getAllWindows().length) app.quit();
   }
 }
 
@@ -525,6 +553,20 @@ async function signOutManagedAccount() {
 }
 
 
+/**
+ * Every request of BeeZilla's own pages to the local runtime carries this launch's token. During a
+ * restart (saving a key does one) there is none yet: a request then waits for the new one.
+ */
+function carryLaunchToken(base) {
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${base}/*`] }, (details, callback) => {
+    const page = details.webContents;
+    const from = page && !page.isDestroyed() ? page.getURL() : "";
+    const send = () => callback({ requestHeaders: withLaunchToken({ headers: details.requestHeaders, from, base, token: supervisor.runtime?.token }) });
+    if (supervisor.starting) supervisor.starting.then(send, send);
+    else send();
+  });
+}
+
 async function openSettings() {
   if (settingsWindow) {
     settingsWindow.focus();
@@ -536,10 +578,7 @@ async function openSettings() {
     const rt = await supervisor.start();
     const base = `http://${rt.host}:${rt.port}`;
     runtimeBase = base;
-    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${base}/*`] }, (details, callback) => {
-      details.requestHeaders["Authorization"] = `Bearer ${supervisor.token}`;
-      callback({ requestHeaders: details.requestHeaders });
-    });
+    carryLaunchToken(base);
   }
   // .html explicitly: Nitro answers /buzzy/talk without the extension (that path
   // is registered) but a plain static page needs its filename.
@@ -626,10 +665,7 @@ async function createWindow() {
   // alone is not auth (any local process can reach the port), so without this
   // the whole app would 401 — by design.
   const ses = session.defaultSession;
-  ses.webRequest.onBeforeSendHeaders({ urls: [`${base}/*`] }, (details, callback) => {
-    details.requestHeaders["Authorization"] = `Bearer ${supervisor.token}`;
-    callback({ requestHeaders: details.requestHeaders });
-  });
+  carryLaunchToken(base);
 
   // Asked again on every page and every change of the mode.
   const spelling = (on) => {
@@ -1032,6 +1068,7 @@ async function runDesktopUpdateCheck() {
 }
 
 app.whenReady().then(async () => {
+  if (!onlyInstance) return; // on its way out: the first one has the window and the database
   installMenu();
   installMediaPermissions();
 
@@ -1058,6 +1095,7 @@ app.whenReady().then(async () => {
       }
     }
     await createWindow();
+    opening = false;
   } catch (err) {
     const detail = err instanceof Error ? err.stack || err.message : String(err);
     console.error("[desktop] failed to start:", detail);
@@ -1072,7 +1110,7 @@ app.whenReady().then(async () => {
   }
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
+    if (!mainWindow) void showMainWindow();
   });
 });
 
@@ -1080,7 +1118,7 @@ app.whenReady().then(async () => {
 // flush, so quitting waits for a graceful stop.
 let quitting = false;
 app.on("before-quit", async (event) => {
-  if (quitting) return;
+  if (quitting || !onlyInstance) return;
   quitting = true;
   event.preventDefault();
   try {

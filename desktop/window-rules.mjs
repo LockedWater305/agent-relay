@@ -2,6 +2,7 @@
  * What the main window may do by itself, as plain functions: no Electron here, so
  * scripts/test-sweep-desktop-window.mjs can hold them to it without a display.
  */
+import { whereLinkOpens } from "./links.mjs";
 
 const pathOf = (url) => {
   try { return new URL(url).pathname.replace(/\.html$/, "").replace(/\/+$/, ""); } catch { return ""; }
@@ -28,4 +29,22 @@ export function spellingAllowed({ url, privacy }) {
 export function offersSettings({ url, inference, offered }) {
   if (offered || pathOf(url) === "/buzzy/setup") return false;
   return !inference || (inference.provider === "beezilla" && Boolean(inference.expired));
+}
+
+/**
+ * May this page use the bridge (preload.cjs) to the account, the keys and the updates? Only
+ * BeeZilla's own pages, and the test page beside this file when the app was started to run it.
+ */
+export function mayUseBridge({ url, base, probe = false }) {
+  if (["app", "settings"].includes(whereLinkOpens(url, base))) return true;
+  return probe && String(url).startsWith("file:");
+}
+
+/**
+ * The headers of a request to the local runtime, with this launch's token. The sign-in window shows
+ * the website in the same session: what a page there asks of this computer goes without it.
+ */
+export function withLaunchToken({ headers, from, base, token }) {
+  if (token && whereLinkOpens(from, base) !== "browser") headers.Authorization = `Bearer ${token}`;
+  return headers;
 }
