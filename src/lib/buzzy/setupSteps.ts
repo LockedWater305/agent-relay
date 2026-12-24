@@ -178,7 +178,7 @@ export function modeChoices(facts: SetupFacts): ModeChoice[] {
       building: [],
       aware: facts.local
         ? "The app on your computer has no one to share with, so Open works on the website only."
-        : "Not for a business or anything sensitive. A second account is a good place for it.",
+        : "Keep client work and private matters out of it. A second account is a good place for it.",
     },
   ];
 }

@@ -13,7 +13,9 @@ This records technical choices made while building `/buzzy/setup`. It sets no pr
 2. **The mode has one writer.** Setup chooses a mode through `setMode()`, like Settings, and its own
    table does not hold a mode. Open asks its question there too.
 3. **Nothing is preselected.** Advocate is marked Recommended and is not ticked. No amount of background
-   help is recommended. Going on without choosing is allowed and is said in words.
+   help is recommended. The mode has to be picked:
+   nothing after it opens, and setup doesn't finish, before the person chose one. **Later** leaves at any
+   step and changes nothing. The amount may be left unchosen.
 4. **The arrow keys move, Space chooses.** Choosing saves at once, so passing over a choice on the way to
    another must not save it.
 5. **The amount is kept, not spent.** No code outside setup reads it, and a test holds that until the work

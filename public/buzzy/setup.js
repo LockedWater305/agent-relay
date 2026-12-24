@@ -135,6 +135,7 @@
     if (at === "background") levelStep();
     backBtn.disabled = i === 0;
     nextBtn.removeAttribute("data-anyway");
+    if (at !== "mode") nextBtn.removeAttribute("aria-disabled");
     laterBtn.removeAttribute("data-anyway");
     nextBtn.textContent = i === total - 1 ? "Start with BeeZilla" : "Next";
     foot.hidden = false;
@@ -154,13 +155,11 @@
   function go(id) {
     if (!data || leaving || indexOf(id) < 0) return false;
     if (id === at) return true;
-    var from = at;
+    if (needsMode(id)) return pickFirst();
     at = id;
     tip = null;
     asking = "";
-    // Passing the modes without choosing changes nothing, and that is worth a sentence.
-    say(from === "mode" && indexOf(id) > indexOf(from) && !data.mode.saved
-      ? "You didn't choose a mode, so it stays " + modeName() + ". You can change it any time." : "");
+    say("");
     render();
     data.at = id;
     try { history.replaceState(history.state, "", location.pathname + location.search + "#" + id); } catch (e) { /* the address stays */ }
@@ -173,9 +172,20 @@
     tell("bz:setup-step", { id: id });
     return true;
   }
+  // The mode is the one choice setup asks for: nothing after it opens, and setup doesn't finish,
+  // before the person has picked one. Which one is theirs; Advocate is only marked as recommended.
+  // Later leaves without picking, and changes nothing.
+  function needsMode(id) { return !!data && !data.mode.saved && indexOf(id) > indexOf("mode"); }
+  function pickFirst() {
+    if (at !== "mode") go("mode");
+    say("Pick a mode first. It's your choice, and you can change it any time.");
+    if (!asking) focusChoice(modeCards, function (c) { return modeOf(c.mode).recommended; });
+    return false;
+  }
   function next() {
     if (!data) return false;
     var i = indexOf(at);
+    if (at !== "mode" && needsMode(at)) return pickFirst();   // the last step, opened from Settings
     if (i < data.steps.length - 1) return go(data.steps[i + 1].id);
     leave({ finished: true, step: data.steps[0].id }, nextBtn);
     return true;
@@ -327,7 +337,8 @@
     });
     modeAfter.textContent = data.mode.saved
       ? "Your mode is " + modeName() + "."
-      : "You haven't chosen yet. If you go on without choosing, your mode stays " + modeName() + ", where everybody starts.";
+      : "Pick one to go on. We recommend Advocate, and the choice is yours. Until you pick, your account stays on " + modeName() + ".";
+    if (data.mode.saved) nextBtn.removeAttribute("aria-disabled"); else nextBtn.setAttribute("aria-disabled", "true");
   }
   // Open asks first, in the server's own words. Only its Yes shares anything.
   function askOpen(c) {
@@ -588,7 +599,7 @@
       if (!r.ok) return failed("The steps couldn't be loaded. " + (r.error || "Please try again in a moment."), button("Try again", "su-main", load));
       data = r.body;
       var wanted = location.hash.replace(/^#/, "");
-      at = indexOf(wanted) >= 0 ? wanted : indexOf(data.at) >= 0 ? data.at : data.steps[0].id;
+      at = indexOf(wanted) >= 0 ? wanted : needsMode(data.at) ? "mode" : indexOf(data.at) >= 0 ? data.at : data.steps[0].id;
       data.at = at;
       buildNav();
       render();
@@ -616,12 +627,13 @@
     data: function () { return data; },
     at: function () { return at; },
     go: go, next: next, back: back,
+    needsMode: needsMode,
     suggest: function (what) {
       what = what || {};
       var isMode = what.mode !== undefined;
       if (!data || leaving) return false;
       if (isMode ? !modeOf(what.mode) || (what.mode === "open" && !data.openAvailable) : !levelOf(what.level)) return false;
-      go(isMode ? "mode" : "background");
+      if (!go(isMode ? "mode" : "background")) return false;
       tip = isMode ? { mode: what.mode } : { level: what.level };
       asking = "";
       if (isMode) paintModes(); else paintLevels();

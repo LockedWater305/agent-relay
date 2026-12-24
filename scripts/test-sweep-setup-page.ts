@@ -186,15 +186,36 @@ async function main() {
     p = open({ hash: "#nope", answer: { at: "ai" } }); await settle(); assert.equal(p.api().at(), "ai");
   });
 
-  await ok("three modes, none chosen; going on says the mode stays as it is", async () => {
+  await ok("three modes, none chosen, and Next waits for a pick", async () => {
     const p = open({ hash: "#mode" }); await settle();
     assert.equal(p.radios().length, 3);
     assert.equal(p.checked(), 0);
     assert.match(p.$("setupBody").textContent, /AdvocateRecommended/);
-    assert.match(p.$("setupBody").textContent, /your mode stays Advocate/);
+    assert.match(p.$("setupBody").textContent, /We recommend Advocate, and the choice is yours\. Until you pick, your account stays on Advocate\./);
+    assert.equal(p.$("setupNext").getAttribute("aria-disabled"), "true");
     p.press("Next");
-    assert.match(p.says(), /didn't choose a mode, so it stays Advocate/);
-    assert.deepEqual(p.mode.chose, []);
+    assert.equal(p.api().at(), "mode");
+    assert.match(p.says(), /Pick a mode first/);
+    assert.equal(active, p.radios()[1], "focus is on the recommended one, which is not chosen");
+    assert.equal(p.checked(), 0);
+    assert.deepEqual([p.mode.chose, p.puts()], [[], []]);
+    p.radios()[0].fire("click"); await settle();
+    assert.equal(p.$("setupNext").getAttribute("aria-disabled"), null);
+    p.press("Next"); assert.equal(p.api().at(), "background");
+  });
+
+  await ok("no other way past the modes either, and Later still leaves the account as it is", async () => {
+    let p = open(); await settle();
+    p.press("Step 8 of 8: Background, still to come");
+    assert.equal(p.api().at(), "mode"); assert.match(p.says(), /Pick a mode first/);
+    assert.equal(p.api().suggest({ level: 7 }), false);
+    p.press("Later"); await settle();
+    assert.deepEqual([p.puts().at(-1), p.went, p.mode.chose], [{ later: true }, ["/buzzy/talk"], []]);
+    p = open({ answer: { at: "background" } }); await settle();
+    assert.equal(p.api().at(), "mode", "left there before a mode was picked");
+    p = open({ hash: "#background" }); await settle();          // the link in Settings
+    p.press("Start with BeeZilla"); await settle();
+    assert.equal(p.api().at(), "mode"); assert.deepEqual(p.went, []); assert.ok(!p.puts().some((b: any) => b.finished));
   });
 
   await ok("the arrows move between modes without saving; Space saves", async () => {
@@ -270,7 +291,7 @@ async function main() {
   });
 
   await ok("a suggestion marks a choice and saves nothing until Use this", async () => {
-    const p = open(); await settle();
+    const p = open({ modeSaved: true }); await settle();
     assert.equal(p.api().suggest({ level: 7 }), true);
     assert.equal(p.api().at(), "background");
     assert.equal(p.checked(), 0);
@@ -362,7 +383,7 @@ async function main() {
   });
 
   await ok("Start finishes and goes to Talk; Later puts it off and goes to Talk", async () => {
-    let p = open({ hash: "#background" }); await settle();
+    let p = open({ hash: "#background", modeSaved: true }); await settle();
     assert.equal(p.$("setupNext").textContent, "Start with BeeZilla");
     p.press("Start with BeeZilla"); await settle();
     assert.deepEqual(p.puts(), [{ finished: true, step: "what" }]); assert.deepEqual(p.went, ["/buzzy/talk"]);
