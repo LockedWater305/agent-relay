@@ -263,7 +263,7 @@
       if (j.openAvailable === false && j.openSays) openSays = String(j.openSays);
       // Open without sharing cannot happen any more; if it does, this page treats it as Advocate.
       if (j.mode === "open" && j.sharing === false) j.mode = "advocate";
-      if (chosen) return; // the person chose while this was on its way: their choice stands
+      if (chosen) { sure = true; return; } // the person chose while this was on its way: their choice stands
       onAccount = j.mode;
       var local = null;
       try { local = localStorage.getItem(KEY); } catch (_) { /* best effort */ }
