@@ -26,7 +26,7 @@ people, like the rest of trading.
    | One stops while a part is missing | at once |
    | One says what came isn't good | at once |
    | One never looks | by itself, 7 days after both parts were in |
-   | Lockdown on either side | before both agreed it ends; afterwards both parts stand still until it's off. If the time ran out meanwhile, it ends then |
+   | Lockdown on either side | before both agreed it ends; afterwards both parts stand still until it's off, and the time there is counts anew from then |
 
    Silence is never a yes, also not after the other side said theirs is good.
 5. **Who hears what you'd give:** the one maker whose offer you take, with the question. Everybody else

@@ -41,9 +41,10 @@ export async function sayGood(sql: Sql, me: Actor, tradeId: string, stars: numbe
      s AS (
        UPDATE buzzy_hive_posts k SET delivered = k.delivered + p.n, stars_sum = k.stars_sum + COALESCE(p.stars, 0),
               stars_count = k.stars_count + CASE WHEN p.stars IS NULL THEN 0 ELSE 1 END, updated_at = now()
-         FROM (SELECT skill_id AS id, amount AS n, stars FROM t WHERE state = 'done'
-               UNION ALL SELECT give_skill_id, give_amount, give_stars FROM t WHERE state = 'done') AS p
-        WHERE k.id = p.id)
+         FROM (SELECT seller_install AS who, skill, amount AS n, stars FROM t WHERE state = 'done' AND skill_id IS NOT NULL
+               UNION ALL SELECT buyer_install, give_skill, give_amount, give_stars FROM t WHERE state = 'done' AND give_skill_id IS NOT NULL) AS p
+        -- Offered anew since then: the record lives on in the newest one, so a bad rating can't be left behind.
+        WHERE k.id = (SELECT m.id FROM buzzy_hive_posts m WHERE m.install_id = p.who AND m.kind = 'skill' AND m.skill = p.skill ORDER BY m.created_at DESC LIMIT 1))
      SELECT * FROM t`, [tradeId, me.id, stars]);
   return rows[0] ?? null;
 }
@@ -64,14 +65,21 @@ export async function stopSwap(sql: Sql, me: Actor, tradeId: string): Promise<Tr
   return rows[0] ?? null;
 }
 
+/**
+ * When a deadline starts to count: from that moment, or from the last change of either side's mode. In
+ * Lockdown nobody can hand in or look, so the time in it isn't held against them.
+ */
+const since = (moment: string): string =>
+  `GREATEST(COALESCE(${moment}, updated_at), (SELECT max(pm.updated_at) FROM buzzy_privacy_mode pm WHERE pm.user_id IN (from_user_id, to_user_id)))`;
+
 /** Nobody waits for ever: a part that never comes, or a look nobody takes, ends the swap with each keeping their own. */
 export async function runOutSwaps(sql: Sql, hive: string): Promise<void> {
   await sql.query(
     `UPDATE buzzy_hive_trades SET state = 'returned', why = 'swap_late', updated_at = now()
       WHERE hive = $1::text AND state = 'making' AND ${FREE}
-        AND COALESCE(agreed_at, updated_at) < now() - make_interval(days => GREATEST(days, give_days) + $2::int)`, [hive, AGREE_DAYS]);
+        AND ${since("agreed_at")} < now() - make_interval(days => GREATEST(days, give_days) + $2::int)`, [hive, AGREE_DAYS]);
   await sql.query(
     `UPDATE buzzy_hive_trades SET state = 'returned', why = 'swap_unseen', updated_at = now()
       WHERE hive = $1::text AND state = 'delivered' AND ${FREE}
-        AND COALESCE(both_in_at, updated_at) < now() - make_interval(days => $2::int)`, [hive, LOOK_AT_DAYS]);
+        AND ${since("both_in_at")} < now() - make_interval(days => $2::int)`, [hive, LOOK_AT_DAYS]);
 }

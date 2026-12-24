@@ -297,8 +297,9 @@ await ok("Lockdown on either side freezes both halves, says only \"paused\" to t
     await locks.refused(`trades/${p.id}/stop`, {}, 403, "lockdown");
     await later(p.id, 60);
     assert.equal((await other.trade(p.id)).state, "making", "a deadline ended it during Lockdown");
-    await run("UPDATE buzzy_hive_trades SET agreed_at = now() WHERE id = $1", [p.id]);
+    // Off again: the sixty days in it aren't held against anybody, and there is a full ten to hand in.
     await locks.mode("advocate");
+    assert.equal((await other.trade(p.id)).state, "making", "the time in Lockdown was counted");
     await other.post(`trades/${p.id}/deliver`);
     await locks.mode("lockdown");
     await other.refused(`trades/${p.id}/accept`, {}, 409, "not_now");
@@ -340,6 +341,17 @@ await ok("approved: both yeses and both parts go by themselves and are told; a l
   for (const a of (await q.asker.market()).asks) await q.asker.post(`asks/${a.id}`, { answer: "no" });
   await q.asker.up("needs", { skill: "infographics", days: 7, pay: "swap", give: "logos" });
   for (let i = 0; i < 4; i++) assert.equal((await q.asker.market()).asks.length, 0, "suggested a swap to somebody who said never");
+});
+
+await ok("a skill that is offered anew keeps the record of a swap that ends after that", async () => {
+  const p = await agreed("anew"), old = (await p.asker.market()).skills[0]!;
+  await p.asker.post(`skills/${old.id}/stop`);
+  await p.asker.up("skills", { skill: "logos", honey: 40, days: 7 });
+  for (const x of [p.asker, p.maker]) await x.post(`trades/${p.id}/deliver`);
+  await p.maker.post(`trades/${p.id}/accept`, { stars: 1 });
+  await p.asker.post(`trades/${p.id}/accept`);
+  const rows = await run("SELECT id, delivered, stars_sum FROM buzzy_hive_posts WHERE user_id = $1 AND kind = 'skill' ORDER BY created_at DESC", [p.asker.id]);
+  assert.deepEqual(rows.map((r) => [r.delivered, r.stars_sum]), [[2, 1], [0, 0]], "one star was left behind with the old one");
 });
 
 console.log("\nAsking for less, once\n");

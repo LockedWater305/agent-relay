@@ -20,7 +20,7 @@
  *   Lockdown on either side, agreeing   called_off     nothing was made         stopped
  *   Lockdown on either side, later      stands still   as it was: no part is handed in, looked at,
  *                                                      sent back or stopped, and no deadline ends it.
- *                                                      One that passed meanwhile ends it once Lockdown is off.
+ *                                                      The time there is counts anew once Lockdown is off.
  *
  * Silence is never a yes. Nobody has to be trusted to go first, and nobody can hold on to the
  * other's work. What a swap can cost somebody is the time they put in; the screen says so.

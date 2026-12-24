@@ -95,7 +95,7 @@ export const TRADE_WHY: Record<string, string> = {
   not_looked_at: "Nobody looked at it in time.",
   not_enough_honey: "There wasn't enough honey.",
   stopped: "It ended before anything moved.",
-  // The same for whoever let it run out, and for Lockdown that lasted longer than the time there was.
+  // The same whichever side let it run out.
   swap_late: "Both parts weren't in, in time.",
   swap_unseen: "Not both of you looked in time.",
   swap_stopped: "It was stopped before both parts were in.",
