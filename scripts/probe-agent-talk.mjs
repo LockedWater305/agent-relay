@@ -19,6 +19,7 @@
 //     (she spoke in it), and the History tab; reopened, the conversation shows the exchange again
 //   - BeeZilla asks an agent by name (ask_agent), and one agent asks another directly
 //   - on a phone the exchange fits the screen
+//   - a whole practice trade with made-up people, from a need to a finished trade
 //
 // usage: BZ_FAKE_LLM=<stand-in model's address> node scripts/probe-agent-talk.mjs [origin]
 //   (the server must have been started with BZ_CHAT_BASE_URL pointing at scripts/stand-in-model.mjs
@@ -26,6 +27,7 @@
 //   CI runs it as `npm run test:agent-hive` (the step's old name; `test:agent-talk` is the same).
 import { createRequire } from "node:module";
 import { existsSync, readFileSync, mkdirSync } from "node:fs";
+import { wholeTrade } from "./probes/hive/whole-trade.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
@@ -167,9 +169,13 @@ h = await hiveNow();
 check("scrolling up shows the Hive above BeeZilla, and the piece gives way to it", h.top === 0 && !h.peek && h.row.t >= h.strip.t && h.row.b <= h.bee.t + 1, h);
 await shot("hive-2-scrolled-up");
 await page.click("#bzAgents .bzag-hive");
+// The window opens on what other people's BeeZillas offer; what the agents ask each other is its own view.
+await page.waitForSelector("#bzHive .bzx-view");
+check("the window opens on Offers", await page.evaluate(() => document.querySelector('#bzHive [data-view="offers"]').getAttribute("aria-selected") === "true" && document.activeElement.id === "bzHive"));
+await page.click('#bzHive [data-view="agents"]');
 await page.waitForFunction(() => /Nothing here yet/.test(document.querySelector("#bzHive .bzh-empty")?.textContent || ""), null, { timeout: 8000 }).catch(() => {});
 h = await hiveNow();
-check("pressing the Hive opens its window beside the strip; with nothing asked yet it says so", !!h.win && h.win.l >= h.strip.r - 1 && /Nothing here yet/.test(h.empty) && h.focus === "bzHive", h);
+check("pressing the Hive opens its window beside the strip; with nothing asked yet it says so", !!h.win && h.win.l >= h.strip.r - 1 && /Nothing here yet/.test(h.empty) && await page.locator("#bzHive .bzh-empty").isVisible(), h);
 await page.keyboard.press("Escape");
 h = await hiveNow();
 check("Esc closes it and the keyboard is back on the Hive's row", !h.win && /bzag-hive/.test(h.focus), h);
@@ -377,6 +383,8 @@ for (const [w, tall] of [[390, 844], [320, 640]]) {
   h = await hiveNow();
   check(`at ${w} its X closes it, back to the tab that opens the drawer`, !h.win && h.focus === "bzAgentsTab", h.focus);
 }
+
+await wholeTrade({ page, origin: ORIGIN, check, shot });
 
 check("no page errors", problems.length === 0, problems.slice(0, 3));
 console.log(fails ? `${fails} FAILED` : "ALL PASSED");
