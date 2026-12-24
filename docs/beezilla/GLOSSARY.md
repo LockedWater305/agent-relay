@@ -40,6 +40,8 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **recipe** | A saved, re-runnable chain of steps made on the Idea Board | "workflow", "template" in UI copy |
 | **Honey Drops** | BeeZilla's credits; the place where they live is called **Honey** | "credits", "tokens" in UI copy |
 | **modes** | Open (green), Advocate (yellow), Lockdown (red): what may leave BeeZilla and be shared. Everyone starts on Advocate; Open asks first (`docs/decisions/the-modes-do-what-they-say.md`) | "privacy setting" alone |
+| **Setup** | The eight steps at `/buzzy/setup` that introduce BeeZilla, connect an AI, choose a mode and choose Background help. They can be left and picked up again (`docs/beezilla/SETUP.md`) | "onboarding", "wizard" in UI copy |
+| **Background help** | The most BeeZilla may spend, in percent of the AI use a person pays for each month, on work between conversations: 0, 3, 7, 10, 15 or 20 (20 is **Generous mode**). A choice that is kept; nothing spends it yet | "autopilot", "level" in UI copy |
 | **build on** | Copy a board someone shares in Open into your own account, as a new conversation | "fork", "remix" in UI copy |
 | **send back** | Offer a board's owner what you added or improved on your copy; they accept or decline. Removals are never sent | "pull request", "merge" in UI copy |
 | **the cloud** | The person's BeeZilla account on the website (beezilla.net), as seen from the BeeZilla app on a computer | "server", "remote", "sync server" in UI copy |

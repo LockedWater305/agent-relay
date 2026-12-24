@@ -1,0 +1,140 @@
+/* Setting up BeeZilla (setup.html, setup.js). The steps are the biggest thing on the page.
+   The folding shape itself is fold.css; the shape of the other buttons is shapes.css. */
+:root { --bz-black: #0A0A0A; --bz-font: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+* { box-sizing: border-box; }
+body { font-family: var(--bz-font); color: #E8E8E8; background: var(--bz-black); margin: 0; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+
+#setupPage {
+  --su-accent: var(--bz-accent, #FFC107);
+  --su-line: #333;
+  max-width: 1160px; margin: 0 auto; padding: 1.6rem 1.25rem 4rem;
+  container-type: inline-size;
+}
+#setupPage [hidden] { display: none !important; }
+
+/* ── The eight steps ─────────────────────────────────────────────────────────
+   Where you are shows whole. What you've done shows less, with a tick. What is still to come
+   shows least, and each one sits a shade further back. */
+#setupPage #setupSteps { --fold-tip: 8px; --fold-gap: 2px; scroll-margin-top: 4.5rem; margin: 0 0 1.5rem; }
+#setupPage #setupSteps > .fold-item {
+  display: flex; align-items: center; justify-content: center; gap: .4rem;
+  flex: 1 1 0; min-height: 48px; overflow: hidden; white-space: nowrap;
+  padding: 0 calc(var(--fold-tip) - 4px) 0 var(--fold-tip) !important;
+  font-size: .82rem; font-weight: 600; line-height: 1.15;
+}
+#setupPage #setupSteps > .fold-item.is-ahead {
+  background: color-mix(in srgb, #2B2B2B calc(100% - var(--su-far, 1) * 11%), #101010); color: #B4B4B4;
+}
+#setupPage #setupSteps > .fold-item.is-done {
+  background: color-mix(in srgb, var(--su-accent) 24%, #151515); color: #F4F4F4;
+}
+#setupPage #setupSteps > .fold-item.is-here {
+  flex: 0 0 auto; background: var(--su-accent); color: #141414; font-size: 1rem; font-weight: 800;
+  padding: 0 calc(var(--fold-tip) + 6px) !important;
+}
+#setupPage #setupSteps > .fold-item:not(.is-here):hover { color: #fff; background: color-mix(in srgb, var(--su-accent) 34%, #151515); }
+.su-tick { display: none; width: .9em; height: .9em; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: square; }
+/* Narrow: the others are slivers with their number; the one you are on keeps its name. */
+#setupSteps .su-name { display: none; }
+#setupSteps .is-here .su-name { display: inline; }
+#setupSteps .is-here .su-num { display: none; }
+@container (min-width: 480px) {
+  #setupPage #setupSteps { --fold-tip: 14px; --fold-gap: 3px; }
+  #setupPage #setupSteps > .fold-item { min-height: 60px; }
+  #setupPage #setupSteps > .fold-item.is-here { font-size: 1.2rem; padding: 0 calc(var(--fold-tip) + 14px) !important; }
+  #setupSteps .is-here .su-num { display: inline; }
+}
+/* Wide enough for every name. */
+@container (min-width: 980px) {
+  #setupPage #setupSteps { --fold-tip: 18px; }
+  #setupPage #setupSteps > .fold-item { min-height: 76px; flex-direction: column; gap: .1rem; font-size: .78rem; }
+  #setupPage #setupSteps > .fold-item.is-done { flex-grow: 1.12; }
+  #setupPage #setupSteps > .fold-item.is-here { flex: 0 0 auto; min-width: 200px; flex-direction: row; gap: .6rem; font-size: 1.5rem; }
+  #setupSteps .su-name { display: inline; }
+  #setupSteps .is-done .su-tick { display: block; }
+  #setupSteps .is-done .su-num { display: none; }
+}
+
+/* ── One step ──────────────────────────────────────────────────────────────── */
+.su-where { margin: 0 0 .2rem; color: #A8A8A8; font-size: .95rem; min-height: 1.5em; }
+#setupTitle { margin: 0 0 .7rem; font-size: clamp(1.55rem, 5cqi, 2.4rem); line-height: 1.18; letter-spacing: -.01em; color: #fff; overflow-wrap: anywhere; }
+#setupTitle:focus { outline: none; }
+#setupTitle:focus-visible { outline: 2px solid var(--su-accent, #FFC107); outline-offset: 6px; }
+.su-lead { margin: 0 0 1.4rem; max-width: 62ch; font-size: 1.1rem; color: #DADADA; }
+.su-note { margin: 1.3rem 0 0; max-width: 68ch; color: #B8B8B8; }
+.su-points { list-style: none; margin: 0; padding: 0; display: grid; gap: .9rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
+.su-points li { border-top: 2px solid #3A3A3A; padding: .75rem 0 0; min-width: 0; }
+.su-points h2 { margin: 0 0 .25rem; font-size: 1.05rem; color: #fff; }
+.su-points p { margin: 0; color: #D2D2D2; }
+.su-tag { display: inline-block; border: 1px solid #6A6A6A; color: #DDD; background: #191919; font-size: .76rem; font-weight: 600; line-height: 1.4; padding: .05rem .45rem; vertical-align: .08em; white-space: nowrap; }
+
+/* ── Choices: the three modes and the six amounts ──────────────────────────── */
+.su-choices { display: grid; gap: .8rem; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+@container (min-width: 760px) { .su-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (min-width: 520px) and (max-width: 759.98px) { .su-choices.su-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.su-choice { --su-c: var(--su-accent, #FFC107); display: flex; flex-direction: column; min-width: 0; background: #141414; border: 2px solid var(--su-line, #333); cursor: pointer; }
+.su-choice[data-mode="open"] { --su-c: #5FD38D; }
+.su-choice[data-mode="advocate"] { --su-c: #FFC107; }
+.su-choice[data-mode="lockdown"] { --su-c: #FF8A80; }
+.su-choice:hover { border-color: #5A5A5A; }
+.su-choice.is-on { border-color: var(--su-c); }
+.su-choice.is-tipped { border-style: dashed; border-color: var(--su-c); }
+.su-choice.is-off { cursor: default; }
+.su-pick { padding: .9rem 1rem .7rem; min-height: 44px; }
+.su-pick:focus { outline: none; }
+.su-pick:focus-visible { outline: 3px solid #fff; outline-offset: -3px; }
+.su-pick p { margin: .35rem 0 0; color: #DCDCDC; }
+.su-top { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .55rem; }
+.su-top svg { width: 1.35rem; height: 1.35rem; flex: 0 0 auto; fill: none; stroke: var(--su-c); stroke-width: 1.8; }
+.su-cname { font-size: 1.2rem; font-weight: 800; color: var(--su-c); }
+.su-levels .su-cname { color: #fff; font-size: 1.05rem; }
+.su-pct { font-size: 1.35rem; font-weight: 800; color: var(--su-c); }
+.su-on { margin-inline-start: auto; font-size: .85rem; font-weight: 800; color: #141414; background: var(--su-c); padding: .05rem .5rem; }
+.su-more { padding: 0 1rem 1rem; display: flex; flex-direction: column; flex: 1 1 auto; }
+.su-more ul { margin: 0 0 .8rem; padding: 0 0 0 1.05rem; color: #CFCFCF; }
+.su-more li { margin: .3rem 0; }
+.su-aware { margin: auto 0 0; padding: .6rem .7rem; background: #1D1D1D; border-inline-start: 3px solid #8A8A8A; color: #E4E4E4; font-size: .95rem; }
+.su-slot:not(:empty) { padding: 0 1rem 1rem; }
+.su-tip { margin: 0 0 .6rem; }
+.su-ask { cursor: default; padding: .8rem; background: #0E0E0E; border: 1px solid var(--su-c); }
+.su-ask h2 { margin: 0 0 .4rem; font-size: 1.05rem; color: #fff; }
+.su-ask h2:focus { outline: none; }
+.su-ask p { margin: 0 0 .7rem; }
+.su-acts { display: flex; flex-wrap: wrap; gap: .6rem; }
+.su-after { margin: 1rem 0 0; max-width: 68ch; }
+.su-strong { margin: 1rem 0 0; padding: .8rem 1rem; max-width: 68ch; border: 1px solid #6A6A6A; background: #191919; color: #F4F4F4; font-size: 1.05rem; }
+
+/* ── Connect an AI ─────────────────────────────────────────────────────────── */
+.su-key { margin: 1.5rem 0 0; padding: 1rem; background: #141414; border: 1px solid var(--su-line, #333); max-width: 640px; display: grid; gap: .9rem; }
+.su-key p { margin: 0; }
+.su-key label { display: grid; gap: .25rem; font-weight: 600; }
+.su-key input, .su-key select { width: 100%; min-width: 0; min-height: 44px; font: inherit; font-weight: 400; color: #fff; background: #0E0E0E; border: 1px solid #5A5A5A; padding: .5rem .8rem; }
+.su-key input::placeholder { color: #9A9A9A; }
+
+/* ── Buttons and what BeeZilla says about a press ──────────────────────────── */
+.su-says { margin: 1.4rem 0 0; min-height: 1.6em; font-weight: 600; color: #F4F4F4; }
+.su-foot { display: flex; flex-wrap: wrap; gap: .7rem; margin: .5rem 0 0; }
+.su-btn { font: inherit; font-weight: 700; min-height: 46px; background: #1D1D1D; color: #F4F4F4; border: 1px solid #6A6A6A; cursor: pointer; }
+.su-btn:hover { background: #2A2A2A; }
+.su-btn.su-main { background: var(--su-accent, #FFC107); border-color: var(--su-accent, #FFC107); color: #141414; }
+.su-btn.su-main:hover { background: color-mix(in srgb, var(--su-accent, #FFC107) 82%, white); }
+.su-btn.su-quiet { margin-inline-start: auto; background: transparent; }
+.su-btn:disabled { opacity: .55; cursor: default; }
+#setupTalkSlot:not(:empty) { margin-top: 1rem; }
+@media (max-width: 480px) {
+  #setupPage { padding: 1.1rem .75rem 3rem; }
+  .su-foot .su-btn { flex: 1 1 auto; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #setupPage #setupSteps > .fold-item { transition: background-color .15s ease, color .15s ease; }
+}
+/* High contrast repaints backgrounds, and a clip would cut a border off the slants: the shape is
+   drawn as a filled edge with a plain middle instead. */
+@media (forced-colors: active) {
+  #setupPage #setupSteps > .fold-item { forced-color-adjust: none; isolation: isolate; background: CanvasText; color: CanvasText; }
+  #setupPage #setupSteps > .fold-item::before { content: ""; position: absolute; inset: 2px; z-index: -1; background: Canvas; clip-path: inherit; }
+  #setupPage #setupSteps > .fold-item.is-here { background: Highlight; color: HighlightText; }
+  #setupPage #setupSteps > .fold-item.is-here::before { background: Highlight; }
+  .su-choice.is-on { border-color: Highlight; }
+}
