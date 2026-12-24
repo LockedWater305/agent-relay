@@ -11569,12 +11569,12 @@
         checkLost();
       });
     }
-    // The page's settings gear is fixed in the window's bottom-right corner: with the board's
-    // foot scrolled down to the window's, it sat on the zoom bar's last button. While they
-    // would meet, the zoom bar steps left of it.
+    // The page's settings gear and the mode's sign (the dock, nav.js) are fixed in the window's
+    // bottom-right corner: with the board's foot scrolled down to the window's, the gear sat on the
+    // zoom bar's last button. While they would meet, the zoom bar steps left of them.
     function clearGear() {
       zoom.style.marginRight = "";
-      var g = document.getElementById("bzGear");
+      var g = document.getElementById("bzDock");
       if (!g || !zoom.offsetParent) return;
       var gr = g.getBoundingClientRect(), zr = zoom.getBoundingClientRect();
       if (!gr.width || !gr.height) return;

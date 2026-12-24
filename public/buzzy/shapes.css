@@ -140,8 +140,8 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   .talk-bar .talk-field, #obBoard .wb-dock .talk-bar .talk-field { padding-inline: .4rem; }
   .talk-bar.is-grown .talk-field, #obBoard .wb-dock .talk-bar.is-grown .talk-field { padding-inline: .7rem; }
 }
-/* The Talk bar round the button and the box: shapes.js paints it (its privacy window opens out of it,
-   and a clip would cut that off). The note over it while a file is dragged in has nothing to cut. */
+/* The Talk bar round the button and the box: shapes.js paints it (a clip would cut off
+   whatever opens out of it). The note over it while a file is dragged in has nothing to cut. */
 .talk-bar { --bz-tip: 18px; --bz-fill: #151515; }
 .talk-bar.is-grown { --bz-tip: 14px; }   /* tall, its slants run past the Talk button's point: keep them shallower */
 .wb-dock .talk-bar { --bz-tip: 14px; --bz-fill: #121418; }

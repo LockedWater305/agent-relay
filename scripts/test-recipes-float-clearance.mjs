@@ -50,7 +50,8 @@ const navJs = source("nav.js");
 
 // The reservation the fix pins: the taller float (totop) reaches 130.8px up from the
 // viewport bottom on desktop (78 + 52.8), 124.8px on phones; 148px reserves that plus
-// ~17px of breathing room. Anything below 140px means the reservation is gone or shrunk.
+// ~17px of breathing room (and follows the dock where the mode's sign makes it taller:
+// --bz-dock-h, mode-setting.css). Anything below 140px means the reservation is gone or shrunk.
 const RESERVED_FLOOR = 140;
 
 const origin = "http://127.0.0.1";
@@ -131,6 +132,7 @@ async function runPane(browser, w, h) {
   await page.waitForSelector(".ob-ready .ob-item", { timeout: 8000 });
   const gear = await page.$("#bzGear");
   assert.ok(gear, label + ": nav.js must inject the settings gear (#bzGear) — harness geometry is wrong without it");
+  await page.waitForSelector("#privacyBtn[data-mode]"); // the dock at its full height
   await page.waitForTimeout(300);
 
   // Scroll to the page maximum: the end of the list, where the user works the last card.
@@ -149,7 +151,8 @@ async function runPane(browser, w, h) {
     // DOM order is not visual order — take the row whose bottom is lowest.
     const last = rows.reduce((a, b) => (b.getBoundingClientRect().bottom > a.getBoundingClientRect().bottom ? b : a));
     const lr = last.getBoundingClientRect();
-    const g = document.getElementById("bzGear").getBoundingClientRect();
+    // The whole dock: the gear, and the mode's sign on top of it on a phone.
+    const g = document.getElementById("bzDock").getBoundingClientRect();
     const t = document.querySelector(".bz-totop").getBoundingClientRect();
     const rect = (r) => ({ x: r.x, y: r.y, w: r.width, h: r.height });
     // Where do row and floats overlap, and what actually takes the tap there?

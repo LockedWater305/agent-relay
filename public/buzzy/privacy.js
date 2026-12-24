@@ -1,7 +1,8 @@
 /**
- * The privacy control on the Talk bar: one three-position slider —
- * Advocate · Lockdown · Open (owner's roadmap, phase 5; reference A6b7ky7 shows
- * the globe + open-lock control at the bar's top right, zMWSgG0 the green pill).
+ * The mode of this account: Lockdown, Advocate or Open. The words, the saving and
+ * window.BeeZillaMode; nothing here draws. The control is one setting at the top of Settings
+ * (mode-setting.js), and nav.js loads both on every page (Talk loads this one itself, early,
+ * because each chat turn carries the mode).
  *
  * What each mode does TODAY (the sentences below are word for word the server's
  * MODE_WORDS in src/lib/buzzy/openBoards.ts; scripts/test-privacy-words.mjs holds them equal).
@@ -20,7 +21,7 @@
  *               AI key that is their own provider's, or voice is off
  *               (docs/decisions/lockdown-reaches-only-the-ai-that-answers.md).
  *   Open      — your boards are shared with everyone signed in to BeeZilla. Choosing it ASKS
- *               FIRST (a confirm panel in this pop-up); the server also refuses Open without
+ *               FIRST (the question in Settings, mode-setting.js); the server also refuses Open without
  *               an explicit yes (HTTP 409 confirm_needed). Nothing changes until you say yes.
  *
  * Saved to the account (GET/PUT /api/buzzy/privacy — the server also applies the
@@ -32,23 +33,24 @@
  * have chosen Lockdown since. window.bzVoiceOff() is the sentence that says why there is no voice in
  * Lockdown with an own AI key, or "" (event "bz:voice-off" when it is learned).
  *
- * Lockdown that could not be saved is on in this browser only. The pop-up says so, and this file
- * goes on trying, on the next pages too ("bz.privacy.owed"), until the account has it or the
- * person chooses something else.
+ * Lockdown that could not be saved is on in this browser only. The setting says so
+ * (BeeZillaMode.unsaved(), event "bz:mode-unsaved"), and this file goes on trying, on the next pages
+ * too ("bz.privacy.owed"), until the account has it or the person chooses something else.
  */
 (function () {
   "use strict";
+  // One copy per document: nav.js loads this on every page, and Talk's own tag comes along with
+  // its header. A second run would start a second reader and writer of the same setting.
+  if (window.BeeZillaMode) return;
 
   var KEY = "bz.privacy";
   var MODES = {
     advocate: {
       label: "Advocate",
-      long: "Advocate",
       desc: "BeeZilla looks for opportunities for collaboration between your account and others, to your benefit.",
     },
     lockdown: {
       label: "Lockdown",
-      long: "Lockdown",
       desc: "BeeZilla goes the extra mile to protect your data: no web lookups, and no music, picture or 3D makers. " +
         "The Inspiration wall is hidden, nothing goes to the Hive, and the app sends none of your work up to your cloud account. " +
         "But your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's " +
@@ -57,11 +59,10 @@
     },
     open: {
       label: "Open",
-      long: "Open",
       desc: "Your boards and work are shared with everyone, so they can build on your work and send you back positive changes.",
     },
   };
-  var ORDER = ["advocate", "lockdown", "open"];
+  var ORDER = ["lockdown", "advocate", "open"]; // the recommended one in the middle
 
   var fallback = "advocate"; // every account starts here; the server confirms it
   function read() {
@@ -90,70 +91,15 @@
   function hearVoice(j) {
     if (!j || !j.ok || j.lockdownVoice === undefined) return;
     lockdownVoice = String(j.lockdownVoice || "");
-    if (!window.bzVoiceOff()) return;
-    try { window.dispatchEvent(new CustomEvent("bz:voice-off", { detail: { says: lockdownVoice } })); } catch (_) { /* old browsers */ }
+    if (window.bzVoiceOff()) tell("bz:voice-off", { says: lockdownVoice });
   }
 
-  var ICONS = {
-    globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>',
-    unlock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>',
-    lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
-    shield: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>',
-  };
-  function iconsFor(mode) {
-    if (mode === "open") return ICONS.globe + ICONS.unlock;
-    if (mode === "lockdown") return ICONS.lock;
-    return ICONS.shield;
-  }
-
-  var btn = document.getElementById("privacyBtn");
-  var pop = document.getElementById("privacyPop");
-  var chip = document.getElementById("privacyChip");
-  if (!btn || !pop) return;
-  var desc = document.getElementById("privacyDesc");
-  var radios = Array.prototype.slice.call(pop.querySelectorAll("[data-mode]"));
-  var slider = pop.querySelector(".pp-slider");
-  var confirmBox = document.getElementById("privacyConfirm");
-  var confirmText = document.getElementById("privacyConfirmText");
-  var confirmErr = document.getElementById("privacyConfirmErr");
-  var yesBtn = document.getElementById("privacyYes");
-  var noBtn = document.getElementById("privacyNo");
   var confirmSaid = ""; // the server's own sentence once it has told us; else the page's copy
   var CONFIRM_FALLBACK = "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
     "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
   // The desktop app has no one to share with: the server says so (openAvailable: false) and
   // refuses Open there; the question then says why instead of offering a Yes.
   var openSays = "";
-
-  var NOT_SAVED = "Lockdown is on in this browser only so far: it has not reached your account yet. BeeZilla keeps trying. ";
-  var notSaved = false; // a try has failed, so the pop-up says so
-  function paint() {
-    var mode = read();
-    var m = MODES[mode];
-    btn.innerHTML = '<span class="pv-icons">' + iconsFor(mode) + "</span>" +
-      '<span class="pv-label">' + m.label + "</span>";
-    btn.setAttribute("aria-label", "Privacy: " + m.long + " — change");
-    btn.title = "Privacy: " + m.long + " — tap to change";
-    btn.setAttribute("data-mode", mode);
-    if (desc) desc.textContent = (notSaved && owed() ? NOT_SAVED : "") + m.desc;
-    if (slider) slider.setAttribute("data-mode", mode);
-    radios.forEach(function (r) {
-      var on = r.getAttribute("data-mode") === mode;
-      var rm = r.getAttribute("data-mode");
-      r.setAttribute("aria-checked", on ? "true" : "false");
-      r.tabIndex = on ? 0 : -1;
-      // The hover tooltip the owner asked for: each choice says what it does.
-      if (MODES[rm]) {
-        r.title = MODES[rm].desc;
-        r.setAttribute("aria-label", MODES[rm].label + ": " + MODES[rm].desc);
-      }
-    });
-    if (chip) {
-      chip.setAttribute("data-mode", mode);
-      chip.innerHTML = '<span class="pv-icons">' + iconsFor(mode) + "</span>" + m.long + " &#9662;";
-      chip.setAttribute("aria-label", "Privacy: " + m.long + " — open the privacy control");
-    }
-  }
 
   // Resolves { ok, status, confirmNeeded, confirm }. Nothing here throws.
   function save(body) {
@@ -171,6 +117,33 @@
     }).catch(function () { return { ok: false, status: 0 }; });
   }
 
+  function tell(name, detail) {
+    try { window.dispatchEvent(new CustomEvent(name, { detail: detail })); } catch (_) { /* old browsers */ }
+  }
+  function apply(mode) {
+    write(mode);
+    tell("bz:privacy", { mode: mode });
+  }
+
+  // The account's own default, when nothing is chosen yet: shown, never written as a choice.
+  function showDefault(mode) {
+    fallback = mode;
+    tell("bz:privacy", { mode: mode });
+  }
+
+  var accountHas = false; // the account holds a choice the person made
+  var onAccount = null;   // the mode the account was last known to have
+  var asked = 0;          // how many choices this page has sent: only the newest may speak
+  var chosen = false;     // the person has chosen on this page, so a late first answer changes nothing
+
+  // Lockdown that is not on the account yet: a try has failed, so the setting says so.
+  var NOT_SAVED = "Lockdown is on in this browser only so far: it has not reached your account yet. BeeZilla keeps trying.";
+  var notSaved = false;
+  function sayUnsaved(yes) {
+    if (yes === notSaved) return; // said once, not at every try
+    notSaved = yes;
+    tell("bz:mode-unsaved");
+  }
   // Try again until the account has the Lockdown chosen here, or something else is chosen.
   var trying = false;
   function keepTrying(wait) {
@@ -178,104 +151,88 @@
     trying = true;
     setTimeout(function () {
       trying = false;
-      if (!owed()) { paint(); return; }
+      if (!owed()) { sayUnsaved(false); return; }
       save({ mode: "lockdown" }).then(function (res) {
+        if (res.ok) { accountHas = true; onAccount = "lockdown"; }
         if (!owed()) {
           // Advocate was chosen while this was on its way: the newer choice is the one that stands.
-          if (res.ok && read() === "advocate") save({ mode: "advocate" });
-          paint();
+          if (res.ok && read() === "advocate") save({ mode: "advocate" }).then(function (r) { if (r.ok) onAccount = "advocate"; });
+          sayUnsaved(false);
           return;
         }
-        if (res.ok) owe(false);
-        else {
-          notSaved = true;
-          if (res.status !== 401) keepTrying(Math.min((wait || 5000) * 2, 60000)); // signed out: the next page tries
-        }
-        paint();
+        if (res.ok) { owe(false); sayUnsaved(false); return; }
+        sayUnsaved(true);
+        if (res.status !== 401) keepTrying(Math.min((wait || 5000) * 2, 60000)); // signed out: the next page tries
       });
     }, wait);
   }
 
-  function apply(mode) {
-    write(mode);
-    paint();
-    try { window.dispatchEvent(new CustomEvent("bz:privacy", { detail: { mode: mode } })); } catch (_) { /* best effort */ }
-  }
-
-  function paintDefault(mode) {
-    if (!MODES[mode]) return;
-    fallback = mode;
-    paint();
-    try { window.dispatchEvent(new CustomEvent("bz:privacy", { detail: { mode: mode } })); } catch (_) { /* old browsers */ }
-  }
-
-  function showConfirm(said) {
-    if (said) confirmSaid = said;
-    if (!confirmBox) return;
-    if (confirmText) confirmText.textContent = openSays || confirmSaid || CONFIRM_FALLBACK;
-    if (confirmErr) { confirmErr.textContent = ""; confirmErr.classList.add("hidden"); }
-    confirmBox.classList.remove("hidden");
-    if (yesBtn) { yesBtn.classList.toggle("hidden", !!openSays); yesBtn.disabled = false; }
-    if (noBtn) noBtn.textContent = openSays ? "OK" : "Not now";
-    var first = openSays ? noBtn : yesBtn;
-    if (first) first.focus();
-  }
-  function hideConfirm() {
-    if (confirmBox) confirmBox.classList.add("hidden");
-  }
-  function confirmShowing() { return !!confirmBox && !confirmBox.classList.contains("hidden"); }
-
-  function set(mode) {
-    if (!MODES[mode] || mode === read()) { paint(); return; }
-    if (mode === "open") { showConfirm(); return; } // Open always asks first
-    hideConfirm();
-    var was = read();
+  /**
+   * Lockdown or Advocate, at once on this page (the next message already carries it), then on the
+   * account. Resolves what save() does, plus one of:
+   *   stale      a newer choice was made meanwhile; it reports for itself
+   *   stillOpen  leaving Open did not reach the account, so the boards are still shared and this
+   *              page says Open again rather than a mode that isn't true
+   *   trying     Lockdown is on in this browser only so far, and is tried again until the account has it
+   *   hereOnly   it is kept in this browser only
+   */
+  function pick(mode) {
+    if (!MODES[mode] || mode === "open") return Promise.resolve({ ok: false, status: 409, confirmNeeded: mode === "open" });
+    if (!onAccount) onAccount = read();
+    var was = onAccount, mine = ++asked;
+    chosen = true;
     notSaved = false;
     owe(mode === "lockdown");
     apply(mode);
-    save({ mode: mode }).then(function (res) {
-      if (res.confirmNeeded) { showConfirm(res.confirm); return; }
-      if (res.ok) { if (mode === "lockdown") owe(false); return; }
-      if (was === "open") {
-        // Leaving Open did not reach the account, so the boards are still shared: say so
-        // plainly and show Open again rather than a mode that isn't true.
-        owe(false);
-        apply("open");
-        if (desc) desc.textContent = "That did not save, so your boards are still shared. Please try again.";
-        return;
-      }
-      if (owed()) { notSaved = true; paint(); keepTrying(5000); return; }
-      if (desc) desc.textContent = MODES[mode].desc + " (Saved in this browser only — couldn't reach your account.)";
+    return save({ mode: mode }).then(function (res) {
+      if (res.ok) { accountHas = true; onAccount = mode; }
+      if (mine !== asked) res.stale = true;
+      else if (res.ok) { owe(false); }
+      else if (res.confirmNeeded) { /* nothing more to say */ }
+      else if (was === "open") { owe(false); apply("open"); res.stillOpen = true; }
+      else if (owed()) { res.trying = true; sayUnsaved(true); keepTrying(5000); }
+      else res.hereOnly = true;
+      return res;
     });
   }
 
-  function yes() {
-    if (yesBtn) yesBtn.disabled = true;
-    save({ mode: "open", confirm: true }).then(function (res) {
-      if (yesBtn) yesBtn.disabled = false;
-      if (res.ok) {
-        hideConfirm();
-        owe(false);
-        apply("open");
-        var on = pop.querySelector('[aria-checked="true"]');
-        if (on) on.focus();
-        return;
+  /**
+   * The mode for any page's script. One setting per account, one writer on the page:
+   *   BeeZillaMode.get()              "advocate" | "lockdown" | "open"
+   *   BeeZillaMode.saved()            the account holds a choice the person made
+   *   BeeZillaMode.info()             { confirm, openSays }: the question Open asks, and why it isn't here
+   *   BeeZillaMode.unsaved()          the sentence that says Lockdown is not on the account yet, or ""
+   *                                   (event "bz:mode-unsaved" when that changes)
+   *   BeeZillaMode.ready              resolves once the account has answered (or could not be reached)
+   *   BeeZillaMode.choose(mode, yes)  saves it; resolves { ok, confirmNeeded, confirm, code, error }.
+   *                                   Open is refused with confirmNeeded until `yes` is true, which only
+   *                                   a button that says what Open shares may pass. The page's mode
+   *                                   changes only once the account has it.
+   *   BeeZillaMode.pick(mode)         Lockdown or Advocate from the setting itself: see pick() above.
+   *   BeeZillaMode.order, words(mode) the order they stand in, and { label, desc } for each.
+   */
+  var api = window.BeeZillaMode = {
+    get: read,
+    saved: function () { return accountHas; },
+    info: function () { return { confirm: confirmSaid || CONFIRM_FALLBACK, openSays: openSays }; },
+    unsaved: function () { return notSaved && owed() ? NOT_SAVED : ""; },
+    ready: null,
+    order: ORDER,
+    words: function (mode) { return MODES[mode] || null; },
+    pick: pick,
+    choose: function (mode, yes) {
+      if (!MODES[mode]) return Promise.resolve({ ok: false, status: 400, error: "There is no such mode." });
+      if (mode === "open" && yes !== true) {
+        return Promise.resolve({ ok: false, status: 409, confirmNeeded: true, confirm: confirmSaid || CONFIRM_FALLBACK });
       }
-      if (res.code === "not_available_here" && res.error) { openSays = res.error; showConfirm(); return; }
-      if (confirmErr) {
-        confirmErr.textContent = "Sorry, that did not save, so nothing is shared and you are still on " + MODES[read()].label + ". Please try again.";
-        confirmErr.classList.remove("hidden");
-      }
-    });
-  }
-  function notNow() {
-    hideConfirm();
-    paint();
-    var on = pop.querySelector('[aria-checked="true"]');
-    if (on) on.focus();
-  }
-  if (yesBtn) yesBtn.addEventListener("click", yes);
-  if (noBtn) noBtn.addEventListener("click", notNow);
+      var mine = ++asked;
+      return save(yes === true ? { mode: mode, confirm: yes } : { mode: mode }).then(function (res) {
+        if (res.ok) { accountHas = true; onAccount = mode; chosen = true; if (mine === asked) { owe(false); notSaved = false; apply(mode); } }
+        if (res.code === "not_available_here" && res.error) openSays = res.error;
+        return res;
+      });
+    },
+  };
 
   // The account is the source of truth. A choice made in this browser before it
   // was saved to the account is carried up once.
@@ -299,12 +256,15 @@
       }).catch(function () { askAgain(left - 1); });
     }, 5000);
   }
-  ask().then(function (j) {
+  api.ready = ask().then(function (j) {
       if (!j) { askAgain(5); if (owed()) keepTrying(5000); return; }
+      accountHas = j.saved === true;
       if (j.confirm) confirmSaid = j.confirm;
       if (j.openAvailable === false && j.openSays) openSays = String(j.openSays);
       // Open without sharing cannot happen any more; if it does, this page treats it as Advocate.
       if (j.mode === "open" && j.sharing === false) j.mode = "advocate";
+      if (chosen) return; // the person chose while this was on its way: their choice stands
+      onAccount = j.mode;
       var local = null;
       try { local = localStorage.getItem(KEY); } catch (_) { /* best effort */ }
       if (j.mode === "lockdown") owe(false);
@@ -312,9 +272,9 @@
       else if (j.saved) { if (j.mode !== read()) apply(j.mode); }
       else if (local === "open") { apply(j.mode); } // an Open kept only in this browser is not a yes
       else if (MODES[local]) { if (local !== j.mode) save({ mode: local }); }
-      // A browser-only "open" is never carried up: Open needs a yes on the confirm panel.
+      // A browser-only "open" is never carried up: Open needs a yes on its question.
       // Nothing chosen yet: show the default (Advocate), without saving it as a choice.
-      else if (j.mode !== read()) paintDefault(j.mode);
+      else if (j.mode !== read()) showDefault(j.mode);
       sure = true;
     })
     .catch(function () { askAgain(5); if (owed()) keepTrying(5000); });
@@ -322,54 +282,5 @@
   // A key saved or removed on this page (voice-stage.js) can change that sentence.
   window.addEventListener("bz:ai-key", function () { ask().catch(function () { /* the server still refuses */ }); });
 
-  function open() {
-    pop.classList.remove("hidden");
-    if (chip) chip.classList.add("hidden");
-    btn.setAttribute("aria-expanded", "true");
-    var on = pop.querySelector('[aria-checked="true"]');
-    if (on) on.focus();
-  }
-  function close(toChip) {
-    pop.classList.add("hidden");
-    btn.setAttribute("aria-expanded", "false");
-    hideConfirm();
-    // Minimise keeps the mode in view as a small pill; close puts it away.
-    if (chip) chip.classList.toggle("hidden", !toChip);
-  }
-
-  btn.addEventListener("click", function () {
-    if (pop.classList.contains("hidden")) open(); else close(false);
-  });
-  if (chip) chip.addEventListener("click", open);
-  var min = document.getElementById("privacyMin");
-  var x = document.getElementById("privacyClose");
-  if (min) min.addEventListener("click", function () { close(true); });
-  if (x) x.addEventListener("click", function () { close(false); btn.focus(); });
-
-  radios.forEach(function (r) {
-    r.addEventListener("click", function () { set(r.getAttribute("data-mode")); });
-    r.addEventListener("keydown", function (e) {
-      var at = ORDER.indexOf(read());
-      if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); set(ORDER[(at + 1) % 3]); }
-      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); set(ORDER[(at + 2) % 3]); }
-      else return;
-      if (confirmShowing()) return; // the question has focus now
-      var on = pop.querySelector('[aria-checked="true"]');
-      if (on) on.focus();
-    });
-  });
-  // Esc closes it wherever focus is: with no click-outside close, a press on the page
-  // moves focus out of the pop-up, and Esc must still work from there.
-  document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || pop.classList.contains("hidden")) return;
-    e.preventDefault();
-    if (confirmShowing()) { notNow(); return; } // Esc answers "Not now" first; a second Esc closes
-    close(false);
-    btn.focus();
-  });
-  // No click handler on the page around it: the privacy pop-up closes with its X, its
-  // minimise button, Esc, or the button that opened it (owner, 2026-11-21: "no
-  // click-outside-to-close. Escape key or an X closes anything that opens up").
-
-  paint();
+  tell("bz:mode-ready"); // mode-setting.js may have arrived first
 })();

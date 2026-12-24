@@ -94,8 +94,8 @@
   // edge at twice the border's width and the clip trims the outer half, which leaves the border's own
   // width all the way round. A focused box gets a 2px accent line in place of the ring the clip cuts off.
   // A drop-down is drawn the same way (it paints no ::before either) and keeps the page's focus colour.
-  // The Talk bar round the button and the box is painted whole, not clipped: its privacy window opens
-  // out of it, and a clip would cut that off.
+  // The Talk bar round the button and the box is painted whole, not clipped: a clip would cut off
+  // whatever opens out of it.
   var wrapSelector = '.bz-search, .talk-field';
   var paintSelector = '.talk-bar';
   var fieldSelector = wrapSelector + ', ' + paintSelector + ', [data-bz-shaped-field], select';
@@ -319,7 +319,7 @@
       overlay.style.left = r.left + 'px'; overlay.style.top = r.top + 'px';
       overlay.setAttribute('width', w); overlay.setAttribute('height', h);
       var points;
-      if (s.clipPath === 'none' || parseFloat(s.getPropertyValue('--bz-tip')) === 0) points = [[pad,pad],[w-pad,pad],[w-pad,h-pad],[pad,h-pad]];
+      if (s.clipPath === 'none' || (parseFloat(s.getPropertyValue('--bz-tip')) === 0 && !(el.parentElement && el.parentElement.classList.contains('bz-fold')))) points = [[pad,pad],[w-pad,pad],[w-pad,h-pad],[pad,h-pad]];
       // The same regular geometry as the clip, inset by pad (square boxes match the percent polygon).
       else if (pctHex.test(s.clipPath) || (el.style.getPropertyValue('--bz-hex') !== '' && s.clipPath.indexOf('calc(') < 0)) points = hexPoints(w - 2*pad, h - 2*pad, pad, pad);
       // A control folded into its neighbours (shapes.css): flat where it is first or last, a dent where the
@@ -328,6 +328,15 @@
         var t = parseFloat(s.getPropertyValue('--bz-fold-tip')) || 11, first = !el.previousElementSibling, last = !el.nextElementSibling;
         points = (last ? [[pad,pad],[w-pad,pad],[w-pad,h-pad],[pad,h-pad]] : [[pad,pad],[w-t-pad/2,pad],[w-pad,h/2],[w-t-pad/2,h-pad],[pad,h-pad]]);
         if (!first) points = points.map(function (p) { return p[0] === pad ? [pad + 3, p[1]] : p; }).concat([[t + pad, h/2]]);
+      }
+      // Controls that fold into each other (fold.css): the point and the dent, not two points.
+      else if (el.matches('.fold > .fold-item')) {
+        var fold = parseFloat(s.getPropertyValue('--fold-tip')) || 12;
+        var last = !el.nextElementSibling, x = Math.min(pad + 2, w / 4);
+        points = [[x, pad], last ? [w - pad, pad] : [w - fold - x / 2, pad]];
+        if (!last) points.push([w - pad, h / 2]);
+        points.push(last ? [w - pad, h - pad] : [w - fold - x / 2, h - pad], [x, h - pad]);
+        if (el.previousElementSibling) points.push([Math.min(w - pad, fold + pad / 2), h / 2]);
       }
       else {
         var tip = parseFloat(s.getPropertyValue('--bz-tip')) || 10;

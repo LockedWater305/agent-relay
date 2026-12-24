@@ -108,7 +108,7 @@ belong together", and is never used as decoration.
 2. **A row reads in one direction.** The first control has a point at its end, the ones between have a
    dent at the start and a point at the end, and the last has a dent at its start.
 3. **Where it belongs:**
-   - the privacy control: Advocate, Lockdown and Open;
+   - the mode, in Settings: Lockdown, Advocate and Open;
    - the Talk button ("Talk to BeeZilla") and the state beside it ("Paused, press to continue");
    - step-by-step flows, such as setting up BeeZilla for the first time: the steps overlap like arrows,
      the one you are on shows whole, and the ones to come show less, tucked behind it.
@@ -120,10 +120,12 @@ belong together", and is never used as decoration.
    focus line follows the shape, and on a phone the label and the whole touch area stay clear of the
    point and the dent.
 
-In the code: put the controls in a row with the class `bz-fold` (`shapes.css`; `shapes.js` draws the
-keyboard's focus line along it). Built so far in the Hive window (its three views, the answers to an offer,
-the steps of a trade), the approvals page and the question bar. The privacy control and the Talk button
-still have the shape every button has, with a point at both ends.
+In the code there are two helpers, and both work: the class `bz-fold` on the row (`shapes.css`), and
+`fold` with `fold-item` (`public/buzzy/fold.css`). `shapes.js` draws the keyboard's focus line along
+either. Built so far: the mode, in Settings (`public/buzzy/mode-setting.js`, with `fold`); the Hive
+window's three views, the answers to an offer and the steps of a trade, the approvals page and the
+question bar (with `bz-fold`). Not built yet: the Talk button and the state beside it still have the
+shape every button has, with a point at both ends.
 
 ## The website's header, on every page
 
@@ -145,10 +147,14 @@ talk area." Reference zMWSgG0.
 4. Each visit opens on a blank page: a new conversation, the board folded and empty,
    Inspiration under the row. The board opens when the person talks, sends, or puts
    something on it. Older conversations are one click away in History.
-5. Talking controls sit on the Talk bar (privacy; Attach a paper opens the paper sheet, and a
+5. Talking controls sit on the Talk bar (Attach a paper opens the paper sheet, and a
    file dropped on the bar is read); Attach a file is in the Idea Board's tools on the left
    and opens a card on the board, in view (owner, 2026-12-02); New conversation is on the
    board and in History; personal settings (your AI key) are behind the gear.
+   The mode (Lockdown, Advocate, Open) is one main setting, first in Settings, because it holds
+   for everything and not only for the next message. Its sign stands beside the gear on every
+   page, in the mode's colour, and opens Settings at it. Neither the Talk bar nor the Idea Board
+   carries it ([decision](decisions/the-mode-is-a-main-setting.md)).
    No walls of text on any page (owner, 2026-12-02: "You can't just have large text walls
    in anything like that. It's just not okay."): a section with nothing in it is not shown,
    and what a thing is for goes in its tooltip, not a paragraph above it.
@@ -160,7 +166,11 @@ talk area." Reference zMWSgG0.
    window: it lists what becomes public (from the server, with numbers), what is left
    out, and the small "Block searches" tick, ticked until it is unticked. Nothing is made
    until "Yes, share this page"; while the tick is on, the shared page (`/buzzy/p/<token>`)
-   is served `X-Robots-Tag: noindex…` and a robots meta tag. Only Open shares. If a share
+   is served `X-Robots-Tag: noindex…` and a robots meta tag. Advocate and Open
+   share a page, each after its own yes; Lockdown shares nothing, and what it stopped stays off
+   until a new yes. A board's own Share (`public/buzzy/board-share.js`: By link, My business, The
+   world) opens the same window for its link
+   ([decision](decisions/one-board-is-shared-on-its-own-yes.md)). If a share
    ever exposes more than the window lists, change the window (`includesOf`,
    `NOT_INCLUDED` in `src/lib/buzzy/pageShare.ts`) in the same change.
 
@@ -333,8 +343,8 @@ Each rule is a lesson the owner taught on a game; the quote is theirs.
 11. Show a value only once the person has it; no "0 of 0" counters.
 12. Ask before anything spends money or makes something public.
 13. Keep what the owner liked; change only what they asked.
-14. The three privacy modes keep their colours wherever a mode shows (the Talk bar
-    button, its picker, the pill, hover, keyboard focus, dark and light): Open is
+14. The three privacy modes keep their colours wherever a mode shows (the sign beside
+    the gear, the choices in Settings, hover, keyboard focus, dark and light): Open is
     green, Advocate is yellow, Lockdown is red. "Open should be green, advocate
     should be yellow, lockdown should be red… be careful with that" (owner,
     2026-11-21). `npm run test:mode-colors` holds the stylesheet to it and
@@ -436,7 +446,7 @@ page.
    outside the box leaves it open.
 7. The boxes today: the conversation (the card on the Idea Board), the Idea Board's height
    (by its bottom edge), History, the step editor, Feedback. Menus, tooltips and small
-   forms (the AI key, the purchase confirmation, the privacy picker) are not boxes people
+   forms (the AI key, the purchase confirmation) are not boxes people
    need bigger; the rule is for what holds something to read or write. The 360 x 480 the
    conversation opens at, like the caps in the rules from the games, is where it starts.
 8. A new box joins by saying so, with no code of its own:

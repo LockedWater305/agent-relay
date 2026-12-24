@@ -108,7 +108,18 @@ assert.match(workshop, /panel\.classList\.add\("is-open"\);[\s\S]*?reservePanelW
 for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter(f => /\.(?:css|html)$/.test(f) && f !== 'shapes.css')) {
   const source = stripped(read(`public/buzzy/${f}`));
   assert.doesNotMatch(source, /border-radius\s*:[^;{}]*!important/i, `${f}: important radius overrides shared controls`);
+  if (f === 'fold.css') continue; // the one other place that owns a shape: checked just below
   assert.doesNotMatch(source, /clip-path\s*:[^;{}]*!important/i, `${f}: important clip overrides shared controls`);
+}
+// Controls that belong together fold into each other (docs/BEEZILLA-SCREEN-RULES.md): fold.css may
+// replace the shared shape, for a .fold's own items and nothing else, with straight-cut points and dents.
+{
+  const clips = [...stripped(read('public/buzzy/fold.css')).matchAll(/([^{}]+)\{[^{}]*clip-path\s*:\s*([^;{}]*)!important/gi)];
+  assert.equal(clips.length, 3, 'fold.css shapes the first control, the ones between and the last');
+  for (const [, sel, shape] of clips) {
+    assert.match(sel.trim(), /^\.fold > \.fold-item(:first-child|:last-child)?$/, `fold.css shapes only a fold's own controls: ${sel.trim()}`);
+    assert.match(shape.trim(), /^polygon\(/, 'a fold is cut straight');
+  }
 }
 // Square corners everywhere (owner, 2026-12-16: "Make sure nothing has rounded edges in the whole UI
 // from end to end"), and the search boxes take the buttons' elongated hexagon ("make it so that the
@@ -143,9 +154,9 @@ for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter
   assert.match(flat, /\[data-bz-lined\]:autofill \{ border-block-color: var\(--bz-line\) !important; \}/, 'a saved email or password keeps a line: the browser drops the drawn one');
   assert.match(shapeScript, /closest\(fieldSelector\) \|\| event\.target\.closest\(textSelector\)/, 'a title that draws its box only while you type takes the shape too');
   assert.match(shapeScript, /getPropertyValue\(prop\) !== rec\[prop\]\.ours\) return;/, 'a style the page puts on a box later is the page\'s own, and stays (outside review, 2026-12-21)');
-  // The Talk bar is painted, never clipped: its privacy window opens out of it.
+  // The Talk bar is painted, never clipped: a clip cuts off whatever opens out of it.
   assert.match(shapeScript, /var paintSelector = '\.talk-bar'/, 'the Talk bar takes the shape by paint');
-  assert.doesNotMatch(flat, /(^|[,}\s])(\.wb-dock )?\.talk-bar(\.is-grown)?\s*(,[^{}]*)?\{[^}]*clip-path/, 'a clip on the Talk bar would cut its privacy window off');
+  assert.doesNotMatch(flat, /(^|[,}\s])(\.wb-dock )?\.talk-bar(\.is-grown)?\s*(,[^{}]*)?\{[^}]*clip-path/, 'a clip on the Talk bar would cut off what opens out of it');
   assert.doesNotMatch(shapeScript, /'stroke-linejoin','round'/, 'the keyboard focus ring has sharp corners');
   assert.match(read('public/buzzy/options.html'), /\.ao-field svg \{\s*position: absolute; z-index: 1;/, 'the options search icon paints above its clipped box');
   // High-contrast (forced colours) mode repaints the backgrounds these are drawn with (outside review, 2026-12-16).
@@ -160,7 +171,7 @@ for (const f of readdirSync(new URL('../public/buzzy/', import.meta.url)).filter
 // Rounded corners drawn by script or in SVG, which the CSS rule cannot reach.
 assert.doesNotMatch(read('public/buzzy/voice-stage.js'), /arcTo\(/, 'the voice level bars are square');
 assert.doesNotMatch(read('public/buzzy/sketch.html').match(/polyDraft\.points\.forEach[\s\S]{0,400}/)[0], /\.arc\(/, 'polygon corner handles are square');
-for (const f of ['public/buzzy/brain.js', 'public/buzzy/agents.js', 'public/buzzy/privacy.js', 'public/buzzy/browse.js', 'public/buzzy/code-monkey.js', 'public/buzzy/orchestrate.html']) {
+for (const f of ['public/buzzy/brain.js', 'public/buzzy/agents.js', 'public/buzzy/mode-setting.js', 'public/buzzy/browse.js', 'public/buzzy/code-monkey.js', 'public/buzzy/orchestrate.html']) {
   assert.doesNotMatch(read(f), /<rect\b[^>]*\brx=/, `${f}: icon rectangles are square`);
 }
 assert.doesNotMatch(read('public/buzzy/orchestrate.html'), /svgEl\("rect"[^)]*\brx:/, 'Orchestrate\'s step cards are square');

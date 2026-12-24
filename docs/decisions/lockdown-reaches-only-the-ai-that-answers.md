@@ -37,7 +37,7 @@ app.
    can hear and speak in the same request shapes (OpenRouter for now), and is off otherwise, with the
    reason shown before the microphone opens (`voiceAccount.ts`). Asked before every request, so it
    counts in the middle of a spoken conversation.
-8. **Lockdown that did not save says so.** The pop-up says it is on in this browser only so far, and
+8. **Lockdown that did not save says so.** The setting says it is on in this browser only so far, and
    `privacy.js` keeps trying, on the next pages too, until the account has it or something else is
    chosen.
 

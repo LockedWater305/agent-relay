@@ -562,7 +562,7 @@ export interface ChatRequest {
    */
   cloudChoice?: string | null;
   /**
-   * The owner's privacy mode from the Talk bar. "lockdown": nothing leaves
+   * The owner's privacy mode, chosen in Settings. "lockdown": nothing leaves
    * BeeZilla this turn except the call to the model that answers — no web
    * lookups, no music, picture or 3D providers. "advocate" and "open" change
    * nothing in a chat turn: what they do with boards (Open shares them, Advocate
@@ -3054,7 +3054,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       videoRefusal = { code: "lockdown", error: "Videos are off in Lockdown" };
       messages[0]!.content +=
         "\n\nThe owner asked for a video, but they chose Lockdown, so nothing leaves BeeZilla. " +
-        "Say it is off in Lockdown and that the privacy control on the Talk bar switches it back. " +
+        "Say it is off in Lockdown and that the privacy mode in Settings switches it back. " +
         "Do not describe the video.";
     }
   } else if (wantsVideo && videoRequest && videoRequest.recipe === "clip") {
@@ -3442,7 +3442,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     messages[0]!.content +=
       "\n\nPRIVACY — LOCKDOWN: the owner chose Lockdown. Nothing leaves BeeZilla this turn except what you, the AI that answers, are given: " +
       "no web lookups, and no music, picture or 3D makers. If they ask for one of those, say it is off in Lockdown " +
-      "and that the privacy control on the Talk bar switches it back. Never claim you looked something up. " +
+      "and that the privacy mode in Settings switches it back. Never claim you looked something up. " +
       "The person's Zilla agents and BeeZilla do not ask each other in Lockdown, and nothing goes to the Hive: if they want " +
       "one to ask another, say that is off in Lockdown too, and never say another agent was asked. " +
       "The BeeZilla app on a computer pushes none of their work to the cloud in Lockdown; what they make on the website is already in their " +

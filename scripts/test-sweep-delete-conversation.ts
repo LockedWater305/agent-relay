@@ -86,6 +86,7 @@ try {
     await q("INSERT INTO buzzy_papers (id, user_id, company_id, job_id, session_id, body) VALUES ($1, $2, 'co', $3, $4, 'private paper')", [`pp_${k}`, user, project, id]);
     await q("INSERT INTO buzzy_paper_facts (id, paper_id, user_id, company_id, job_id, fact_key, label, value) VALUES ($1, $2, $3, 'co', $4, 'k', 'l', 'private')", [`pf_${k}`, `pp_${k}`, user, project]);
     await q("INSERT INTO buzzy_page_shares (id, user_id, board_id, token, title, snapshot, bytes) VALUES ($1, $2, $3, $4, 'Private title', '{\"v\":1,\"cards\":[],\"messages\":[]}', 9)", [`pgs_${k}`, user, id, tokenOf(k)]);
+    await q("INSERT INTO buzzy_board_shares (id, user_id, board_id, audience, title, snapshot, bytes, made_in) VALUES ($1, $2, $3, 'business', 'Private title', '{\"v\":1,\"cards\":[{\"title\":\"private\"}],\"messages\":[]}', 9, 'advocate')", [`bsh_${k}`, user, id]);
     await q("INSERT INTO buzzy_board_builds (id, user_id, board_id, source_user_id, source_board_id, source_title, source_state) VALUES ($1, $2, $3, $4, $5, 'src', '{}')", [`bb_${k}`, user, id, other, `src-${k}`]);
     await q("INSERT INTO buzzy_board_builds (id, user_id, board_id, source_user_id, source_board_id, source_title, source_state) VALUES ($1, $2, $3, $4, $5, 'Private title', '{\"cards\":[{\"id\":\"private\"}]}')", [`bbs_${k}`, other, `copy-${k}`, user, id]);
     await q("INSERT INTO buzzy_board_changes (id, build_id, from_user_id, from_board_id, to_user_id, to_board_id, changes) VALUES ($1, $1, $2, $3, $4, 'x', '{}'), ($5, $5, $4, 'y', $2, $3, '{}')", [`bcf_${k}`, user, id, other, `bct_${k}`]);
@@ -135,7 +136,7 @@ try {
       "The conversation and its 2 messages", "Its Idea Board, with the board's earlier versions", "1 thing BeeZilla remembered from it",
       "What your agents asked each other in it", "1 paper read in it, with what was taken from it",
       "The video book “The fox”: the story and the player, even if it is still being made",
-      "Its public page: the link stops working", "2 changes sent to its board or from it",
+      "Its public page: the link stops working", "The copy of its board you shared on BeeZilla: nobody can open it any more", "2 changes sent to its board or from it",
     ]);
     assert.deepEqual(r.body.stays, [
       "1 file made or added in it, in your Library", "What BeeZilla remembers about you for every conversation",

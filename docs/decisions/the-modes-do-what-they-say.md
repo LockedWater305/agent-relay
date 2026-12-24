@@ -18,7 +18,8 @@ the slider and when hovering each choice, and each mode does what its sentence s
   the boards people share in Open and shows the ones that could help ("Opportunities for you",
   with the words they have in common and Build on it). Nothing of the person's is sent anywhere
   or shown to anyone to do this. Since 2026-12-24 the conversations that fixed rules find
-  private are sorted out first (below).
+  private are sorted out first (below). Since the same day a person in Advocate may share one board
+  after a yes of its own ([decision](one-board-is-shared-on-its-own-yes.md)).
 - **Lockdown** — unchanged: no web lookups, no music, picture or 3D makers, the Inspiration wall
   hidden; messages still reach the AI provider. Changes already sent to the person can still be
   read and answered (that sends nothing). Since 2026-12-23 the person's agents and BeeZilla do not
@@ -82,6 +83,11 @@ Guarded by `scripts/test-sweep-privacy-sort.ts` and `scripts/test-open-boards.ts
 `scripts/test-open-boards.ts`, `scripts/test-privacy-words.mjs` (the page says exactly the
 server's words), `scripts/test-open-boards-ui.mjs`, and the real-browser
 `scripts/probe-open-boards.mjs`.
+
+**Changed since:** where the mode is chosen. Since 2026-12-24 it is the first setting in Settings, with a
+sign beside the gear, not a pop-up on the Talk bar ([decision](the-mode-is-a-main-setting.md)). What each
+mode does, the words and the question before Open are as above; the question is drawn by
+`public/buzzy/mode-setting.js` now.
 
 **Supersedes:** the descriptions in `public/buzzy/privacy.js` from the roadmap's phase 5 (Open as
 the website's default, "Publishing is not switched on yet"; Advocate as "nothing is published").

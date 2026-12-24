@@ -184,7 +184,7 @@
   function pathNow() { return location.pathname.replace(/\.html$/, "").replace(/\/+$/, ""); }
   function wantsRail() {
     var p = pathNow();
-    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join)$/.test(p);
+    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join|setup)$/.test(p);
   }
   function api(method, path, body) {
     var opts = { method: method, credentials: "same-origin", headers: {} };
@@ -2147,7 +2147,7 @@
     });
     // Bots talked to each other in a turn (voice-stage.js): the open panel lists that session now.
     window.addEventListener("bz:talked", function () { if (S.panel.open) loadPanel(S.panel.agentId); loadHive(); });
-    // The privacy control moved: into Lockdown the Hive empties at once; out of it, it reads again.
+    // The mode changed: into Lockdown the Hive empties at once; out of it, it reads again.
     window.addEventListener("bz:privacy", function () {
       S.hive.locked = false;
       if (hiveLocked()) { S.hive.seq++; S.hive.busy = false; forgetHive(); }

@@ -81,7 +81,7 @@ const WORDS = {
 
 async function openTalk(page) {
   await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "load" });
-  await page.waitForFunction(() => window.bzPrivacy && document.getElementById("privacyBtn") && window.BeeZillaOpenBoards, null, { timeout: 30000 });
+  await page.waitForFunction(() => window.bzPrivacy && document.querySelector("#privacyBtn[data-mode]") && window.BeeZillaOpenBoards, null, { timeout: 30000 });
   await page.waitForTimeout(1200);
 }
 async function openInspiration(page) {
@@ -152,24 +152,24 @@ await openTalk(ann.page);
 const start = await ann.api("GET", "/api/buzzy/privacy");
 note("1: everyone starts on Advocate", start.json && start.json.mode === "advocate" && start.json.saved === false, start.json);
 await ann.page.locator("#privacyBtn").click();
-await ann.page.waitForSelector("#privacyPop:not(.hidden)");
+await ann.page.waitForSelector("#privacyDesc", { state: "visible" });
 for (const m of ["advocate", "lockdown", "open"]) {
-  const label = await ann.page.locator(`.pp-slider [data-mode="${m}"]`).getAttribute("aria-label");
+  const label = await ann.page.locator(`#bzSettings [role="radio"][data-mode="${m}"]`).getAttribute("aria-label");
   note(`1: hovering ${m} says the owner's sentence`, label && label.endsWith(WORDS[m]), label);
 }
 const descStart = await ann.page.locator("#privacyDesc").innerText();
-note("1: the line under the slider says Advocate's sentence", descStart.trim() === WORDS.advocate, descStart);
-await ann.page.locator('.pp-slider [data-mode="advocate"]').hover();
+note("1: the line under the choices says Advocate's sentence", descStart.trim() === WORDS.advocate, descStart);
+await ann.page.locator('#bzSettings [role="radio"][data-mode="advocate"]').hover();
 await ann.page.waitForTimeout(700);
 await shot(ann.page, "1-advocate-tooltip");
 
 // 2. Open asks first
-await ann.page.locator('.pp-slider [data-mode="open"]').click();
+await ann.page.locator('#bzSettings [role="radio"][data-mode="open"]').click();
 await ann.page.waitForTimeout(400);
 const confirmShown = await ann.page.locator("#privacyConfirm").isVisible();
 const confirmText = await ann.page.locator("#privacyConfirm").innerText().catch(() => "");
 note("2: choosing Open shows the question", confirmShown && /Share your boards with everyone\?/.test(confirmText) && /Yes, share my boards/.test(confirmText), confirmText);
-note("2: while it asks, the slider stays on Advocate", (await ann.page.locator('.pp-slider [data-mode="advocate"]').getAttribute("aria-checked")) === "true");
+note("2: while it asks, the setting stays on Advocate", (await ann.page.locator('#bzSettings [role="radio"][data-mode="advocate"]').getAttribute("aria-checked")) === "true");
 note("2: while it asks, the account is still Advocate", (await ann.api("GET", "/api/buzzy/privacy")).json.mode === "advocate");
 await shot(ann.page, "2-open-asks");
 await ann.page.locator("#privacyNo").click();
@@ -177,16 +177,16 @@ await ann.page.waitForTimeout(300);
 note("2: Not now changes nothing", !(await ann.page.locator("#privacyConfirm").isVisible()) && (await ann.api("GET", "/api/buzzy/privacy")).json.mode === "advocate");
 const sneaky = await ann.api("PUT", "/api/buzzy/privacy", { mode: "open" });
 note("2: the server refuses Open without a yes", sneaky.status === 409 && sneaky.json.code === "confirm_needed", sneaky);
-await ann.page.locator('.pp-slider [data-mode="open"]').click();
+await ann.page.locator('#bzSettings [role="radio"][data-mode="open"]').click();
 await ann.page.locator("#privacyYes").click();
 await ann.page.waitForFunction(() => window.bzPrivacy() === "open", null, { timeout: 8000 }).catch(() => {});
-await ann.page.waitForTimeout(800); // the slider's thumb finishes moving
+await ann.page.waitForTimeout(800);
 const afterYes = (await ann.api("GET", "/api/buzzy/privacy")).json;
 note("2: Yes shares", afterYes.mode === "open" && afterYes.sharing === true, afterYes);
 const descOpen = await ann.page.locator("#privacyDesc").innerText();
-note("2: the line under the slider now says Open's sentence", descOpen.trim() === WORDS.open, descOpen);
+note("2: the line under the choices now says Open's sentence", descOpen.trim() === WORDS.open, descOpen);
 await shot(ann.page, "2-open-on");
-await ann.page.locator("#privacyClose").click();
+await ann.page.locator("#bzSettings .bzs-close").click();
 
 // 3. Cat (Advocate) sees the opportunity and the shared board
 await openTalk(cat.page);
@@ -294,11 +294,11 @@ await shot(ann.page, "6-accepted");
 // 7. Lockdown: the wall is hidden, and Ann's board stops being shared at once
 await ann.page.evaluate(() => window.scrollTo(0, 0));
 await ann.page.locator("#privacyBtn").click();
-await ann.page.locator('.pp-slider [data-mode="lockdown"]').click();
+await ann.page.locator('#bzSettings [role="radio"][data-mode="lockdown"]').click();
 await ann.page.waitForTimeout(800);
 const lockMode = (await ann.api("GET", "/api/buzzy/privacy")).json;
 note("7: Lockdown needs no question and saves", lockMode.mode === "lockdown" && lockMode.sharing === false, lockMode);
-await ann.page.locator("#privacyClose").click();
+await ann.page.locator("#bzSettings .bzs-close").click();
 await openInspiration(ann.page).catch(() => {});
 const annLock = await ann.page.locator("#bzPane, .bz-pane").first().innerText().catch(() => "");
 note("7: the Inspiration wall says it is off in Lockdown", /Inspiration is off in Lockdown/.test(annLock), annLock.slice(0, 300));
@@ -310,7 +310,7 @@ await shot(ann.page, "7-lockdown");
 const phone = await personPage("Phone", { width: 375, height: 812 });
 await openTalk(phone.page);
 await phone.page.locator("#privacyBtn").click();
-await phone.page.locator('.pp-slider [data-mode="open"]').click();
+await phone.page.locator('#bzSettings [role="radio"][data-mode="open"]').click();
 await phone.page.waitForTimeout(400);
 const fit = await phone.page.evaluate(() => {
   const r = document.getElementById("privacyConfirm").getBoundingClientRect();

@@ -109,7 +109,7 @@ async function lockState(userId: string, fresh = true): Promise<LockState> {
   lockSeen.set(userId, { v, at: Date.now() });
   return v;
 }
-const LOCKDOWN_SAYS = "Lockdown is on, and nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.";
+const LOCKDOWN_SAYS = "Lockdown is on, and nothing leaves BeeZilla in that mode. The privacy mode in Settings switches it back.";
 const LOCK_UNKNOWN_SAYS = "BeeZilla can't read your privacy setting right now, and nothing leaves it until it can. Try again in a moment.";
 /** Null when the state permits an outbound call; the refusal response otherwise. */
 function lockRefusal(state: LockState): Response | null {

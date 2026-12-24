@@ -48,6 +48,8 @@ export const GOES: Record<string, string> = {
   buzzy_page_shares: `UPDATE buzzy_page_shares
     SET revoked_at = COALESCE(revoked_at, now()), snapshot = '{}'::jsonb, bytes = 0, title = ''
     WHERE user_id = $1 AND board_id = $2::text`,
+  // Its board shared with the team or with everyone (0111): the copies go, and their addresses open nothing.
+  buzzy_board_shares: "DELETE FROM buzzy_board_shares WHERE user_id = $1 AND board_id = $2::text",
   // Its board among other people's (portability.ts does the same for a whole account).
   buzzy_board_changes: `DELETE FROM buzzy_board_changes
     WHERE (from_user_id = $1 AND from_board_id = $2::text) OR (to_user_id = $1 AND to_board_id = $2::text)`,
@@ -146,6 +148,7 @@ export async function whatDeletingDoes(sql: Sql, userId: string, id: string, loc
       (SELECT count(*) FROM buzzy_hive_messages WHERE user_id = $1 AND session_id = $2::text) AS talks,
       (SELECT count(*) FROM buzzy_papers WHERE user_id = $1 AND session_id = $2::text AND job_id IS NULL) AS papers,
       (SELECT count(*) FROM buzzy_page_shares WHERE user_id = $1 AND board_id = $2::text AND revoked_at IS NULL) AS pages,
+      (SELECT count(*) FROM buzzy_board_shares WHERE user_id = $1 AND board_id = $2::text AND revoked_at IS NULL) AS shares,
       (SELECT count(*) FROM buzzy_board_changes WHERE status <> 'replaced' AND
         ((from_user_id = $1 AND from_board_id = $2::text) OR (to_user_id = $1 AND to_board_id = $2::text))) AS changes,
       (SELECT count(*) FROM buzzy_assets WHERE user_id = $1 AND (session_id = $2::text
@@ -176,6 +179,7 @@ export async function whatDeletingDoes(sql: Sql, userId: string, id: string, loc
       `: the story and the player, even if ${books.length === 1 ? "it is" : "they are"} still being made`);
   }
   if (has("pages")) goes.push("Its public page: the link stops working");
+  if (has("shares")) goes.push("The copy of its board you shared on BeeZilla: nobody can open it any more");
   if (has("changes")) goes.push(`${n(has("changes"), "change")} sent to its board or from it`);
 
   const stays: string[] = [];

@@ -68,11 +68,12 @@
         return [{ sel: "#boardToggle", name: "the Idea Board", hiddenOk: true, already: function (el) { return pressed(el) === (v === "open"); } }];
       case "privacy":
         var steps = [
-          { sel: "#privacyBtn", name: "the Privacy button", already: function () { var p = document.getElementById("privacyPop"); return !!p && !p.classList.contains("hidden"); } },
-          { sel: '.pp-slider [data-mode="' + v + '"]', name: "“" + cap(v) + "”" },
+          // The mode is the first thing in Settings; its sign beside the gear opens it there.
+          { sel: "#privacyBtn", name: "the mode's button beside the gear", already: function () { return shown(document.querySelector('#bzSettings [data-bzs="mode"]')); } },
+          { sel: '#bzSettings [data-bzs="mode"] [data-mode="' + v + '"]', name: "“" + cap(v) + "”" },
         ];
         // Open asks first: leave the question on screen for the person to answer.
-        if (v !== "open") steps.push({ sel: "#privacyClose", name: "Close", optional: true });
+        if (v !== "open") steps.push({ sel: "#bzSettings .bzs-close", name: "Close", optional: true });
         return steps;
       case "history":
         return [{ sel: '[data-tab="history"]', name: "History, under the search bar" }];
@@ -114,7 +115,12 @@
     ".bz-pilot-foot{display:flex;justify-content:space-between;align-items:center;padding:6px 14px 12px;font-size:13px}" +
     ".bz-pilot.min ol,.bz-pilot.min .bz-pilot-foot{display:none}" +
     ".bz-pilot-overlay{position:fixed;z-index:2147483100;pointer-events:none;box-sizing:border-box;border:3px solid var(--bzag-text,var(--bz-accent));box-shadow:0 0 0 5px #111,0 0 0 8px var(--bzag-text,var(--bz-accent));border-radius:8px}" +
-    "@media (max-width:600px){.bz-pilot{right:16px;left:16px;width:auto;bottom:88px}}";
+    // Settings opens in the same corner, and a question in it is the person's to answer: the card
+    // stands beside it on a wide window, and on a phone folds to its title at the top.
+    "@media (min-width:801px){html:has(#bzSettings:not([hidden])) .bz-pilot{right:398px}}" +
+    "@media (max-width:600px){.bz-pilot{right:16px;left:16px;width:auto;bottom:calc(var(--bz-dock-h,60px) + 12px)}" +
+    "html:has(#bzSettings:not([hidden])) .bz-pilot{top:8px;bottom:auto}" +
+    "html:has(#bzSettings:not([hidden])) .bz-pilot :is(ol,.bz-pilot-foot){display:none}}";
 
   function injectStyle() {
     if (document.getElementById("bz-pilot-style")) return;

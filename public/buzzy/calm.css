@@ -140,13 +140,6 @@
   border-top: 1px solid #222;
 }
 .tm-label { color: #9a9a9a; font-size: 0.85rem; }
-.tm-row .talk-privacy { position: static; }
-.talk-more-panel .privacy-pop {
-  position: static;
-  width: 100%;
-  margin-top: 0.4rem;
-  box-shadow: none;
-}
 
 /* ── The workspace: the conversation beside the whiteboard ── */
 .chat-layout:has(.talk-ws:not(.hidden)) {
