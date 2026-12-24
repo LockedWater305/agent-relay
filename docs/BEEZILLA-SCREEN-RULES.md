@@ -120,8 +120,10 @@ belong together", and is never used as decoration.
    focus line follows the shape, and on a phone the label and the whole touch area stay clear of the
    point and the dent.
 
-Not built yet: on 2026-12-23 these controls still have the shape every button has, with a point at both
-ends.
+In the code: put the controls in a row with the class `bz-fold` (`shapes.css`; `shapes.js` draws the
+keyboard's focus line along it). Built so far in the Hive window (its three views, the answers to an offer,
+the steps of a trade), the approvals page and the question bar. The privacy control and the Talk button
+still have the shape every button has, with a point at both ends.
 
 ## The website's header, on every page
 

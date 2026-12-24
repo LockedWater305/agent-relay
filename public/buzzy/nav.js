@@ -3574,7 +3574,7 @@
   "use strict";
   if (window.BeeZillaHiveData || document.getElementById("bzHiveDataJs")) return;
   var head = document.head || document.documentElement;
-  ["fold.css", "hive.css", "ask-bar.css"].forEach(function (name) {
+  ["hive.css", "ask-bar.css"].forEach(function (name) {
     if (document.querySelector('link[href="/buzzy/' + name + '"]')) return;
     var css = document.createElement("link");
     css.rel = "stylesheet";

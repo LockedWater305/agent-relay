@@ -73,6 +73,7 @@
     "test:agent-colonies": "node scripts/probe-agent-colonies.mjs",
     "test:agent-hive": "node scripts/probe-agent-talk.mjs",
     "test:agent-talk": "node scripts/probe-agent-talk.mjs",
+    "pretest:cite-guard": "node scripts/probe-hive-screens.mjs",
     "test:cite-guard": "node scripts/probe-cite-guard.mjs",
     "test:brand-export": "node scripts/probe-brand-export.mjs",
     "test:board-wheel": "node scripts/probe-board-wheel.mjs",

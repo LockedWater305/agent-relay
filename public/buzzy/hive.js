@@ -38,7 +38,7 @@
     b.addEventListener("click", function (e) { onPress(b, e); });
     return b;
   }
-  // Controls that belong together, folded into each other (fold.css).
+  // Controls that belong together, folded into each other (shapes.css).
   function fold(label, kids) { var g = el("div", "bz-fold", { role: "group", "aria-label": label }); kids.filter(Boolean).forEach(function (k) { g.appendChild(k); }); return g; }
   // Honey here is made up, and every amount says so to a screen reader too.
   function honey(n) {
@@ -71,10 +71,14 @@
   function answers(opts) {
     var box = el("div", "bzx-answers"), sure = null;
     function done(what, limitHoney) {
+      // The pressed button is switched off while the answer is on its way; the view keeps the keyboard's place.
+      var at = document.activeElement, home = box.closest(".bzx-pane");
+      if (at && box.contains(at) && home) home.focus({ preventScroll: true }); else at = null;
       Array.prototype.forEach.call(box.querySelectorAll("button, input"), function (n) { n.disabled = true; });
       opts.answer(what, limitHoney).then(function (r) {
         if (r.ok) { say(what === "no" ? "No. That won\u2019t be asked again." : what === "always" ? "Yes, and from now on for this kind. You can take it back in Approvals." : "Yes."); return load(true); }
         Array.prototype.forEach.call(box.querySelectorAll("button, input"), function (n) { n.disabled = false; });
+        if (at && at.isConnected) at.focus({ preventScroll: true });
         say(r.error, true);
       });
     }
@@ -105,10 +109,17 @@
         button("Not now", "", function () { shut(); }, { "data-key": opts.key + ":notnow" }),
       ]));
       box.appendChild(sure);
+      window.addEventListener("keydown", onKey, true);
       from.setAttribute("aria-expanded", "true");
       sure.querySelector("button, input").focus({ preventScroll: true });
     }, { "data-key": opts.key + ":always", "aria-expanded": "false", "aria-label": "Approve this kind from now on" + about });
-    function shut() { if (!sure) return; sure.remove(); sure = null; from.setAttribute("aria-expanded", "false"); from.focus({ preventScroll: true }); }
+    // Esc answers this question first ("Not now"), before the window's own Esc (agents.js onHiveKey).
+    function onKey(e) {
+      if (!sure || !box.isConnected) { window.removeEventListener("keydown", onKey, true); return; }
+      if (e.key !== "Escape" || !sure.contains(document.activeElement)) return;
+      e.preventDefault(); e.stopPropagation(); shut();
+    }
+    function shut() { window.removeEventListener("keydown", onKey, true); if (!sure) return; sure.remove(); sure = null; from.setAttribute("aria-expanded", "false"); from.focus({ preventScroll: true }); }
     box.appendChild(from);
     return box;
   }
@@ -189,8 +200,13 @@
     goTo = null;
   }
   function waiting(id) {
-    if (id === "offers") return market.asks.length;
-    if (id === "trades") return market.trades.filter(function (t) { return t.turn === "you" && !t.paused; }).length;
+    if (id === "offers") return market.asks.filter(function (a) { return !a.tradeId && (!a.offerId || market.offers.some(function (o) { return o.id === a.offerId && o.state === "waiting"; })); }).length;
+    if (id === "trades") {
+      var of = {};
+      market.trades.forEach(function (t) { if (t.turn === "you" && !t.paused) of[t.id] = 1; });
+      market.asks.forEach(function (a) { if (a.tradeId) of[a.tradeId] = 1; });
+      return Object.keys(of).length;
+    }
     return 0;
   }
   function load(again) {
