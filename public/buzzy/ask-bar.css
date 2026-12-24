@@ -1,0 +1,108 @@
+/* The bar in which BeeZilla raises one thing first (ask-bar.js). It is fixed to the top of the window and
+   covers nothing: while html.bz-asking is set, everything that starts at the top starts --bzask-h lower.
+   Without a question neither is set, and no rule here touches the page. */
+
+/* ── The page moves down ──────────────────────────────────────────────────
+   The header's own top edge takes the room. nav.js measures the header into --bz-chrome-h, so #bzHead, the
+   editor's toolbar, the drop strip and the phone header's greatest height all follow by themselves. */
+html.bz-asking header.bz-chrome-head { border-top: var(--bzask-h, 0px) solid var(--bz-panel, #0a0a0a) !important; }
+/* A phone with its keyboard up hides that header (nav.js), so there the page itself makes the room. */
+html.bz-kb.bz-asking { padding-top: var(--bzask-h, 0px); }
+html.bz-kb.bz-asking .bz-head { top: var(--bzask-h, 0px) !important; }
+
+/* What is fixed to the top of the window, beside the page rather than in it. */
+html.bz-asking #bzAgents, html.bz-asking #bzAgentsTab, html.bz-asking #bzAgentPanel, html.bz-asking #bzHive,
+html.bz-asking #bzCodeMonkey, html.bz-asking #sessionsDrawer, html.bz-asking .sessions-overlay { top: var(--bzask-h, 0px); }
+html.bz-asking #bzFeedback:not(.min) { top: calc(64px + var(--bzask-h, 0px)); max-height: min(640px, calc(100vh - 88px - var(--bzask-h, 0px))); }
+html.bz-asking #bzSettings { max-height: calc(100vh - 110px - var(--bzask-h, 0px)); }
+@media (max-width: 560px) { html.bz-asking #bzFeedback:not(.min) { top: calc(56px + var(--bzask-h, 0px)); max-height: calc(100vh - 68px - var(--bzask-h, 0px)); } }
+@media (max-width: 520px) { html.bz-asking .privacy-pop { max-height: calc(100vh - 8rem - var(--bzask-h, 0px)); } }
+/* The phone sheets fill the window with inset … !important (agents.css). The agent's sheet is also placed by
+   script, top and height, so its margin moves it down and its padding keeps its foot on the screen. */
+@media (max-width: 700px) {
+  html.bz-asking #bzHive, html.bz-asking #bzCodeMonkey { top: var(--bzask-h, 0px) !important; height: calc(100dvh - var(--bzask-h, 0px)) !important; }
+  html.bz-asking #bzAgentPanel { margin-top: var(--bzask-h, 0px) !important; padding-bottom: var(--bzask-h, 0px) !important; }
+}
+/* Full screen for a workspace (fullscreen.js) hides everything the site draws round it. */
+html.bz-focus { --bzask-h: 0px !important; }
+html.bz-focus #bzAsk { display: none; }
+
+/* ── The bar ──────────────────────────────────────────────────────────── */
+/* Over the header (41) and the strip (44), under every window that dims the page. */
+#bzAsk {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 47; box-sizing: border-box; margin: 0; padding: 0;
+  height: var(--bzask-h, 0px); overflow: hidden;
+  background: color-mix(in srgb, var(--bz-accent) 10%, #141414); color: #f2f2f2;
+  font: 500 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: normal; text-align: left; text-transform: none;
+}
+#bzAsk *, #bzAsk *::before, #bzAsk *::after { box-sizing: border-box; }
+#bzAsk [hidden] { display: none !important; }
+#bzAsk .bzask-in { border-bottom: 2px solid color-mix(in srgb, var(--bz-accent) 45%, #141414); }
+#bzAsk .bzask-row { display: flex; align-items: center; gap: 12px; padding: 7px 16px; }
+#bzAsk .bzask-face { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; }
+#bzAsk .bzask-face img { display: block; width: 32px; height: 32px; object-fit: contain; }
+#bzAsk .bzask-line { flex: 1 1 0; min-width: 0; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+#bzAsk .bzask-more p, #bzAsk .bzask-said { margin: 0; max-width: 72ch; font-size: 14.5px; line-height: 1.5; color: #dedede; overflow-wrap: anywhere; }
+#bzAsk .bzask-more { display: flex; flex-direction: column; gap: 10px; max-height: 46vh; overflow-y: auto; overscroll-behavior: contain; padding: 2px 16px 12px 68px; }
+#bzAsk .bzask-more:focus { outline: none; }
+#bzAsk .bzask-more:focus-visible { box-shadow: inset 3px 0 0 var(--bz-accent); }
+#bzAsk .bzask-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#bzAsk .bzask-said { padding: 0 16px 10px 68px; }
+#bzAsk .bzask-said.is-bad { color: #ffb4a8; font-weight: 600; }
+#bzAsk[aria-busy="true"] button { cursor: progress; opacity: .7; }
+
+#bzAsk button { width: auto; border: 0; box-shadow: none; opacity: 1; cursor: pointer; font: 600 14px/1.25 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; letter-spacing: normal; text-transform: none; }
+#bzAsk .bzask-btn { padding-block: 6px; background: #303030; color: #f2f2f2; text-align: center; }
+#bzAsk .bzask-btn:hover { background: #3d3d3d; }
+#bzAsk .bzask-btn.is-yes { background: var(--bz-accent); color: var(--bz-accent-ink); }
+#bzAsk .bzask-btn.is-yes:hover { background: color-mix(in srgb, var(--bz-accent) 85%, white); }
+#bzAsk .bzask-btn.is-quiet { flex: 0 0 auto; margin: 0; min-height: 40px; background: #262626; }
+#bzAsk .bzask-btn.is-quiet:hover { background: #333; }
+#bzAsk .bz-fold { flex: 0 0 auto; }
+#bzAsk .bz-fold > * { min-width: 74px; }
+#bzAsk .bzask-x { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; min-height: 0; margin: 0; padding: 0; background: #303030; color: #f2f2f2; }
+#bzAsk .bzask-x:hover { background: #3d3d3d; }
+#bzAsk .bzask-x svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 2.4; }
+
+/* A phone: her line first, the answers under it, all a thumb tall. */
+@media (max-width: 700px) {
+  #bzAsk .bzask-row { flex-wrap: wrap; gap: 6px 10px; padding: 6px 10px 8px; }
+  #bzAsk .bzask-x { order: 3; width: 44px; height: 44px; }
+  #bzAsk .bzask-row > .bz-fold { order: 4; flex: 1 0 100%; }
+  #bzAsk .bzask-more { padding: 0 10px 10px; }
+  #bzAsk .bzask-said { padding: 0 10px 10px; }
+  #bzAsk .bzask-acts > .bz-fold { flex: 1 0 100%; }
+  #bzAsk .bzask-btn.is-quiet { flex: 1 1 auto; }
+}
+@media (pointer: coarse), (max-width: 700px) { #bzAsk .bzask-btn.is-quiet { min-height: 44px; } #bzAsk .bzask-x { width: 44px; height: 44px; } }
+
+/* ── The other place: a bubble beside her in the strip ────────────────────
+   Over the page instead of above it; html.bz-asking is never set for it, so nothing moves. */
+#bzAsk[data-where="bubble"] { top: 34px; left: calc(var(--bzag-w, 72px) + 10px); right: auto; width: min(420px, calc(100vw - var(--bzag-w, 72px) - 26px)); height: auto; box-shadow: 0 14px 40px rgba(0, 0, 0, .6); }
+#bzAsk[data-where="bubble"] .bzask-in { border: 2px solid color-mix(in srgb, var(--bz-accent) 45%, #141414); }
+#bzAsk[data-where="bubble"] .bzask-row { flex-wrap: wrap; gap: 6px 10px; padding: 8px 10px; }
+#bzAsk[data-where="bubble"] .bzask-x { order: 3; }
+#bzAsk[data-where="bubble"] .bzask-row > .bz-fold { order: 4; flex: 1 0 100%; }
+#bzAsk[data-where="bubble"] .bzask-more, #bzAsk[data-where="bubble"] .bzask-said { padding: 0 10px 10px; }
+@media (max-width: 700px) { #bzAsk[data-where="bubble"] { top: 66px; left: 44px; width: calc(100vw - 54px); } }
+
+/* ── "1 question" ─────────────────────────────────────────────────────────
+   In the strip on a line of its own under her face, so it covers nothing; beside the name on a phone. */
+#bzAgents .bzag-row.has-bzask { flex-wrap: wrap; }
+#bzAskStrip, #bzAskHead {
+  all: unset; --bz-tip: 3px; --bz-control-padding: 0px;
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 26px; padding-block: 3px;
+  background: var(--bz-accent); color: var(--bz-accent-ink); cursor: pointer; text-align: center;
+  font: 700 11px/1.15 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+#bzAskStrip:hover, #bzAskHead:hover { background: color-mix(in srgb, var(--bz-accent) 85%, white); }
+#bzAskStrip { flex: 0 0 calc(100% - 4px); margin: 0 2px 8px; }
+#bzAskHead { display: none; }
+@media (max-width: 700px) {
+  #bzAskStrip, #bzAskHead { min-height: 44px; font-size: 13px; }
+  #bzAskHead { display: inline-flex; flex: 0 0 auto; white-space: nowrap; --bz-tip: 6px; --bz-control-padding: 3px; }
+}
+
+.bzask-sr { position: fixed; top: 0; left: 0; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (forced-colors: active) { #bzAsk .bzask-btn, #bzAsk .bzask-x, #bzAskStrip, #bzAskHead { border: 1px solid ButtonText; } #bzAsk .bzask-more:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; } }
+@media print { #bzAsk, #bzAskStrip, #bzAskHead { display: none !important; } html.bz-asking header.bz-chrome-head { border-top-width: 0 !important; } }
