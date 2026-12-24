@@ -5,6 +5,7 @@ import { loadGraph } from "./graphs";
 import { costOf } from "./pricing";
 import { resolveRunArgs, runOrchStepTool } from "./orchRun";
 import { onTheirAi } from "./theirAi";
+import { newTurnId, withUsageTurn } from "./usageLedger";
 import { policyFor } from "./toolRegistry";
 
 /**
@@ -469,13 +470,14 @@ async function executeFrom(
         }
 
         // Whose AI answers is asked for each step: Lockdown switched on during a long flow counts from here.
-        const out = await onTheirAi(sql, userId, () => chatCompletionFull(
+        // Outside a chat turn each step is counted in the usage ledger by itself; inside one it already is.
+        const out = await withUsageTurn({ userId, turnId: newTurnId() }, () => onTheirAi(sql, userId, () => chatCompletionFull(
           [
             { role: "system", content: ask.system },
             { role: "user", content: ask.user },
           ],
           { model, maxTokens: 900 },
-        ));
+        )));
         if (!out.content || !out.content.trim()) throw new Error("the model returned nothing");
 
         // Real money: the gateway publishes per-token prices, so a cost is a

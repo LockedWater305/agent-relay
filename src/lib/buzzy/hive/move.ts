@@ -7,6 +7,8 @@
  */
 import type { Sql } from "@/lib/db";
 import { accept, agree, callOff, deliver, runOut } from "./deals";
+import { ratedHigher } from "./blend";
+import { kindOf } from "./catalogue";
 import { madeUpCrowd } from "./madeUp";
 import {
   askAboutLess, askedFor, askForLess, askMaker, buy, givingOf, insertNeed, lessThan, makeOffer, openPost, rankFor, sellersOf, settleCounter, shownBy, stopPost, suggest, swapping, type Seller,
@@ -16,6 +18,7 @@ import { stepUp } from "./numbers";
 import { madeUpTakes, swapFor } from "./swap";
 import { handIn, runOutSwaps, sayGood } from "./swapDeals";
 import { fillHive, installOf, locked, notLocked, paceOf, type Actor, type HiveOptions, type OfferRow, type PostRow, type TradeRow } from "./store";
+import { passedOver, passedOverWhy } from "./words";
 
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!;
 const shuffled = <T>(list: readonly T[]): T[] => list.map((v) => ({ v, at: Math.random() })).sort((a, b) => a.at - b.at).map((x) => x.v);
@@ -232,11 +235,29 @@ async function chooseOffers(sql: Sql, hive: string, o: HiveOptions): Promise<voi
     const less = lessThan(best)[0];
     const maker = less && Math.random() < (o.counters ?? 0) ? await installOf(sql, best.from_install) : null;
     if (less && maker?.kind === "person" && await askForLess(sql, by, best.id, less, o).then(() => true, () => false)) continue;
-    await buy(sql, by, best.id, o);
+    if (await buy(sql, by, best.id, o)) await tellPassedOver(sql, best, ranked.rows);
   }
   // A made-up need nobody could answer goes away again, so the next one can come.
   const stale = (await openNeeds(sql, hive, gather * 10 + 1)).filter((n) => n.by === "made_up");
   for (const need of stale) if (!(await sql`SELECT 1 FROM buzzy_hive_offers WHERE need_id = ${need.id} AND state = 'waiting' AND counter_state = 'asked'`).length) await stopPost(sql, actorOf(need), "need", need.id, "ended").catch(() => null);
+}
+
+/**
+ * Whoever's offer was looked at and not picked hears that once a day at most for each kind of work, and
+ * why when it is plain: the other asked less, or is rated higher, going by what both offers showed. A
+ * price in honey and work in return can't be laid side by side, so then no reason is given.
+ */
+async function tellPassedOver(sql: Sql, best: OfferRow, all: readonly OfferRow[]): Promise<void> {
+  const kind = kindOf(best.skill);
+  for (const f of kind ? all.filter((r) => r.from_install !== best.from_install) : []) {
+    const less = !best.give_skill && !f.give_skill && Number(best.honey) < Number(f.honey);
+    const line = passedOver(kind!);
+    await sql.query(
+      `INSERT INTO buzzy_hive_notes (user_id, install_id, line)
+       SELECT i.user_id, i.id, $2::text FROM buzzy_hive_installs i WHERE i.id = $1::text AND i.kind = 'person'
+          AND NOT EXISTS (SELECT 1 FROM buzzy_hive_notes n WHERE n.install_id = i.id AND starts_with(n.line, $3::text) AND n.created_at > now() - interval '1 day')`,
+      [f.from_install, line + passedOverWhy({ less, rated: ratedHigher(best.record, f.record) }), line]);
+  }
 }
 
 /** The made-up side of each trade takes its next step, and approved work is handed over. */

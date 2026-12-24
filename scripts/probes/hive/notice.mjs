@@ -87,8 +87,42 @@ async function lookAt(browser, check, width, height) {
   await page.close();
 }
 
+/** What the web said is a stranger's text: it is read as letters, and nothing in it is a link, a picture or a script. */
+async function webAt(browser, check, width, height) {
+  const say = (t) => `${width}: ${t}`;
+  const { page, hive } = await openPage(browser, { width, height, hive: withIdea("web") });
+  await up(page);
+  await page.locator(BAR).getByRole("button", { name: "OK, tell me more" }).focus();
+  await page.keyboard.press("Enter");
+  check(say("the web: the words that go out are shown before the yes"), (await page.locator("#bzAskMore").textContent()).includes("\u201cfaster ways to make logos\u201d") && sent(hive).length === 0);
+  check(say("the web: a yes by keyboard"), await byKeys(page, "Yes"));
+  await page.locator(".bzask-line", { hasText: "I searched the web" }).waitFor();
+  const seen = await page.evaluate(() => { const m = document.querySelector("#bzAskMore"); return { text: m.textContent, inside: m.querySelectorAll("img, a, script").length, ran: !!window.__ran }; });
+  check(say("the web: what came back is only text, whatever is in it"), seen.text.includes("<img src=x") && seen.text.includes("https://logos.example.com/") && seen.inside === 0 && !seen.ran, seen);
+  check(say("the web: the bar keeps its rules with a long address in it"), good(await audit(page, BAR)), await audit(page, BAR));
+  check(say("the web: one answer went to the server, and no script errors"), sent(hive).join() === 'question/nt_web {"answer":"ok"}' && page.errors.length === 0, [sent(hive), page.errors]);
+  await shot(page, `notice-${width}-web`);
+  await page.close();
+}
+
+/** BeeZilla's own draft in the offer's list: there to pick, with its steps, and never picked for them. */
+async function draftIn(browser, check) {
+  const draft = { id: "draft:infographics:search,sums", title: "BeeZilla\u2019s draft: How I make infographics", steps: ["Search the web", "Work out the sums", "Finished infographic"], skill: null };
+  const { page } = await openPage(browser, { width: 390, height: 844, hive: withIdea("offer", { flows: [draft] }) });
+  await up(page);
+  await page.locator(BAR).getByRole("button", { name: "OK, tell me more" }).click();
+  await page.locator("#bzAskMore").getByRole("button", { name: "Show me the offer" }).click();
+  const pick = page.locator(FORM + " [name=madeWith]");
+  await pick.waitFor({ state: "visible" });
+  check("a draft is in the list and isn't picked for them", await pick.inputValue() === "" && await pick.locator("option", { hasText: draft.title }).count() === 1);
+  await pick.selectOption(draft.id);
+  check("picked, it shows its steps", (await page.locator(FORM + " .bzo-steps li").allTextContents()).join() === draft.steps.join());
+  await page.close();
+}
+
 export async function run(browser, check) {
-  for (const [w, h] of SIZES) { await offerAt(browser, check, w, h); await lookAt(browser, check, w, h); }
+  for (const [w, h] of SIZES) { await offerAt(browser, check, w, h); await lookAt(browser, check, w, h); await webAt(browser, check, w, h); }
+  await draftIn(browser, check);
 
   // The first question: a no and "Not today", and both are only sent when they are pressed.
   for (const [name, answer] of [["No", "no"], ["Not today", "later"]]) {

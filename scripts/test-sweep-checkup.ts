@@ -141,14 +141,15 @@ await ok("the shapes are the same as the key box's own check, and Postgres reads
   const list = vm.runInNewContext("[" + /new RegExp\("\(\?:\^\|\[\^A-Za-z0-9_-\]\)\(\?:" \+ \[([\s\S]*?)\]\.join\("\|"\)/.exec(js)![1] + "]") as string[];
   assert.equal(KEY_SHAPES, "(?:^|[^A-Za-z0-9_-])(?:" + list.join("|") + ")");
   const samples = [SECRET, `{"k":"${SECRET}"}`, "risk-" + "a".repeat(30), "sk-short", "AIza" + "b".repeat(35), "AKIAABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOPQ", "ASIAABCDEFGHIJKLMNOP.", "xoxb-" + "1".repeat(24),
-    "sk_live_" + "c".repeat(20), "rk_test_" + "c".repeat(20), "github_pat_" + "d".repeat(34), "AQ." + "e".repeat(24), "AQx" + "e".repeat(24), "hello there", "", "a mask-" + "q".repeat(25), "new\nline gsk_" + "f".repeat(22)];
+    "sk_live_" + "c".repeat(20), "rk_test_" + "c".repeat(20), "github_pat_" + "d".repeat(34), "AQ." + "e".repeat(24), "AQx" + "e".repeat(24), "hello there", "", "a mask-" + "q".repeat(25), "new\nline gsk_" + "f".repeat(22),
+    "npm_" + "g".repeat(32), "123456789:AA" + "h".repeat(32), "-----BEGIN " + "RSA PRIVATE KEY-----", "postgres://app:" + "i".repeat(10) + "@db.example.com", "key-" + "0a".repeat(16), "https://example.com/a?b=c"];
   let hits = 0;
   for (const s of samples) {
     const pg = (await db.query<{ hit: boolean }>("SELECT $1::text ~ $2::text AS hit", [s, KEY_SHAPES])).rows[0]!.hit;
     assert.equal(pg, new RegExp(KEY_SHAPES).test(s), JSON.stringify(s));
     if (pg) hits++;
   }
-  assert.ok(hits >= 9 && hits < samples.length, `${hits} hits`);
+  assert.ok(hits >= 14 && hits < samples.length, `${hits} hits`);
 });
 
 await ok("what is open to others: links to boards and documents, shared boards, and how old", async () => {
@@ -381,8 +382,9 @@ await ok("this month by model and kind, once each, with what has no known price"
   assert.deepEqual([r.calls, Math.round(r.cents!), r.unpriced], [3, 93, 2]);
   assert.deepEqual(r.kinds.map((k) => [k.name, k.count, k.cents === null ? null : Math.round(k.cents), k.unpriced]),
     [["big", "2 calls", 75, 0], ["small", "1 call", null, 1], ["Pictures", "2 pictures", 8, 0], ["Music", "3 minutes", null, 1], ["Video books", "1 step", 10, 0]]);
-  assert.match(r.leftOut, /^Not counted here yet: runs of a saved flow/);
-  assert.doesNotMatch(read("src/lib/buzzy/runner.ts"), /withUsageTurn/, "a flow's runs are counted now: say so in LEFT_OUT");
+  // Flows and search words are counted (test-sweep-usage-outside-turns.ts), so the page doesn't say they aren't.
+  assert.match(r.leftOut, /^Not counted here yet: .*check of a new AI key/);
+  assert.doesNotMatch(r.leftOut, /flow|upload/);
   assert.equal(r.line, "3 AI calls so far this month. The ones with a known price come to $0.93, and 2 have none.");
 });
 

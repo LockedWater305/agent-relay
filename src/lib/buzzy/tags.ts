@@ -21,6 +21,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { chatCompletionFull, sameModelNow, sameModelOnly, withSameModelOnly } from "./llm";
+import { newTurnId, withUsageTurn } from "./usageLedger";
 import { lockdownNow } from "./lockdown";
 
 export const MIN_TAGS = 45;
@@ -287,7 +288,8 @@ export function enrichLater(
   const lockdown = () => lockdownNow(sql, userId);
   const words = async () => (opts.local || sameModelOnly() || (await lockdown())
     ? wordTags(input)
-    : withSameModelOnly(lockdown, () => tagsFor(input)));
+    // After an upload there is no chat turn to count this in, so it is one by itself.
+    : withUsageTurn({ userId, turnId: newTurnId() }, () => withSameModelOnly(lockdown, () => tagsFor(input))));
   return words()
     .then((r) => saveTags(sql, userId, assetId, r))
     .catch((e) => console.warn("[buzzy/tags] enrich failed:", e instanceof Error ? e.message : e))

@@ -464,6 +464,27 @@ try {
     finally { await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode_away TO mode"); }
   });
 
+  await ok("BeeZilla's own idea to search the web: a yes sends fixed words and nothing else, in Lockdown nothing goes", async () => {
+    const p = await person("searcher");
+    await sql`INSERT INTO buzzy_approvals (user_id, category, answer) VALUES (${p.id}, 'look_through', 'general')`;
+    const press = async (id: string) => {
+      await sql`INSERT INTO buzzy_notice_ideas (user_id, id, sort, skill) VALUES (${p.id}, ${id}, 'web', 'infographics') ON CONFLICT DO NOTHING`;
+      await sql`UPDATE buzzy_notice SET searched_at = NULL WHERE user_id = ${p.id}`;
+      went = [];
+      const r = await call(p.token, "POST", `/api/buzzy/hive/question/${id}`, { answer: "ok" });
+      await settle();
+      return [r.json.code ?? r.status, ...went.map((w) => `${w.host} ${new URLSearchParams(w.path.split("?")[1]).get("q")}`)];
+    };
+    const a = "nt_" + "a".repeat(24), b = "nt_" + "b".repeat(24), c = "nt_" + "c".repeat(24);
+    assert.deepEqual(await press(a), [200, "api.search.brave.com faster ways to make infographics"]);
+    await setMode(p.id, "lockdown");
+    assert.deepEqual(await press(b), ["lockdown"]);
+    await setMode(p.id, "advocate");
+    await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode TO mode_away");
+    try { assert.deepEqual(await press(c), ["mode_unread"]); }
+    finally { await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode_away TO mode"); }
+  });
+
   await ok("Code Monkey hands nothing new to the agents that build in Lockdown, and says so", async () => {
     const p = await person("builder");
     const start = () => call(p.token, "POST", "/api/buzzy/code", {

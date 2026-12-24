@@ -7,10 +7,10 @@
  * which is one more reason why none of it goes out.
  */
 import type { Sql } from "@/lib/db";
-import { listBoardRecipes } from "../boardRecipes";
+import { listBoardRecipes, type RecipeGraph } from "../boardRecipes";
 import { listGraphs, loadGraph } from "../graphs";
 import { leaveOut } from "../privacySort";
-import { CATALOGUE } from "./catalogue";
+import { CATALOGUE, type SkillKind } from "./catalogue";
 import type { FlowView } from "./types";
 
 const FLOWS_MAX = 30;
@@ -45,6 +45,52 @@ export async function myFlows(sql: Sql, userId: string): Promise<FlowView[]> {
     if (full) add(`flow:${g.id}`, full.title, full.nodes.map((n) => n.title ?? n.key), [full.description ?? "", ...wordsIn(full.nodes)]);
   }
   return out;
+}
+
+// ── a draft from what they finished ──────────────────────────────────────
+
+/** What a step is called, by the tool that did it. The only words a draft can hold: a tool that isn't here isn't in it. */
+const STEPS: Record<string, { name: string; tools: readonly string[] }> = {
+  mine: { name: "Look at earlier work", tools: ["search_my_work", "open_item"] },
+  examples: { name: "Look for examples", tools: ["search_inspiration"] },
+  search: { name: "Search the web", tools: ["web_search"] },
+  pages: { name: "Read the pages that fit", tools: ["read_web_page", "fetch_website", "use_browser"] },
+  rates: { name: "Look up the going rates", tools: ["lookup_market_rate"] },
+  table: { name: "Read the numbers in a table", tools: ["read_table"] },
+  paper: { name: "Check what a paper says", tools: ["check_paper", "check_paper_dates", "check_paper_parties", "check_paper_money", "compare_paper_versions"] },
+  sums: { name: "Work out the sums", tools: ["calculate"] },
+  dates: { name: "Work out the dates", tools: ["plan_dates", "calendar_dates"] },
+  ask: { name: "Ask another agent", tools: ["ask_agent", "ask_bzilla"] },
+};
+const STEP_OF = new Map(Object.entries(STEPS).flatMap(([id, s]) => s.tools.map((t) => [t, id] as const)));
+
+/**
+ * The usual steps behind pieces of one kind, from the tools that ran in the answers that finished them
+ * (one list for each answer, in order). In are the steps at least half of the answers took, in their
+ * usual order. Nothing when fewer than `few` answers are there, or when no step was usual: making it is
+ * all that is known then, and that is no recipe.
+ */
+export function usualSteps(answers: readonly (readonly string[])[], few: number): string[] {
+  if (answers.length < few) return [];
+  const at = new Map<string, number[]>();
+  for (const tools of answers) {
+    [...new Set(tools.map((t) => STEP_OF.get(t)).filter((s) => s !== undefined))].forEach((s, i) => at.set(s, [...(at.get(s) ?? []), i]));
+  }
+  const place = (s: string) => at.get(s)!.reduce((a, b) => a + b, 0) / at.get(s)!.length;
+  return [...at.keys()].filter((s) => at.get(s)!.length >= Math.max(2, answers.length / 2)).sort((a, b) => place(a) - place(b));
+}
+
+/** A draft's steps as the person reads them, the piece itself last. An id that isn't a step is left out. */
+export const stepNames = (kind: SkillKind, steps: readonly string[]): string[] =>
+  [...steps.flatMap((s) => (Object.hasOwn(STEPS, s) ? [STEPS[s]!.name] : [])), `Finished ${kind.piece}`];
+
+/** The same as a recipe for their board (boardRecipes.ts), left to right. */
+export function draftGraph(kind: SkillKind, steps: readonly string[]): RecipeGraph {
+  const names = stepNames(kind, steps);
+  return {
+    nodes: names.map((title, i) => ({ id: `s${i + 1}`, kind: i < names.length - 1 ? "skill" as const : "output" as const, title, body: "", x: i * 320, y: 0 })),
+    links: names.slice(1).map((_, i) => ({ from: `s${i + 1}`, to: `s${i + 2}` })),
+  };
 }
 
 /** Keeps which flow is behind an offer. One that isn't theirs, or that is private, was refused before. */

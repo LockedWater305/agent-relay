@@ -76,10 +76,10 @@ const SCOPES: Record<string, { name: string; one: string; many: string; per?: nu
 };
 
 /**
- * The ledger only counts a call made inside a conversation's turn (usageLedger.ts). Take a part out of
- * this sentence when it is counted.
+ * The ledger only counts a call that runs as somebody's turn (usageLedger.ts): a conversation's, a step of
+ * a saved flow, or search words for an upload. Say here what still runs outside one.
  */
-export const LEFT_OUT = "Not counted here yet: runs of a saved flow, and finding search words for a file you upload. Real use can be higher.";
+export const LEFT_OUT = "Not counted here yet: a few small ones, such as the check of a new AI key. Real use can be higher.";
 
 export async function useReport(sql: Sql, userId: string, now = new Date()): Promise<UseReport> {
   const from = monthStart(now), before = monthStart(now, MONTHS);

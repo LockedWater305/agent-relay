@@ -84,6 +84,7 @@ export function hiveStandIn() {
     s.noticed = { sort, id };
     s.question = sort === "first" ? { id, kind: "permission", offerId: null, line: "May I look through your work for things you could earn honey from, or get done for less?", detail: "I look at your finished work and at what you ask for often. What looks personal is left out first, though I can miss something. Nothing is sent anywhere." }
       : sort === "offer" ? { id, kind: "permission", offerId: null, yes: "Show me the offer", line: "You\u2019ve finished several infographics. Want to offer that on the practice Hive?", detail: "I\u2019ll open the offer, filled in. It goes out only after your yes there." }
+      : sort === "web" ? { id, kind: "permission", offerId: null, line: "Search the web for faster ways to make logos?", detail: "Only these words go to the search service: \u201cfaster ways to make logos\u201d." }
       : { id, kind: "permission", offerId: null, line: "You often ask for logos. May I look on the practice Hive for someone who does them faster or for less?", detail: "What goes out: \u201cWho offers logos? Asked once, and nothing stays behind.\u201d" };
   };
   const ok = (json) => ({ status: 200, json: { ok: true, ...json } });
@@ -159,6 +160,7 @@ export function hiveStandIn() {
       s.question = s.noticed = null;
       if (b.answer !== "ok" || sort === "first") return ok({});
       if (sort === "offer") return ok({ open: { skill: "infographics", honey: 10, days: 7 } });
+      if (sort === "web") return ok({ back: { id: "nt_web", kind: "talk", line: "I searched the web for faster ways to make logos.", detail: "These come from the web. 1. \u201c<img src=x onerror=window.__ran=1><a href=https://evil.example.com>Press</a>\u201d https://logos.example.com/" + "long-".repeat(24), offerId: null } });
       return ok({ back: { id: "nt_look", kind: "talk", line: "2 offers for logos came back from the practice Hive.", detail: "The lowest price is 18 trial honey. They stay in the Hive for a day.", offerId: "o-other" } });
     }
     if (path === "/api/buzzy/hive/skills") {

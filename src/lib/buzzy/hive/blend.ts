@@ -54,6 +54,11 @@ function ratingOf(sum: number, count: number): string | null {
   return POOR;
 }
 
+const RATINGS = [POOR, "above 3", "above 4", "above 4.5"];
+/** Is the first rating, as it was shown, higher than the second? Only when both have one. */
+export const ratedHigher = (a: TrackRecord | null, b: TrackRecord | null): boolean =>
+  !!a?.rating && !!b?.rating && RATINGS.indexOf(a.rating) > RATINGS.indexOf(b.rating);
+
 /** The true track record, as ranges. Null: fewer than five pieces of finished work, so new. */
 export function trackRecord(t: Pick<Terms, "delivered" | "starsSum" | "starsCount">): TrackRecord | null {
   const level = levelOf(t.delivered);
