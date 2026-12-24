@@ -97,6 +97,9 @@ const DOORS: Record<string, [calls: number, goes: string, lockdown: Lockdown]> =
   // What the app may spend on the website's keys
   "inference-gateway.nitro.ts › (file)": [2, "the chat model; the music maker", "the one AI"],
   "search-gateway.nitro.ts › (file)": [1, "web search", "refused"],
+  // An email a person approved (#877)
+  "buzzy/mailSender.ts › sendViaResend": [1, "whoever the person writes to", "refused"],
+  "buzzy/mailSender.ts › sendViaSmtp": [1, "whoever the person writes to", "refused"],
   // Dev Boards: agents' tickets and sign-in letters, not a BeeZilla person's work
   "reply-webhook.ts › dispatchReplyWebhook": [1, "the address an agent gave for its own ticket", "not theirs"],
   "mailer.ts › getSmtp": [2, "sign-in letters", "not theirs"],
@@ -473,6 +476,27 @@ try {
     await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode TO mode_away");
     try { assert.deepEqual((await each()).map((x) => x.replace(/, says Lockdown$/, "")), paths.map((x) => `${x} nothing sent`)); }
     finally { await sql.query("ALTER TABLE buzzy_privacy_mode RENAME COLUMN mode_away TO mode"); }
+  });
+
+  await ok("an email you approved goes out outside Lockdown; in Lockdown nothing does, and it keeps waiting for your yes", async () => {
+    const p = await person("mailer");
+    await sql`INSERT INTO bz_entitlements (user_id, plan) VALUES (${p.id}, 'pro') ON CONFLICT (user_id) DO UPDATE SET plan = 'pro'`;
+    Object.assign(process.env, { BZ_MAIL_DELIVERY: "1", RESEND_API_KEY: "k" });
+    try {
+      const approve = async (id: string) => {
+        await sql`INSERT INTO buzzy_outbound_actions (id, user_id, doc_id, version, kind, recipient, status, idempotency_key) VALUES (${id}, ${p.id}, ${p.doc}, 1, 'email', ${`${p.id}@example.test`}, 'pending', ${id})`;
+        went = [];
+        const r = await call(p.token, "POST", `/api/buzzy/outbound/${id}/approve`, {});
+        const now = (await sql<{ status: string }>`SELECT status FROM buzzy_outbound_actions WHERE id = ${id}`)[0]!.status;
+        return { status: r.status, code: r.json.code, said: String(r.json.error ?? r.json.note), now, to: went.map((w) => w.host) };
+      };
+      const sent = await approve("out_openopen");
+      assert.deepEqual([sent.now, sent.to], ["sent", ["api.resend.com"]], JSON.stringify(sent));
+      await setMode(p.id, "lockdown");
+      const held = await approve("out_lockedlocked");
+      assert.deepEqual([held.status, held.code, held.now, held.to], [403, "lockdown", "pending", []], JSON.stringify(held));
+      assert.match(held.said, /nothing was sent.*still waits for your yes/);
+    } finally { delete process.env.BZ_MAIL_DELIVERY; delete process.env.RESEND_API_KEY; }
   });
 
   await ok("Code Monkey hands nothing new to the agents that build in Lockdown, and says so", async () => {

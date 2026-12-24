@@ -414,6 +414,7 @@ function standIn(made: Made) {
     if (/buzzy_privacy_mode WHERE/.test(text)) return [];
     if (/FROM buzzy_privacy_mode p\s+JOIN buzzy_whiteboards/.test(text)) return SHARED;
     if (/FROM buzzy_board_builds/.test(text)) return [];
+    if (/^\s*WITH mine AS/.test(text)) return []; // nobody shares a team
     if (/FROM buzzy_whiteboards/.test(text)) {
       return newest((made.boards ?? []).filter((b) => oneOf(b.session_id, ids[0])).map((b) => ({ title: null, summary: null, job_id: null, ...made.sessions?.find((s) => s.id === b.session_id), ...b, id: b.session_id })));
     }
@@ -478,7 +479,7 @@ test("Advocate: a private conversation beside ordinary work changes nothing at a
       messages: [{ session_id: "s2", role: "user", content: "chart my blood sugar and insulin" }, { session_id: null, role: "user", content: "a diabetes diary with insulin" }],
     }));
     assert.deepEqual(beside.body, alone.body);
-    for (const { text } of beside.asked) assert.match(text, /^\s*SELECT\b(?![\s\S]*\b(?:INSERT|UPDATE|DELETE)\b)/, "it only reads");
+    for (const { text } of beside.asked) assert.match(text, /^\s*(?:SELECT|WITH mine AS)\b(?![\s\S]*\b(?:INSERT|UPDATE|DELETE)\b)/, "it only reads");
     assert.equal(beside.asked.length, alone.asked.length, "and asks the database the same things");
     assert.deepEqual(said, []);
   } finally {

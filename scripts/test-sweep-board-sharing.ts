@@ -82,6 +82,12 @@ check("no other method", (await share("ana", "DELETE", "s_cake")).status === 405
 r = await share("ana", "PUT", "s_cake", { business: true, confirm: true });
 check("shared with the business", r.status === 200 && r.body.business.on && !!r.body.business.since && !r.body.world.on, r.body);
 const bens = await listed("ben", "business");
+const front = async (u: string) => (await boards(u, "GET", "")).body as unknown as { inTeam: boolean; team: Array<{ board: string; owner: string }>; boards: Array<{ board: string }> };
+{
+  const [ben, eve] = [await front("ben"), await front("eve")];
+  check("Inspiration lists it for Ben once, under From your team, with her name", ben.inTeam && ben.team.filter((b) => b.board === "s_cake").length === 1 && /Ana/.test(ben.team[0]!.owner) && !ben.boards.some((b) => b.board === "s_cake"), ben);
+  check("and for a stranger nowhere", !eve.team.length && !eve.boards.some((b) => b.board === "s_cake"), eve);
+}
 check("Ben sees it, under Ana's whole name", bens.length === 1 && bens[0]!.owner === "Ana Maker" && bens[0]!.board === "s_cake", bens);
 check("it is named by its cards, never by the conversation", !JSON.stringify(bens).includes("secret"), bens);
 check("Ben can open it", (await looks("ben", bens[0]!)) === 200);

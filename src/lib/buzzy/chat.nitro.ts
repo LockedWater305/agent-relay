@@ -6933,6 +6933,11 @@ export default defineEventHandler(async (event) => {
         code: "stale_action",
       };
     }
+    // Lockdown sends nobody anything: the email stays here and keeps waiting for a yes.
+    if (action.kind === "email" && ((await lockdownNow(sql, user.id)) || (await lockdownNow(sql, acting.accountId)))) {
+      setResponseStatus(event, 403);
+      return { error: `Sending an email is off in Lockdown, so nothing was sent. It still waits for your yes. ${LOCKDOWN_WHERE}`, code: LOCKDOWN_CODE };
+    }
     // CR-42 (#596): the decision comes from mailGate.ts — plan ceiling
     // (`PLANS[plan].mailSendsPerDay`, counted in bz_usage over a rolling 24 h) and
     // an allowlist of the person's own address plus CONFIRMED directory entries.

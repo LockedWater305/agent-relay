@@ -212,9 +212,9 @@ ok(!/You're in Open|Switch to Open|Nobody is sharing|BeeZilla looks here|BeeZill
 ok(
   calls.includes("GET /api/buzzy/open-boards/changes") && calls.includes("GET /api/buzzy/open-boards") &&
     calls.includes("GET /api/buzzy/open-boards/builds") && !calls.some((c) => c.includes("opportunities")),
-  "Open mode asks changes, boards, builds and my business, not opportunities",
+  "Open mode asks changes, boards and builds, not opportunities",
 );
-ok(!/From your business/.test(shown) && calls.includes("GET /api/buzzy/open-boards/business"), "no business heading when nobody shares there");
+ok(!/From your business/.test(shown) && !calls.some((c) => c.includes("/business")), "what a business shares comes with the team's boards: no heading and no request of its own");
 
 // BZ009: the server refuses an oversized copy. Keep its explanation visible,
 // allow a retry, and never announce success or open a nonexistent conversation.
@@ -256,14 +256,12 @@ ok(empty.cards("history").length > 0 && empty.cards("history").every((c) => c.at
 ok(/Nothing[^|]* yet\./.test(empty.text("community")) && !/looks here/.test(empty.text("community")) && !/People share these/.test(empty.text("community")), "an empty community says so in a few words");
 empty.destroy();
 
-// What people in my business share with it comes under a heading of its own, by name (decided 2026-12-23).
-routes["GET /api/buzzy/open-boards/business"] = { ok: true, boards: [{ handle: "h", board: "z", title: "Price list", owner: "Ana Maker", cards: 2, titles: [], mine: false }] };
-const hostB = fakeEl("div");
-const instB = win.BeeZillaOpenBoards.mount(hostB);
-await new Promise((r) => setTimeout(r, 50));
-ok(/From your business/.test(textOf(hostB)) && /Shared by Ana Maker/.test(textOf(hostB)) && /Price list/.test(textOf(hostB)), "a board shared with my business shows, with whose it is");
-instB.destroy();
-delete routes["GET /api/buzzy/open-boards/business"];
+// What people in my business share with it stands under From your team, by name (decided 2026-12-23).
+routes["GET /api/buzzy/open-boards"] = { ok: true, mode: "advocate", sharing: false, myShared: 0, inTeam: true, boards: [], next: null,
+  team: [{ handle: "h", board: "z", title: "Price list", owner: "Ana Maker", cards: 2, titles: [], mine: false }] };
+const shares = await open();
+ok(/Shared by/.test(shares.text("team")) && /Ana Maker/.test(shares.text("team")) && /Price list/.test(shares.text("team")) && !/Price list/.test(shares.text("community")), "a board shared with my business shows under From your team, with whose it is");
+shares.destroy();
 
 // Advocate with two shared boards that match, one of them also in the list of all shared boards.
 const PIC = "/api/buzzy/open-boards/oh_1/s_1/files/7";
