@@ -382,8 +382,9 @@ await ok("this month by model and kind, once each, with what has no known price"
   assert.deepEqual([r.calls, Math.round(r.cents!), r.unpriced], [3, 93, 2]);
   assert.deepEqual(r.kinds.map((k) => [k.name, k.count, k.cents === null ? null : Math.round(k.cents), k.unpriced]),
     [["big", "2 calls", 75, 0], ["small", "1 call", null, 1], ["Pictures", "2 pictures", 8, 0], ["Music", "3 minutes", null, 1], ["Video books", "1 step", 10, 0]]);
-  assert.match(r.leftOut, /^Not counted here yet: runs of a saved flow/);
-  assert.doesNotMatch(read("src/lib/buzzy/runner.ts"), /withUsageTurn/, "a flow's runs are counted now: say so in LEFT_OUT");
+  // Flows and search words are counted (test-sweep-usage-outside-turns.ts), so the page doesn't say they aren't.
+  assert.match(r.leftOut, /^Not counted here yet: .*check of a new AI key/);
+  assert.doesNotMatch(r.leftOut, /flow|upload/);
   assert.equal(r.line, "3 AI calls so far this month. The ones with a known price come to $0.93, and 2 have none.");
 });
 
