@@ -59,6 +59,11 @@ export class RuntimeSupervisor {
     const launcher = join(this.root, "scripts", "beezilla-local.mjs");
     if (!existsSync(launcher)) throw new Error(`local runtime launcher missing: ${launcher}`);
 
+    // A runtime that was killed (a crash, a power cut) leaves its handshake behind. The new one
+    // takes the same port, so the old file answers a probe while its token opens nothing: the
+    // window would come up signed out. Only a handshake written from here on counts.
+    const before = this.readRuntimeFile()?.token ?? null;
+
     this.child = spawn(process.execPath, [launcher], {
       cwd: this.root,
       env: {
@@ -89,11 +94,12 @@ export class RuntimeSupervisor {
     // distinction between "dead" and "alive but unreachable" is what a firewall,
     // an antivirus, or a Wine loopback limitation all look like from here. Collect
     // the facts while waiting instead of guessing at the end.
-    const deadline = Date.now() + timeoutMs;
+    const began = Date.now();
+    const deadline = began + timeoutMs;
     let lastProbe = { ok: false, error: "not attempted", code: null, ms: 0, rt: null };
     let sawRuntimeFile = false;
     while (Date.now() < deadline) {
-      const rt = this.readRuntimeFile();
+      const rt = this.readRuntimeFile(before);
       if (rt) sawRuntimeFile = true;
       if (rt) {
         const probe = await this.probe(rt);
@@ -103,6 +109,8 @@ export class RuntimeSupervisor {
         }
         lastProbe = probe;
       }
+      // Nobody is left to answer: say so now, not after the whole wait.
+      if (!this.child) break;
       await new Promise((r) => setTimeout(r, 400));
     }
 
@@ -116,7 +124,7 @@ export class RuntimeSupervisor {
       : "The runtime process exited before answering, so this is a start-up failure: read the lines above " +
         "it for the reason (a missing data directory, a port already in use, or a module that failed to load).";
     const message =
-      `local runtime did not answer within ${timeoutMs}ms. ` +
+      `local runtime did not answer within ${alive ? timeoutMs : Date.now() - began}ms. ` +
       `Probe: ${where} · ${lastProbe.error}${lastProbe.code ? ` (${lastProbe.code})` : ""} · ` +
       `last attempt ${lastProbe.ms}ms · runtime.json ${sawRuntimeFile ? "present" : "absent"} · ` +
       `process ${alive ? "alive" : "exited"}. ${hint}`;
@@ -126,7 +134,7 @@ export class RuntimeSupervisor {
     // and the host curls it fine, while the shell's fetch fails). Explicit, never
     // automatic, and never quiet.
     if (alive && process.env.BZ_SKIP_READY_PROBE === "1") {
-      const rt = this.readRuntimeFile();
+      const rt = this.readRuntimeFile(before);
       if (rt) {
         this.onLog(`[supervisor] BZ_SKIP_READY_PROBE=1 — opening the window without a healthy probe. ${message}`);
         this.runtime = rt;
@@ -181,9 +189,11 @@ export class RuntimeSupervisor {
     }
   }
 
-  readRuntimeFile() {
+  /** The handshake on disk, or null. One whose token is `not` doesn't count (see start). */
+  readRuntimeFile(not = null) {
     try {
-      return JSON.parse(readFileSync(this.runtimeFile, "utf8"));
+      const rt = JSON.parse(readFileSync(this.runtimeFile, "utf8"));
+      return not && rt?.token === not ? null : rt;
     } catch {
       return null;
     }
