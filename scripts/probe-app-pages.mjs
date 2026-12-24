@@ -10,6 +10,7 @@ const SHOTS = process.env.SHOTS || "";
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const origin = "http://127.0.0.1";
 const TYPES = { css: "text/css", js: "text/javascript", mjs: "text/javascript", svg: "image/svg+xml", png: "image/png", webp: "image/webp", woff2: "font/woff2" };
+const CSV = 'Item,Price\n"Bread, rye",4\nJam,=1+1\n';
 let failures = 0;
 const check = (name, ok, detail = "") => { if (!ok) failures++; console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || !detail ? "" : "  (" + (typeof detail === "string" ? detail : JSON.stringify(detail)) + ")"}`); };
 
@@ -48,6 +49,8 @@ async function open(name, { app = true, email = "owner@beezilla.local", chat = [
       return route.fulfill({ contentType: "text/event-stream", body: `event: done\ndata: ${JSON.stringify(chat[Math.min(page.sent.filter((s) => s.message).length, chat.length) - 1])}\n\n` });
     }
     if (path === "/api/buzzy/sessions" && req.method() === "POST") return json({ ok: true, session: { id: "s1", title: "New conversation" }, id: "s1" });
+    if (path === "/api/buzzy/assets") return json({ ok: true, files: 2, items: [{ id: 42, filename: "prices.csv", content_type: "text/csv", bytes: CSV.length, created_at: "2026-12-20T10:00:00Z" }, { id: 43, filename: "logo.png", content_type: "image/png", bytes: 9, created_at: "2026-12-19T10:00:00Z" }] });
+    if (path === "/api/buzzy/assets/42") return route.fulfill({ contentType: "text/csv", body: CSV });
     if (path.startsWith("/api/")) { page.sent.push(req.method() + " " + path); return json({ error: "no backend in this test" }, 404); }
     if (/^\/buzzy\/[a-z-]+$/.test(path)) return route.fulfill({ contentType: "text/html; charset=utf-8", body: served(path.slice(7), app) });
     const m = /^\/buzzy\/([\w./-]+\.(\w+))$/.exec(path);
@@ -102,6 +105,27 @@ try {
   await page.press("#chatInput", "Enter");
   await page.waitForFunction(() => /expired/.test(document.getElementById("chatError").textContent));
   check("not renewed: said once, with the way to Settings", page.sent.filter((s) => typeof s === "object" && s.message).length === 1 && (await page.locator("#chatError a").count()) === 1);
+  await page.close();
+
+  // ── the Library: a CSV looked into without another program, opened directly and from Talk ──
+  page = await open("library");
+  await page.click("button[aria-label='Preview prices.csv']");
+  await page.waitForSelector(".csv-dialog td");
+  check("a CSV shows as a table, its formulas as plain words", JSON.stringify(await links(page, ".csv-dialog td")) === '["Bread, rye","4","Jam","=1+1"]', await links(page, ".csv-dialog td"));
+  await shot(page, "app-library-csv");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".csv-dialog", { state: "detached" });
+  check("Esc closes it and the focus goes back", (await page.locator(".csv-dialog").count()) === 0 && (await page.evaluate(() => document.activeElement.getAttribute("aria-label"))) === "Preview prices.csv");
+  check("only the CSV has a preview", (await page.locator("#finishedWork button[aria-label^='Preview']").count()) === 1);
+  await page.close();
+  page = await open("talk");
+  await page.evaluate(() => window.BeeZillaShell.go("/buzzy/library"));
+  await page.waitForSelector("button[aria-label='Preview prices.csv']");
+  check("the same after moving there from Talk", true);
+  await page.close();
+  page = await open("library", { app: false });
+  await page.waitForSelector("#finishedWork .fw-dl");
+  check("the website's Library is as it was", (await page.locator("button[aria-label^='Preview']").count()) === 0);
   await page.close();
 
   // ── the website ──

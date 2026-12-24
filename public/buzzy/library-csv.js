@@ -1,9 +1,8 @@
-// Local Library only. A preview is a second action on an already listed asset,
+// The Library in the BeeZilla app only. A preview is a second action on a file already listed,
 // never a file search, URL opener, spreadsheet engine, or chat attachment.
 (function () {
   "use strict";
-  if (!window.beezilla || !["127.0.0.1", "localhost", "[::1]"].includes(window.location.hostname) ||
-      window.location.pathname.replace(/\/+$/, "") !== "/buzzy/library") return;
+  if (!window.beezilla) return;
 
   // Match the hosted tableRead.ts preview bounds. Stop materializing cells at
   // the limit rather than constructing an entire sheet to slice it afterward.
@@ -164,24 +163,18 @@
     }
   }
 
+  // `items` are the Library's own (fwBuild in library.html); each file's card has a Download link.
   window.BZLibraryCsv = function (holder, items) {
-    const links = holder.querySelectorAll("a.docfolder");
-    links.forEach((link, index) => {
-      const file = items[index];
-      if (!file || typeof file.filename !== "string" || !/\.csv$/i.test(file.filename)) return;
-      const id = String(file.id);
-      if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id))) return;
-      const url = "/api/buzzy/assets/" + id;
-      if (link.getAttribute("href") !== url) return;
-      const card = node("div");
-      card.className = "csv-card";
-      const button = node("button", "Preview CSV");
+    const files = new Map(items.filter((i) => i.url && /\.csv$/i.test(i.fileName || "")).map((i) => [i.url, i]));
+    holder.querySelectorAll("a.fw-dl").forEach((link) => {
+      const url = link.getAttribute("href"), file = files.get(url);
+      if (!file || !/^\/api\/buzzy\/assets\/[1-9]\d*$/.test(url)) return;
+      const button = node("button", "Preview");
       button.type = "button";
       button.className = "secondary";
-      button.setAttribute("aria-label", "Preview CSV: " + file.filename);
-      button.addEventListener("click", () => preview(holder, button, file.filename, url, Number(file.bytes)));
-      link.replaceWith(card);
-      card.append(link, button);
+      button.setAttribute("aria-label", "Preview " + file.fileName);
+      button.addEventListener("click", () => preview(holder, button, file.fileName, url, Number(file.bytes)));
+      link.before(button);
     });
   };
 })();
