@@ -44,6 +44,7 @@ const ask = async (path: string, opts: { cookie?: string; method?: string; body?
   const res = await app.fetch(new Request(ORIGIN + path, { method: opts.method ?? "GET", headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) }));
   return { status: res.status, json: JSON.parse((await res.text()) || "{}") as Record<string, any> };
 };
+let signedIn = "";
 
 await ok("signed out: nothing, and nothing is made", async () => {
   for (const p of ["/api/buzzy/hive/market", "/api/buzzy/hive/catalogue", "/api/buzzy/approvals"]) assert.equal((await ask(p)).status, 401, p);
@@ -60,6 +61,7 @@ await ok("signed in: a need, its question, a yes, and the approvals list", async
   const verify = await handleAuthRequest(new Request(latestDevMailFor(email)!.actionUrl!, { headers: { accept: "text/html" } }));
   const cookie = verify.headers.getSetCookie().map((c) => c.split(";")[0]).filter((c) => /session_token=./.test(c!) || /session_data=./.test(c!)).join("; ");
   assert.ok(/session_token=/.test(cookie), "the link signs in");
+  signedIn = cookie;
 
   const first = await ask("/api/buzzy/hive/market", { cookie });
   assert.deepEqual([first.status, first.json.locked, first.json.honey, first.json.trial], [200, false, 100, true], JSON.stringify(first.json).slice(0, 300));
@@ -77,6 +79,32 @@ await ok("signed in: a need, its question, a yes, and the approvals list", async
   const put = await ask("/api/buzzy/approvals/hive_seek", { cookie, method: "PUT", body: { answer: "general" }, origin: ORIGIN });
   assert.deepEqual([put.status, put.json.item.answer], [200, "general"], JSON.stringify(put.json));
   assert.equal((await ask("/api/buzzy/approvals/hive_seek", { cookie, method: "PUT", body: { answer: "dont_ask" }, origin: "https://elsewhere.example" })).status, 403);
+});
+
+await ok("a body that is missing, broken, huge or of another kind: a plain refusal, and nothing from another site", async () => {
+  assert.ok(signedIn, "signed in above");
+  const send = async (path: string, method: string, body: BodyInit | null, type = "application/json", origin = ORIGIN) => {
+    const res = await app.fetch(new Request(ORIGIN + path, { method, headers: { host: "127.0.0.1:8090", cookie: signedIn, origin, "content-type": type }, body }));
+    const text = await res.text();
+    assert.match(res.headers.get("content-type") ?? "", /^application\/json/, path);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.doesNotMatch(text, /Zebulon|stack|SyntaxError|node_modules/);
+    return [res.status, (JSON.parse(text) as { code?: string }).code];
+  };
+  const waiting = async () => (await ask("/api/buzzy/hive/market", { cookie: signedIn })).json.needs.length as number;
+  const before = await waiting();
+  for (const body of [null, "", "{", "nonsense Zebulon", "null", "[]", "7", '"logos"', `{"text":"${"Zebulon ".repeat(125_000)}"}`, new Uint8Array([0xff, 0xfe, 0x00])]) {
+    const what = typeof body === "string" ? body.slice(0, 20) : String(body);
+    assert.deepEqual((await send("/api/buzzy/hive/needs", "POST", body))[0], 400, `needs: ${what}`);
+    assert.deepEqual(await send("/api/buzzy/approvals/hive_seek", "PUT", body), [400, "bad_request"], `approvals: ${what}`);
+  }
+  for (const origin of ["https://elsewhere.example", "null", "http://127.0.0.1:8091", "http://127.0.0.1:8090.elsewhere.example", "https://sub.127.0.0.1"]) {
+    for (const [path, method] of [["/api/buzzy/hive/needs", "POST"], ["/api/buzzy/hive/look", "POST"], ["/api/buzzy/approvals/hive_buy", "PUT"], ["/api/buzzy/approvals/hive_buy", "POST"]] as const) {
+      assert.deepEqual(await send(path, method, JSON.stringify({ skill: "logos", answer: "dont_ask", limitHoney: 10_000 }), "text/plain", origin), [403, "bad_origin"], `${origin} ${path}`);
+    }
+  }
+  assert.equal((await ask("/api/buzzy/approvals/%00", { cookie: signedIn, method: "PUT", body: { answer: "general" }, origin: ORIGIN })).status, 404);
+  assert.equal(await waiting(), before);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

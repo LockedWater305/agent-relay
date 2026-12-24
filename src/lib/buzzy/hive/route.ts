@@ -102,7 +102,7 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
     const say = wordOf(body, "answer");
     if (say === "later") {
       const rows = await sql`UPDATE buzzy_hive_asks SET later_until = now() + interval '1 day' WHERE id = ${id} AND install_id = ${me.id} AND state = 'waiting' RETURNING id`;
-      if (!rows.length) throw refuse.answered();
+      if (!rows.length) throw (await sql`SELECT 1 FROM buzzy_hive_asks WHERE id = ${id} AND install_id = ${me.id}`).length ? refuse.answered() : refuse.notFound();
       return reply(200, { ok: true });
     }
     if (say !== "ok" && say !== "no") throw refuse.bad();
