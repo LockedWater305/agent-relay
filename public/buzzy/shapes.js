@@ -319,9 +319,16 @@
       overlay.style.left = r.left + 'px'; overlay.style.top = r.top + 'px';
       overlay.setAttribute('width', w); overlay.setAttribute('height', h);
       var points;
-      if (s.clipPath === 'none') points = [[pad,pad],[w-pad,pad],[w-pad,h-pad],[pad,h-pad]];
+      if (s.clipPath === 'none' || parseFloat(s.getPropertyValue('--bz-tip')) === 0) points = [[pad,pad],[w-pad,pad],[w-pad,h-pad],[pad,h-pad]];
       // The same regular geometry as the clip, inset by pad (square boxes match the percent polygon).
       else if (pctHex.test(s.clipPath) || (el.style.getPropertyValue('--bz-hex') !== '' && s.clipPath.indexOf('calc(') < 0)) points = hexPoints(w - 2*pad, h - 2*pad, pad, pad);
+      // A control folded into its neighbours (shapes.css): flat where it is first or last, a dent where the
+      // one before points in.
+      else if (el.parentElement && el.parentElement.classList.contains('bz-fold')) {
+        var t = parseFloat(s.getPropertyValue('--bz-fold-tip')) || 11, first = !el.previousElementSibling, last = !el.nextElementSibling;
+        points = (last ? [[pad,pad],[w-pad,pad],[w-pad,h-pad],[pad,h-pad]] : [[pad,pad],[w-t-pad/2,pad],[w-pad,h/2],[w-t-pad/2,h-pad],[pad,h-pad]]);
+        if (!first) points = points.map(function (p) { return p[0] === pad ? [pad + 3, p[1]] : p; }).concat([[t + pad, h/2]]);
+      }
       else {
         var tip = parseFloat(s.getPropertyValue('--bz-tip')) || 10;
         if (s.getPropertyValue('--bz-tip').trim().endsWith('em')) tip *= parseFloat(s.fontSize);

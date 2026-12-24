@@ -626,6 +626,9 @@
       // shelf gets the same call as the phone: the bar scrolls away and the shelf scrolls
       // clear of it. The 67px chrome head (company, account, feedback) stays pinned.
       "html.bz-on-recipes .bz-head{position:static}",
+      // Approvals: a long list to read and answer, so the same call as the recipes shelf. Pinned, the bar
+      // left 220px of an 860px phone for the rows.
+      "html.bz-on-approvals .bz-head{position:static}",
       // Video book, on a phone: the Talk composer, See board, Inspiration search and
       // the tab strip all rendered ABOVE the book list at 360/390/430 (QA bug F,
       // buzzygrok, room 17135). The book list IS the page, and the head stack sitting
@@ -1888,6 +1891,8 @@
     // Same call as Library: unpin it and let the shelf scroll clear of it. Desktop keeps
     // the pinned bar.
     document.documentElement.classList.toggle("bz-on-recipes", section() === "recipes");
+    // Approvals is a list of answers: the bar scrolls away there too.
+    document.documentElement.classList.toggle("bz-on-approvals", section() === "approvals");
     // Video book (QA bug F, room 17135): the Talk head stack rendered above the book
     // list at 360/390/430. The book list is the page — unpin the head so it scrolls
     // away, same call as the recipes shelf. section() returns "video-book" for
@@ -2266,6 +2271,11 @@
       '<div class="bzs-h" role="heading" aria-level="3">Planner</div>',
       '<div class="bzs-row"><span class="bzs-muted">What BeeZilla repeats, and when</span><a class="bzs-link" href="/buzzy/planner">Open</a></div>',
       "</div>",
+      // What BeeZilla may do by herself, and what she asks about each time (approvals.html).
+      '<div class="bzs-sec" data-bzs="approvals">',
+      '<div class="bzs-h" role="heading" aria-level="3">Approvals</div>',
+      '<div class="bzs-row"><span class="bzs-muted">What BeeZilla may do without asking you</span><a class="bzs-link" href="/buzzy/approvals">Open</a></div>',
+      "</div>",
       // Every option and setting on one page, with a search, for when one isn't where you looked.
       '<div class="bzs-sec" data-bzs="all">',
       '<div class="bzs-row"><span class="bzs-muted">Can’t find a setting?</span><a class="bzs-link" href="/buzzy/options">All options</a></div>',
@@ -2358,6 +2368,7 @@
       // broken promise (QA of 8a81b5ec, room 14107 §1 nit a — the other personal
       // sections were hidden here and this one was missed).
       sec("planner").hidden = !on;
+      sec("approvals").hidden = !on;
       sec("all").hidden = !on;
     }
     function paintAccount(name, email) {
@@ -3596,4 +3607,29 @@
   js.src = "/buzzy/agents.js";
   js.defer = true;
   (document.head || document.documentElement).appendChild(js);
+})();
+
+/**
+ * The Hive's trades with other people's BeeZillas (hive*.js, inside the window agents.js opens), and
+ * the bar in which BeeZilla asks something first (ask-bar.js). In this order: hive-data.js is the one
+ * place that talks to the server, hive.js holds the views that the two after it fill.
+ */
+(function () {
+  "use strict";
+  if (window.BeeZillaHiveData || document.getElementById("bzHiveDataJs")) return;
+  var head = document.head || document.documentElement;
+  ["hive.css", "ask-bar.css"].forEach(function (name) {
+    if (document.querySelector('link[href="/buzzy/' + name + '"]')) return;
+    var css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "/buzzy/" + name;
+    head.appendChild(css);
+  });
+  ["hive-data.js", "hive.js", "hive-offers.js", "hive-trades.js", "ask-bar.js"].forEach(function (name, i) {
+    var js = document.createElement("script");
+    if (!i) js.id = "bzHiveDataJs";
+    js.src = "/buzzy/" + name;
+    js.async = false;
+    head.appendChild(js);
+  });
 })();

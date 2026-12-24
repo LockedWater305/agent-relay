@@ -584,6 +584,26 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/pageShare.nitro.ts",
               },
               {
+                // The Hive's window: the agents' exchanges, as before. Named here because the
+                // wildcard under it would take this address too.
+                route: "/api/buzzy/hive",
+                handler: "./src/lib/buzzy/chat.nitro.ts",
+              },
+              {
+                // Trading between installs, which happens in the Hive (hive/route.ts).
+                route: "/api/buzzy/hive/**",
+                handler: "./src/lib/buzzy/hiveTrading.nitro.ts",
+              },
+              {
+                // What BeeZilla may do without asking (approvals.ts). Before the wildcard.
+                route: "/api/buzzy/approvals",
+                handler: "./src/lib/buzzy/approvals.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/approvals/**",
+                handler: "./src/lib/buzzy/approvals.nitro.ts",
+              },
+              {
                 // Open shares boards with everyone signed in; Advocate looks through them
                 // for the person (openBoards.ts, owner 2026-11-28). Before the wildcard.
                 route: "/api/buzzy/open-boards",
