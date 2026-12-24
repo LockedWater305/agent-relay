@@ -1310,7 +1310,7 @@ const model = http.createServer((req, res) => {
     for (const reason of ["draftGateOpen", "explicitDocument", "browserTurn", "paperWrite"]) {
       truthy(new RegExp("\\b" + reason + "\\b").test(surface), `${reason} opens the surface: ${surface.trim().slice(0, 160)}`);
     }
-    truthy(/explicitDocument: isExplicitDocumentRequest\(message\),/.test(sel), "explicitDocument still reads isExplicitDocumentRequest");
+    truthy(/explicitDocument: !facts\.noFile && isExplicitDocumentRequest\(message\),/.test(sel), "explicitDocument still reads isExplicitDocumentRequest");
     const loop = src.slice(src.indexOf("const loopTools = "), src.indexOf("const loopTools = ") + 200);
     truthy(/^const loopTools = \(wantsToolSurface \? \(offeredTools\(toolCtx\)/.test(loop), loop);
   });
