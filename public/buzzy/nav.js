@@ -1744,9 +1744,13 @@
   function loadCodeMonkey() {
     if (window.BeeZillaCodeMonkey) return;
     if (document.querySelector('script[src="/buzzy/code-monkey.js"]')) return;
-    var s = document.createElement("script");
-    s.src = "/buzzy/code-monkey.js";
-    document.head.appendChild(s);
+    // outside-media.js first: it says whether a picture on another website may load (Lockdown).
+    ["/buzzy/outside-media.js", "/buzzy/code-monkey.js"].forEach(function (src) {
+      var s = document.createElement("script");
+      s.async = false;
+      s.src = src;
+      document.head.appendChild(s);
+    });
   }
 
   // Full screen for the workspace pages (CR-51). The two canvas pages load this in
@@ -2521,8 +2525,14 @@
       var speaking = on && !!(st && st.speaking);
       live.hidden = !(on || armed);
       live.classList.toggle("paused", armed);
-      label.textContent = speaking ? "BeeZilla is talking" : on ? "Listening" : "Mic paused";
-      live.title = speaking
+      // Live voice hears you while BeeZilla talks; muted, it hears nobody.
+      var muted = on && st.live === "muted";
+      label.textContent = muted ? "Muted" : speaking ? "BeeZilla is talking" : on ? (st.live ? "Live" : "Listening") : "Mic paused";
+      live.title = muted
+        ? "Live voice is on and your microphone is muted. Stop ends it"
+        : speaking && st.live
+        ? "Talk over BeeZilla any time, or Interrupt. Stop ends live voice"
+        : speaking
         ? "Your mic is off while BeeZilla talks. Interrupt to speak now, or Stop to end"
         : on
           ? "BeeZilla can hear you on every page until you press Stop"
