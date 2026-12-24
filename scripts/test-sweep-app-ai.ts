@@ -36,8 +36,8 @@ process.env.BZ_EXTRACT_MODEL = "aside";
 process.env.BZ_SUMMARY_MODEL = "labels";
 if (STATE === "expired") Object.assign(process.env, { BZ_MANAGED_EXPIRED: "1", BZ_SEARCH_EXPIRED: "1", BZ_CHAT_KEY: "" });
 if (STATE === "none") delete process.env.BZ_CHAT_BASE_URL;
-if (STATE === "managed") Object.assign(process.env, { BZ_CHAT_KEY: "short-lived", BZ_MUSIC_VIA_GATEWAY: GATE, BZ_CHAT_MODEL: "answers" });
-if (STATE === "own") Object.assign(process.env, { BZ_CHAT_KEY: "their-key", BZ_ELEVEN_KEY: "sk_theirs", BZ_MUSIC_VIA_GATEWAY: GATE, BZ_CHAT_MODEL: "answers" });
+if (STATE === "managed") Object.assign(process.env, { BZ_CHAT_KEY: "short-lived", BZ_SEARCH_TOKEN: "short-lived", BZ_SEARCH_GATEWAY_URL: "http://127.0.0.1:48790/api/search", BZ_MUSIC_VIA_GATEWAY: GATE, BZ_CHAT_MODEL: "answers" });
+if (STATE === "own") Object.assign(process.env, { BZ_CHAT_KEY: "their-key", BZ_BRAVE_KEY: "theirs", BZ_SEARCH_TOKEN: "x", BZ_SEARCH_GATEWAY_URL: "http://127.0.0.1:48790/api/search", BZ_ELEVEN_KEY: "sk_theirs", BZ_MUSIC_VIA_GATEWAY: GATE, BZ_CHAT_MODEL: "answers" });
 if (STATE === "website") Object.assign(process.env, { BZ_CHAT_KEY: "house", BZ_CHAT_MODEL: "answers", BZ_MANAGED_EXPIRED: "1" });
 
 let asked: string[] = [];
@@ -87,7 +87,7 @@ try {
     return { status: r.status, json: (await r.json()) as Record<string, any> };
   };
   const talk = (message = "Hello there") => call("POST", "/api/buzzy/chat", { message, fresh: true });
-  const capability = async (id: string) => ((await call("GET", "/api/buzzy/capabilities")).json.capabilities as Array<{ id: string; ok: boolean; detail: string }>).find((c) => c.id === id);
+  const capability = async (id: string) => ((await call("GET", "/api/buzzy/capabilities")).json.capabilities as Array<{ id: string; ok: boolean; detail: string; provider?: string }>).find((c) => c.id === id);
 
   if (STATE === "expired" || STATE === "none") {
     const code = STATE === "expired" ? "managed_expired" : "no_ai";
@@ -138,6 +138,10 @@ try {
       const c = (await capability("image"))!;
       assert.ok(c.ok && /paid plans/.test(c.detail), c.detail);
     });
+    await ok("search is their account's", async () => {
+      const c = (await capability("search"))!;
+      assert.deepEqual([c.ok, c.provider], [true, "beezilla"]);
+    });
     await ok("music is offered, goes to the gateway, and the gateway's reason comes back", async () => {
       assert.equal((await call("GET", "/api/buzzy/music")).json.configured, true);
       assert.match((await capability("music"))!.detail, /paid plans/);
@@ -159,6 +163,9 @@ try {
       assert.equal(made.ok, true, made.error);
       assert.deepEqual(asked, ["https://api.elevenlabs.io/v1/music"]);
     });
+    await ok("their own search key wins over the account's", async () => {
+      assert.equal((await capability("search"))!.provider, "brave");
+    });
     await ok("the app shows no plan of its own", async () => {
       assert.deepEqual((await call("GET", "/api/buzzy/entitlement")).json, { ok: true, plan: null, onThisComputer: true });
     });
@@ -172,6 +179,7 @@ try {
       const { json } = await talk();
       assert.equal(json.ok, true, JSON.stringify(json));
       assert.equal(await capability("image"), undefined);
+      assert.ok(!("provider" in (await capability("search"))!));
       assert.ok(await capability("desktop_connect"));
     });
   }

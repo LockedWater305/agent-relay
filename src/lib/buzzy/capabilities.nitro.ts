@@ -16,7 +16,7 @@ import { TOOL_POLICIES } from "./toolRegistry";
 import { musicConfigured } from "./music";
 import { artConfigured } from "./art";
 import { managedHere, noLocalAi } from "./localAi";
-import { searchAvailable, searchNeedsReconnect } from "./search";
+import { searchAvailable, searchNeedsReconnect, searchProvider } from "./search";
 import { isLocalRuntime } from "./cloudSync";
 import { browserAvailable } from "./browser";
 import { threeDConfigured } from "./models3d";
@@ -129,6 +129,8 @@ export default defineEventHandler(async (event) => {
     {
       id: "search",
       label: "Live web search and page reading",
+      // Whose search it is, in the app: their own key, or their BeeZilla account.
+      ...(isLocalRuntime() ? { provider: searchProvider() } : {}),
       ok: searchAvailable(),
       detail: searchNeedsReconnect()
         ? "your BeeZilla sign-in on this computer has expired — open Settings and reconnect"
