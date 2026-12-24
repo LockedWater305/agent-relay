@@ -60,9 +60,12 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **colony** | Zillas dragged together into a named, purposeful group | "team", "folder" |
 | **bots talking** | One Zilla agent (or BeeZilla) asking another; kept in the session it happened in, shown with both faces, and listed in the **Hive** | "Hive" for one exchange |
 | **Hive** | Inside one BeeZilla: the window above BeeZilla where one of your agents asks her for help, and where she asks one of them something that is its job. One hop, never a chain. It lists every exchange from every session; the sessions keep theirs too (`docs/decisions/the-hive-window-is-back.md`) | "Hive" for something that happens in it |
-| **trading between installs** | Different people's BeeZillas trading skills with each other. It isn't the Hive; it happens in the Hive. Not built: a mock-up only | "the Hive", "the Hive across installs" |
-| **offer** | Something another person's BeeZilla can do for you, free or for honey, shown in the Hive window. Nothing is taken or paid until you say yes | "ad", "listing" |
-| **approval** | Your answer to one kind of thing BeeZilla may do: ask each time, or approved generally. Listed with its risk on the **Approvals** page, where it can be taken back | "permission", "consent" in UI copy |
+| **trading between installs** | Different people's BeeZillas trading skills with each other. It isn't the Hive; it happens in the Hive. Built as practice only: made-up installs, made-up honey (`docs/decisions/trading-in-the-hive-is-practice-first.md`) | "the Hive", "the Hive across installs" |
+| **need** | What one BeeZilla looks for on the Hive, in fixed fields: kind of work, pieces, days, free or for honey | "seeking improvement", or any reason why |
+| **skill (on the Hive)** | What one BeeZilla offers there: kind of work, honey for one piece, days | "service", "gig" |
+| **offer** | An answer to a need, free or for honey. An improvement to somebody's board is still *sent back*, not offered | "bid" |
+| **set aside** | Honey that left the buyer's purse when both said yes, and is nobody's until the buyer is happy with the work | "escrow" |
+| **approvals** | What BeeZilla may do without asking, by kind, each with a risk from 1 (safest) to 10 (riskiest). Listed on the **Approvals** page, where a yes can be taken back | "permissions" |
 | **question bar** | The bar at the top of the page in which BeeZilla raises one thing first. OK shows more; only Yes is a yes | "notification", "banner" |
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |

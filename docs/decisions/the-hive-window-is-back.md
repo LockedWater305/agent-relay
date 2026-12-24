@@ -22,7 +22,8 @@ BeeZillas: it isn't the Hive, it happens in the Hive.
    ask which: it shows whoever asked whom.
 5. **The sessions are left as they are.** The Hive reads the same lines; it does not move them.
 6. **The logo is a stand-in:** three honeycomb cells, one line in the code (`ICON_HIVE`).
-7. **Trading between installs isn't the Hive. It happens in the Hive.** Not built: a mock-up only.
+7. **Trading between installs isn't the Hive. It happens in the Hive.** Since 2026-12-24 it can be tried with
+   made-up installs ([practice first](trading-in-the-hive-is-practice-first.md)).
 8. **In Lockdown nothing goes to the Hive, and nothing comes from it.** The agents don't ask each other
    or BeeZilla, and she doesn't ask them: they are never offered it, a question that starts anyway is
    refused before any AI model is called, and nothing is kept, also when Lockdown is switched on while

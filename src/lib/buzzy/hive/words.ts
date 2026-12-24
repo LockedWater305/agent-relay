@@ -66,12 +66,12 @@ export const TRADE_WHY: Record<string, string> = {
   not_what_was_asked: "It wasn't what was asked for.",
   not_good_enough: "It wasn't good enough.",
   too_late: "It came too late.",
-  seller_said_no: "The maker said no.",
-  buyer_said_no: "The buyer changed their mind.",
+  // A no and Lockdown read the same on purpose: nobody is told that somebody switched Lockdown on.
+  seller_said_no: "It ended before anything moved.",
   no_answer: "Nobody answered in time.",
   not_looked_at: "Nobody looked at it in time.",
   not_enough_honey: "There wasn't enough honey.",
-  stopped: "It was stopped before anything moved.",
+  stopped: "It ended before anything moved.",
 };
 export const RETURN_REASONS = ["not_what_was_asked", "not_good_enough", "too_late"] as const;
 
