@@ -1312,7 +1312,7 @@ export default defineEventHandler(async (event) => {
       const sqlStart = await getSql();
       if (body.privacy === "lockdown" || (await lockdownOn(sqlStart, user.id))) {
         setResponseStatus(event, 403);
-        return { ok: false, error: "Videos are off in Lockdown — nothing leaves BeeZilla.", code: "lockdown" };
+        return { ok: false, error: "Videos are off in Lockdown, because an outside video maker makes them.", code: "lockdown" };
       }
       if (!clipConfigured()) {
         setResponseStatus(event, 503);
@@ -1620,6 +1620,10 @@ export default defineEventHandler(async (event) => {
       } catch {
         setResponseStatus(event, 400);
         return { ok: false, error: "Send JSON: { prompt }.", code: "bad_json" };
+      }
+      if (await lockdownNow(await getSql(), user.id)) {
+        setResponseStatus(event, 403);
+        return { ok: false, error: `3D models are off in Lockdown, so nothing was sent to the 3D maker. ${LOCKDOWN_WHERE}`, code: LOCKDOWN_CODE };
       }
       const r = await createModelTask(String(body.prompt || ""), user.id);
       if (!r.ok) {
@@ -3772,7 +3776,7 @@ export default defineEventHandler(async (event) => {
         key: "localOnly",
         label: "Private — stay on this machine",
         kind: "toggle",
-        hint: "only models that run here; nothing leaves your computer",
+        hint: "only AI models on this computer answer you; other parts, like looking on the web, can still go out",
       },
       {
         key: "provider",
@@ -4657,6 +4661,8 @@ export default defineEventHandler(async (event) => {
       const cascade: Record<string, number> = {};
       cascade.messages = (await sql`DELETE FROM buzzy_chat_messages WHERE user_id = ${user.id} AND job_id = ${id} RETURNING 1`).length;
       cascade.memory = (await sql`DELETE FROM buzzy_user_memory WHERE user_id = ${user.id} AND job_id = ${id} RETURNING 1`).length;
+      // What was asked of its music, in their own words (studio.ts).
+      cascade.music_changes = (await sql`DELETE FROM buzzy_music_edits WHERE user_id = ${user.id} AND job_id = ${id} RETURNING 1`).length;
       cascade.document_versions = (await sql`DELETE FROM buzzy_document_versions WHERE doc_id = ${docId} RETURNING 1`).length;
       cascade.documents = (await sql`DELETE FROM buzzy_documents WHERE id = ${docId} AND user_id = ${user.id} RETURNING 1`).length;
       return {
@@ -5666,7 +5672,7 @@ export default defineEventHandler(async (event) => {
     const modes = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
     if (modes[0]?.mode === "lockdown") {
       setResponseStatus(event, 403);
-      return { code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch privacy modes in Settings if you want to share this document." };
+      return { code: "privacy_lockdown", error: "Lockdown is on, so documents are not shared. Switch privacy modes in Settings if you want to share this one." };
     }
     // Retry idempotent (QA-16): an active link for the same doc+version is
     // returned, never duplicated.

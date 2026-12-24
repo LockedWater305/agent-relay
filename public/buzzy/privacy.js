@@ -120,7 +120,8 @@
 
   var confirmSaid = ""; // the server's own sentence once it has told us; else the page's copy
   var CONFIRM_FALLBACK = "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
-    "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
+    "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once. " +
+    "Open isn't meant for a business, client work or anything private.";
   // The desktop app has no one to share with: the server says so (openAvailable: false) and
   // refuses Open there; the question then says why instead of offering a Yes.
   var openSays = "";

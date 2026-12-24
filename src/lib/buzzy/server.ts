@@ -1436,7 +1436,10 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   }
   const bookOwnsTurn = Boolean(bookTurn);
   const wantsVideo = Boolean(videoRequest);
-  const lockdown = req.privacy === "lockdown";
+  let lockdown = req.privacy === "lockdown";
+  // A turn can take a minute, and Lockdown may come on meanwhile. Asked again right before each
+  // thing that reaches out; what has started finishes, and once on it stays on for this turn.
+  const lockdownNowOn = async (): Promise<boolean> => (lockdown = lockdown || (await lockdownNow(sql, userId)));
   // Code Monkey: a turn that asks for software to be made or changed gets the
   // workshop tool (codeMonkey.ts). Lockdown withholds it with everything else
   // that reaches an outside provider. So does the turn that answers its budget
@@ -2094,6 +2097,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   };
   if (step.kind === "ask" && oneState) {
     req.onStage?.({ phase: "question", label: "Picking the next question", etaMs: 2500 });
+    await lockdownNowOn();
     const transcript = [...history, { role: "user", content: message }]
       .slice(-12)
       .map((h) => `${h.role === "user" ? "Them" : "BeeZilla"}: ${String(h.content).slice(0, 400)}`)
@@ -2966,6 +2970,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // asked for a file, not a conversation about files. The quota check inside
   // gatedMusic is what decides whether this account may spend, not the UI tab.
   // A command for the page ("add a step called draw the poster") makes nothing itself.
+  await lockdownNowOn();
   if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && !bookOwnsTurn && musicConfigured()) {
     const brief = message.slice(0, 2000);
     // Every way a length is said: "3 minutes", "3-minute" (hyphenated — missed
@@ -3050,11 +3055,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // so; the page polls GET /api/buzzy/video/<id> until the files are stored. The
   // rule from the kit brief is absolute: a video request always starts the job.
   // The model is never asked whether to make it, and is told what to say.
+  await lockdownNowOn();
   if (lockdown) {
     if (wantsVideo) {
       videoRefusal = { code: "lockdown", error: "Videos are off in Lockdown" };
       messages[0]!.content +=
-        "\n\nThe owner asked for a video, but they chose Lockdown, so nothing leaves BeeZilla. " +
+        "\n\nThe owner asked for a video, but they chose Lockdown, so the video maker is off. " +
         "Say it is off in Lockdown and that the privacy mode in Settings switches it back. " +
         "Do not describe the video.";
     }
@@ -3276,7 +3282,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       animationRun = await runAnimations(sql, userId, pick.ids.map((id) => ({ id, title: titleOf(id) })), {
         message: continuingAsk && lastAnimationAsk ? lastAnimationAsk : message,
         sessionId: turnSessionId ?? null,
-        canLook: !lookBlocked && animatorConfigured(),
+        canLook: !lookBlocked && !lockdown && animatorConfigured(),
         stageWanted: animationStageWanted,
         board: boardPictures,
         holderAlone: pick.why !== "all on the board" && pick.why !== "the rest",
@@ -3329,6 +3335,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
+  await lockdownNowOn();
   if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
     const artStarted = Date.now();
     let prompt = message.slice(0, 1000);
@@ -3438,6 +3445,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // turn starts the task and hands its id back, and the page polls
   // GET /api/buzzy/model3d/:id until the file is stored.
   // Lockdown: say so instead of calling out. The model is told once, below.
+  await lockdownNowOn();
   if (lockdown) {
     if (wants3d) threeDRefusal = { code: "lockdown", error: "3D models are off in Lockdown" };
     messages[0]!.content +=
@@ -3509,7 +3517,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
         req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "failed", detail: planned.error });
         messages[0]!.content += `\n\nNo 3D model was started: ${planned.error}. Say exactly that in one sentence and suggest a JPG or PNG under 20 MB. Do not claim any model exists.`;
       }
-      const { plan, from } = "error" in planned ? { plan: null, from: null } : planned;
+      const made = "error" in planned ? null : planned;
+      const from = made?.from ?? null;
+      // Planning can take the chat model a while: nothing goes to the 3D maker if Lockdown came on meanwhile.
+      const plan = made && !(await lockdownNowOn()) ? made.plan : null;
+      if (made && !plan) {
+        threeDRefusal = { code: "lockdown", error: "3D models are off in Lockdown" };
+        req.onFlow?.({ kind: "skill", id: "skill:model3d", title: "3D maker", parent: "agent", state: "failed", detail: threeDRefusal.error });
+        messages[0]!.content += "\n\nNo 3D model was started: Lockdown came on, and the 3D maker is off in that mode. Say so in one sentence, and that the privacy mode in Settings switches it back.";
+      }
       const fromWords = from
         ? `their picture${from.label ? ` “${from.label}”` : ""}${from.ids.length > 1 ? ` and ${from.ids.length - 1} more view${from.ids.length > 2 ? "s" : ""} of it` : ""}`
         : "their words";
@@ -3753,7 +3769,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // A tool whose result IS the live web. A link in one of these results is a source
   // this turn actually had, exactly like the pre-pass block (QA of 61ff0e30, room 14074).
   const WEB_EVIDENCE_TOOLS = new Set(["web_search", "read_web_page", "fetch_website", "use_browser"]);
-  if (runWebPrepass) {
+  if (runWebPrepass && (await lockdownNowOn())) toolCtx.lockdown = true;
+  else if (runWebPrepass) {
     const webSpan = traceStep("Look it up on the web", "The question needs live facts, so BeeZilla searches before it answers");
     const webCtx = await buildVoiceWebContext(message, earlierAsks, {
       // The pre-pass asked two questions and the second one won (room 14141): case G
@@ -6297,13 +6314,13 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       const settled = reconcileHandoverDraft(renderedDocText, handoverOwnerText);
       if (settled.text !== renderedDocText) {
         renderedDocText = settled.text;
-        console.warn("[buzzy/handover] repaired the deliverable:", settled.settled.join(", "));
+        console.warn(`[buzzy/handover] repaired the deliverable in ${settled.settled.length} place(s)`); // not which: a kind such as "medical" says what it was about
       }
     } else {
       const settled = reconcileHandoverDraft(cleanReply, handoverOwnerText);
       if (settled.text !== cleanReply) {
         cleanReply = settled.text;
-        console.warn("[buzzy/handover] repaired the note:", settled.settled.join(", "));
+        console.warn(`[buzzy/handover] repaired the note in ${settled.settled.length} place(s)`);
       }
     }
   }
@@ -6389,11 +6406,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     const noteSettled = stripInventedCurrentDate(cleanReply, complaintOwnerText, complaintNow);
     if (docSettled && docSettled.text !== renderedDocText) {
       renderedDocText = docSettled.text;
-      console.warn("[buzzy/complaint] removed the invented current-date line(s):", docSettled.stripped.join(" | "));
+      console.warn(`[buzzy/complaint] removed ${docSettled.stripped.length} invented current-date line(s)`);
     }
     if (noteSettled.text !== cleanReply) {
       cleanReply = noteSettled.text;
-      console.warn("[buzzy/complaint] removed the invented current-date line(s) from the note:", noteSettled.stripped.join(" | "));
+      console.warn(`[buzzy/complaint] removed ${noteSettled.stripped.length} invented current-date line(s) from the note`);
     }
   }
   // ── CR-62 (#740): every date, figure and citation is checked against its source ──
@@ -6589,7 +6606,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       inJourney: dataSheetJob,
     });
     if (guarded.text !== cleanReply) {
-      console.warn("[buzzy/data-sheet] stripped unsourced figures:", guarded.stripped.join(", "));
+      console.warn(`[buzzy/data-sheet] stripped ${guarded.stripped.length} unsourced figure(s)`);
       cleanReply = guarded.text;
     }
   }
