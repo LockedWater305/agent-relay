@@ -180,6 +180,9 @@
 
   // ── A monthly limit: honey for buying, pieces for work ──────────────────
   function unit(it) {
+    if (it.id === "hive_swap") {
+      return { field: "limitCount", most: it.limit.count, used: it.limit.usedCount, start: 5, label: "The most swaps a month", bad: "Put in how many swaps a month, 1 or more.", say: " swaps a month." };
+    }
     if (it.id === "hive_work" || (it.limit.count != null && it.limit.honey == null)) {
       return { field: "limitCount", most: it.limit.count, used: it.limit.usedCount, start: 5, label: "The most pieces a month", bad: "Put in how many pieces a month, 1 or more.", say: " pieces a month." };
     }

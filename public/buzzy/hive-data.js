@@ -9,8 +9,9 @@
  *   need(fields) / skill(fields)          post what you need / what you're good at
  *   stop("needs" | "skills", id)          take it back
  *   answerOffer(id, answer, limitHoney)   "yes", "no" or "always" (yes, and this kind from now on)
+ *   askForLess(id, value)                 once for each offer: less honey, or fewer pieces in a swap
  *   answerAsk(id, answer, limitHoney)     the same, for anything waiting for a yes
- *   trade(id, "deliver" | "accept" | "return", body)
+ *   trade(id, "deliver" | "accept" | "return" | "stop", body)
  *   honeyLines()                          where the honey came from and went
  *   question() / answerQuestion(id, "ok" | "no" | "later")
  *   approvals() / setApproval(id, { answer, limitHoney, limitCount })
@@ -61,18 +62,24 @@
   function record(v) { return v && (v.delivered || v.rating) ? { delivered: text(v.delivered, 60), rating: text(v.rating, 60) } : null; }
   function fromNeed(n) {
     return { id: ref(n.id), who: text(n.who, 24), mine: !!n.mine, skill: text(n.skill, 80), skillName: text(n.skillName || n.skill, 80), words: text(n.words, 300),
-      amount: amount(n.amount), days: amount(n.days), pay: one(n.pay, ["either", "free", "honey"], "either"), maxHoney: amount(n.maxHoney), until: n.until || null,
+      amount: amount(n.amount), days: amount(n.days), pay: one(n.pay, ["either", "free", "honey", "swap"], "either"), swap: one(n.swap, ["only", "also"], null),
+      give: n.mine && n.give ? { name: text(n.give.skillName || n.give.skill, 80), on: n.give.on !== false } : null, maxHoney: amount(n.maxHoney), until: n.until || null,
       offers: amount(n.offers), state: one(n.state, ["asking", "open", "closed", "stopped", "ended"], "open") };
   }
   function fromSkill(k) {
     return { id: ref(k.id), skill: text(k.skill, 80), skillName: text(k.skillName || k.skill, 80), words: text(k.words, 300), honey: amount(k.honey) || 0, days: amount(k.days),
-      record: record(k.record), state: one(k.state, ["asking", "open", "stopped"], "open") };
+      record: record(k.record), swaps: k.swaps === true, state: one(k.state, ["asking", "open", "stopped"], "open") };
   }
-  // A price that can't be read is never shown as free: such an offer is left out (market below).
+  function choice(c) { return c && amount(c.value) && c.words ? { value: amount(c.value), words: text(c.words, 80) } : null; }
+  // A price that can't be read is never shown as free: such an offer is left out (market below). A swap
+  // has no honey in it and isn't free either, so one that doesn't say what it asks for is left out too.
   function fromOffer(o) {
-    var honey = amount(o.honey);
+    var honey = amount(o.honey), swaps = o.pay === "swap" || !!o.swap, c = o.counter;
+    var swap = o.swap && o.swap.title ? { name: text(o.swap.skillName || o.swap.skill, 80), title: text(o.swap.title, 120), days: amount(o.swap.days), worth: amount(o.swap.worth) } : null;
+    if (swaps && !swap && !o.mine) honey = null;
     return { id: ref(o.id), needId: ref(o.needId), who: text(o.who, 24), mine: !!o.mine, category: text(o.category, 60), skill: text(o.skill, 80), title: text(o.title, 120), does: text(o.does, 400),
-      honey: honey, free: honey === 0, split: split(o.split, honey), record: record(o.record), days: amount(o.days),
+      honey: honey, free: honey === 0 && !swaps, pay: swaps ? "swap" : honey === 0 ? "free" : "honey", swap: swap,
+      counter: c && !o.mine ? { choices: list(c.choices).map(choice).filter(Boolean), asked: choice(c.asked), state: one(c.state, ["asked", "yes", "no"], null) } : null, split: split(o.split, honey), record: record(o.record), days: amount(o.days),
       state: one(o.state, ["waiting", "yes", "no", "gone"], "waiting"), tradeId: ref(o.tradeId), auto: !!o.auto };
   }
   function fromIdea(i) {
@@ -80,13 +87,20 @@
   }
   function fromAsk(a) {
     return { id: ref(a.id), category: text(a.category, 60), name: text(a.name, 120), risk: risk(a.risk), line: text(a.line, 200), words: text(a.words, 600), honey: amount(a.honey) || 0,
-      canBeGeneral: !!a.canBeGeneral, needId: ref(a.needId), skillId: ref(a.skillId), offerId: ref(a.offerId), tradeId: ref(a.tradeId), at: a.at || null };
+      canBeGeneral: !!a.canBeGeneral, counter: !!a.counter, needId: ref(a.needId), skillId: ref(a.skillId), offerId: ref(a.offerId), tradeId: ref(a.tradeId), at: a.at || null };
+  }
+  function delivery(d) {
+    return d ? { title: text(d.title, 160), pieces: Array.isArray(d.pieces) ? list(d.pieces).map(function (p) { return text(p, 160); }) : amount(d.pieces), note: text(d.note, 600) } : null;
+  }
+  // One part of a swap: the one you make or the one you get. A state that can't be read is the earliest one.
+  function part(p) {
+    return { title: text(p && p.title, 160), days: amount(p && p.days), state: one(p && p.state, ["making", "in", "good"], "making"), stars: amount(p && p.stars), record: record(p && p.record), delivery: delivery(p && p.delivery) };
   }
   function fromTrade(t) {
     var honey = amount(t.honey) || 0;
     return { id: ref(t.id), selling: t.side === "selling", who: text(t.who, 24), skill: text(t.skill, 80), title: text(t.title, 160), honey: honey, split: split(t.split, honey),
       state: one(t.state, ["agreeing", "making", "delivered", "done", "returned", "called_off"], "agreeing"), paused: !!t.paused, turn: one(t.turn, ["you", "them"], null), days: amount(t.days),
-      delivery: t.delivery ? { title: text(t.delivery.title, 160), pieces: Array.isArray(t.delivery.pieces) ? list(t.delivery.pieces).map(function (p) { return text(p, 160); }) : amount(t.delivery.pieces), note: text(t.delivery.note, 600) } : null,
+      swap: t.swap ? { make: part(t.swap.make), get: part(t.swap.get) } : null, canStop: !!t.canStop, delivery: delivery(t.delivery),
       why: text(t.why, 300), stars: amount(t.stars) };
   }
   function fromNote(n) { return { id: ref(n.id), at: n.at || null, line: text(n.line, 300) }; }
@@ -166,8 +180,9 @@
     skill: function (f) { return write("skills", f); },
     stop: function (kind, which) { return write((kind === "skills" ? "skills/" : "needs/") + id(which) + "/stop"); },
     answerOffer: function (which, what, limitHoney) { return write("offers/" + id(which) + "/answer", answerBody(what, limitHoney), what === "always"); },
+    askForLess: function (which, value) { return write("offers/" + id(which) + "/answer", { answer: "less", to: value }); },
     answerAsk: function (which, what, limitHoney) { return write("asks/" + id(which), answerBody(what, limitHoney), what === "always"); },
-    trade: function (which, step, body) { return write("trades/" + id(which) + "/" + one(step, ["deliver", "accept", "return"], "accept"), body); },
+    trade: function (which, step, body) { return write("trades/" + id(which) + "/" + one(step, ["deliver", "accept", "return", "stop"], "accept"), body); },
     approvals: approvals, setApproval: setApproval, question: question, answerQuestion: answerQuestion,
     locked: locked, LOCKED: LOCKED, safestIsOne: SAFEST_IS_ONE,
   };

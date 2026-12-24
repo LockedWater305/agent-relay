@@ -49,11 +49,11 @@ async function main(browser, check, width) {
   check(at("nothing past the edge, round, unnamed or too small"), clean(await audit(page, "#apMain")), await audit(page, "#apMain"));
   await shot(page, `approvals-${width}-first`);
 
-  check(at("the rest is behind a button that says how many"), (await text(page, "#apMoreRows")) === "Show 2 more", await text(page, "#apMoreRows"));
+  check(at("the rest is behind a button that says how many"), (await text(page, "#apMoreRows")) === "Show 3 more", await text(page, "#apMoreRows"));
   await page.locator("#apMoreRows").click();
   const bar = await page.evaluate(() => { const top = scrollY; scrollTo(0, document.body.scrollHeight); const h = document.querySelector(".bz-head"), r = h && h.getBoundingClientRect(), left = innerHeight - Math.max(0, r ? r.bottom : 0); scrollTo(0, top); return { left, high: innerHeight }; });
   check(at("scrolled down, the website's bar is out of the way of the list"), bar.left >= bar.high * 0.6, bar);
-  check(at("Show 2 more shows them"), await page.evaluate(() => document.querySelectorAll("#apList > li").length === 8 && document.querySelector("#apMoreRows").getAttribute("aria-expanded") === "true"));
+  check(at("Show 3 more shows them"), await page.evaluate(() => document.querySelectorAll("#apList > li").length === 9 && document.querySelector("#apMoreRows").getAttribute("aria-expanded") === "true"));
   check(at("the kinds that aren't here yet are folded, with a count"), (await text(page, "#apLaterBtn")) === "Not here yet (8)" && (await page.evaluate(() => document.querySelector("#apLater").hidden)), await text(page, "#apLaterBtn"));
   await page.locator("#apLaterBtn").click();
   const later = await page.evaluate(() => ({ rows: document.querySelectorAll("#apLater > li").length, marked: [...document.querySelectorAll("#apLater > li")].every((l) => l.textContent.includes("Not here yet")), controls: document.querySelectorAll('#apLater button, #apLater input, #apLater [role="radio"]').length }));
@@ -103,6 +103,11 @@ async function main(browser, check, width) {
   await page.locator('[data-key="hive_work:most"]').fill("4");
   await press(page, "hive_work:yes");
   check(at("work for others takes a number of pieces"), (await until(() => puts(hive).length === n + 1)) && JSON.stringify(puts(hive).at(-1).body) === JSON.stringify({ answer: "general", limitCount: 4 }), puts(hive).at(-1));
+  await press(page, "hive_swap:general");
+  check(at("swaps take a number of swaps, never an amount of honey"), (await row(page, "hive_swap")).words.includes("The most swaps a month"), await row(page, "hive_swap"));
+  await page.locator('[data-key="hive_swap:most"]').fill("2");
+  await press(page, "hive_swap:yes");
+  check(at("and it is saved"), (await until(() => puts(hive).length === n + 2)) && JSON.stringify(puts(hive).at(-1)) === JSON.stringify({ method: "PUT", path: API + "/hive_swap", body: { answer: "general", limitCount: 2 } }), puts(hive).at(-1));
 
   // The two further answers.
   check(at("only the two simple answers show at first"), (await row(page, "hive_seek")).radios.join() === "Ask each time,Approve generally", await row(page, "hive_seek"));

@@ -117,6 +117,30 @@ await step("the other way round: a skill is offered, somebody says yes, and the 
   assert.equal((await D.stop("skills", r.skill.id)).skill.state, "stopped");
 });
 
+await step("work for work: the page's own calls take a swap from the form to its end", async () => {
+  const s = await D.skill({ skill: "icons", honey: 20, days: 5, swaps: true });
+  await D.answerAsk((await D.market()).asks.find((a: any) => a.skillId === s.skill.id).id, "yes");
+  const n = await D.need({ skill: "slides", amount: 2, days: 7, pay: "swap", give: "icons" });
+  assert.deepEqual([n.ok, n.need.pay, n.need.give.name], [true, "swap", "icons"], n.error);
+  await D.answerAsk((await D.market()).asks.find((a: any) => a.needId === n.need.id).id, "yes");
+  const o = await until("a swap", (m) => m.offers.find((f: any) => f.needId === n.need.id && f.counter.choices.length));
+  assert.ok(!o.free && o.pay === "swap" && /icons?$/.test(o.swap.title) && o.swap.worth > 0);
+  // A made-up maker answers at once here. Either way there is one deal in the end, at one amount.
+  const less = o.counter.choices[0];
+  assert.equal((await D.askForLess(o.id, less.value)).offer.counter.asked.words, less.words);
+  const m = await until("their answer", (x) => ["yes", "no"].includes(x.offers.find((f: any) => f.id === o.id).counter.state) && x);
+  const said = m.offers.find((f: any) => f.id === o.id), t = said.counter.state === "yes" ? m.trades.find((x: any) => x.swap && x.swap.make.title === less.words) : (await D.answerOffer(o.id, "yes")).trade;
+  assert.equal(t.swap.make.title, said.counter.state === "yes" ? less.words : o.swap.title);
+  await until("both agreed", (x) => x.trades.find((k: any) => k.id === t.id && k.state === "making" && k.canStop));
+  const honey = (await D.market()).honey;
+  assert.equal((await D.trade(t.id, "deliver", {})).ok, true);
+  const look = await until("both parts", (x) => x.trades.find((k: any) => k.id === t.id && k.state === "delivered"));
+  assert.ok(look.swap.get.delivery.pieces === 2 && look.turn === "you");
+  assert.equal((await D.trade(t.id, "accept", { stars: 5 })).ok, true);
+  await until("the end", (x) => x.trades.find((k: any) => k.id === t.id && k.state === "done"));
+  assert.equal((await D.market()).honey, honey);
+});
+
 await step("every kind is listed with its risk, safest first, and an approval can be taken back", async () => {
   const items = (await D.approvals()).items;
   assert.equal(items.length, 17);
