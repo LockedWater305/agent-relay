@@ -1275,6 +1275,18 @@
       display: block; color: #858585; font-size: 0.75rem; margin-top: 0.1rem;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 1.5rem;
     }
+    /* No mouse to hover with: they show. */
+    @media (hover: none) {
+      .rw-tools { opacity: 1; }
+      .rw-tools button { min-height: 36px; }
+      .rw-item .rw-title, .rw-item .rw-sub { padding-right: 6.4rem; }
+    }
+    /* A phone has the mode's sign and the gear at the right (mode-setting.css): Rename and Delete end before
+       them, so they can be pressed at both ends of a short list too. */
+    @media (max-width: 640px) {
+      .rw-tools { right: var(--bz-dock-w, 60px); }
+      .rw-item .rw-title, .rw-item .rw-sub { padding-right: calc(var(--bz-dock-w, 60px) + 6.4rem); }
+    }
     .rw-item.needs-input { border-left: 3px solid var(--bz-accent); }
     .rw-item.needs-input .rw-title { color: var(--bzag-text, var(--bz-accent)); }
     .rw-head-row .rw-search { margin: 0; flex: 0 1 290px; }
