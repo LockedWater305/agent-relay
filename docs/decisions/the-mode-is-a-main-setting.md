@@ -20,7 +20,8 @@ for choices that hold everywhere, and the answer has to stay in view wherever th
 
 **What this changes in** [The modes do what they say](the-modes-do-what-they-say.md): only the place. "The
 slider" there is now the row in Settings; the small pill that kept the mode in view is replaced by the sign.
-The words, what each mode does, the default, and the yes that Open needs are unchanged.
+The words, what each mode does, the default, and the yes that Open needs are unchanged. Lockdown that did
+not reach the account still says so, now under the row, and BeeZilla goes on trying, on the next pages too.
 
 **Two small things that got more honest on the way:** the page no longer says "saved in this browser only"
 when two quick choices failed and the account is still on Open (it says the boards are still shared), and a

@@ -10,7 +10,7 @@ This records technical choices made while building `/buzzy/setup`. It sets no pr
    `src/lib/buzzy/setupSteps.ts`. The page and anything that reads it aloud get them from there. A test
    refuses a promise ("always", "will save") and an unmarked plan: what isn't there yet is shown with
    the words "Being built".
-2. **The mode has one writer.** Setup chooses a mode through `setMode()`, like the Talk bar, and its own
+2. **The mode has one writer.** Setup chooses a mode through `setMode()`, like Settings, and its own
    table does not hold a mode. Open asks its question there too.
 3. **Nothing is preselected.** Advocate is marked Recommended and is not ticked. No amount of background
    help is recommended. Going on without choosing is allowed and is said in words.

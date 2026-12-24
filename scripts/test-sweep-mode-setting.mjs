@@ -28,7 +28,8 @@ check("Lockdown, Advocate, Open, in that order, as one group of choices", [...se
 check("the arrow keys walk in the order they stand", new RegExp(`var ORDER = \\["${ORDER.join('", "')}"\\];`).test(privacy));
 check("Talk has no mode control: no button, no choices, no question", !/privacyBtn|privacyPop|privacyChip|privacyConfirm|class="[^"]*privacy|data-mode="(advocate|lockdown|open)"/.test(talk));
 check("nothing styles or looks for the old pop-up and pill", readdirSync(at("public/buzzy")).filter((f) => /\.(css|js|html)$/.test(f)).every((f) => !/privacy-pop|privacyPop|privacy-chip|privacyChip|privacyMin|talk-privacy|pp-slider/.test(read("public/buzzy/" + f))));
-check("the paper clip stays on the Talk bar", /<span class="talk-extras">[\s\S]{0,900}<button type="button" id="paperToggle"/.test(talk));
+const extras = talk.slice(talk.indexOf('<span class="talk-extras">'), talk.indexOf('<p class="talk-drop-hint"'));
+check("Live voice and the paper clip stay on the Talk bar, and nothing else is beside them", [...extras.matchAll(/<button[^>]* id="(\w+)"/g)].map((m) => m[1]).join() === "liveBtn,paperToggle", extras.slice(0, 80));
 check("the links under it: what each mode does, setting up, background help", ["/buzzy/setup#mode", "/buzzy/setup", "/buzzy/setup#background"].every((h) => setting.includes(`href="${h}"`)));
 check("a phone's sign is an icon with its word in its label", /classList\.toggle\("bz-hex-icon"/.test(setting) && /#privacyBtn\.bz-hex-icon \.pv-label \{ display: none; \}/.test(css) && /setAttribute\("aria-label", "Mode: " \+ m\.label/.test(setting));
 
@@ -53,7 +54,7 @@ const walk = (dir) => readdirSync(at(dir), { withFileTypes: true }).flatMap((e) 
 const wrong = [];
 for (const f of [...walk("src/lib/buzzy"), ...walk("public/buzzy")].filter((f) => /\.(ts|tsx|js|html|css|json)$/.test(f))) {
   read(f).split("\n").forEach((line, i) => {
-    if (/(privacy|lockdown|advocate|\bmodes?\b)[^.;"]{0,60}\bon the Talk bar\b|Talk bar's privacy|Talk bar → Privacy/i.test(line)) wrong.push(`${f}:${i + 1}`);
+    if (/(privacy|lockdown|advocate|\bmodes?\b)[^.;"]{0,60}\bon the (?:website's )?Talk bar\b|website's Talk bar|Talk bar's privacy|privacy (?:button|slider|pop-up)|Talk bar → Privacy/i.test(line)) wrong.push(`${f}:${i + 1}`);
   });
 }
 check('no sentence says the mode is "on the Talk bar"', wrong.length === 0, wrong.join(", "));
@@ -102,12 +103,11 @@ async function page({ account = { mode: "advocate", saved: false }, stored = nul
   const gear = dock.appendChild(new El(doc, "button", { id: "bzGear" }));
   const panel = dock.appendChild(new El(doc, "div", { id: "bzSettings", hidden: "" }));
   panel.appendChild(new El(doc, "div", { "data-bzs": "mode", hidden: "" }));
-  const store = new Map(stored ? [["bz.privacy", stored]] : []), puts = [], events = [], listeners = {}, timers = [];
+  const store = new Map(stored ? [["bz.privacy", stored]] : []), puts = [], events = [], listeners = {};
   class Ev { constructor(type, init = {}) { this.type = type; this.detail = init.detail; this.defaultPrevented = false; } preventDefault() { this.defaultPrevented = true; } }
   const win = {
-    document: doc, CustomEvent: Ev, Event: Ev, Promise, JSON, String, Array,
+    document: doc, CustomEvent: Ev, Event: Ev, Promise, JSON, String, Array, setTimeout() {}, // trying again is test-privacy-words.mjs's
     localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) },
-    setTimeout: (fn) => { timers.push(fn); return timers.length; },
     addEventListener: (t, f) => (listeners[t] ||= []).push(f),
     dispatchEvent: (e) => { events.push(e.type); (listeners[e.type] || []).forEach((f) => f(e)); return !e.defaultPrevented; },
     fetch: async (_url, init) => {
@@ -131,7 +131,6 @@ async function page({ account = { mode: "advocate", saved: false }, stored = nul
   await tick();
   const radio = (m) => dock.querySelector(`[role="radio"][data-mode="${m}"]`);
   return {
-    later: async () => { for (const fn of timers.splice(0)) fn(); await tick(); },
     win, doc, dock, panel, puts, events, store, ctx, radio, id: byId,
     on: () => ORDER.filter((m) => radio(m).attrs["aria-checked"] === "true").join(),
     mode: () => win.bzPrivacy(), focus: () => doc.activeElement && (doc.activeElement.id || doc.activeElement.attrs["data-mode"]),
@@ -178,14 +177,8 @@ if (setting) {
   check("a Lockdown the account did not get holds in this browser, and says so", p.mode() === "lockdown" && p.on() === "lockdown" && /this browser only/.test(p.id("privacySaid").textContent));
   p.win.BeeZillaSettings.close(); p.win.BeeZillaSettings.open();
   check("…and still says so when Settings is opened again", /this browser only/.test(p.id("privacySaid").textContent));
-  await p.later();
-  check("…and it is sent again, and still says so while that fails", p.puts.length === 2 && p.puts[1].mode === "lockdown" && /this browser only/.test(p.id("privacySaid").textContent), p.puts);
   await p.press(p.radio("open")); await p.press(p.id("privacyYes"));
   check("a Yes that did not save shares nothing and says where you still are", p.mode() === "lockdown" && !p.id("privacyConfirm").hidden && /nothing is shared and you are still on Lockdown/.test(p.id("privacyConfirmErr").textContent) && !p.id("privacyConfirmErr").hidden && !p.id("privacyYes").disabled);
-
-  p = await page({ put: (_b, n) => (n === 1 ? null : { status: 200, body: { ok: true } }) });
-  await p.press(p.id("privacyBtn")); await p.press(p.radio("lockdown")); await p.later();
-  check("once the account has it, the words go", p.puts.length === 2 && p.mode() === "lockdown" && p.id("privacySaid").textContent === "", p.id("privacySaid").textContent);
 
   p = await page({ account: { mode: "advocate", saved: false, openAvailable: false, openSays: "Open needs the website." } });
   await p.press(p.id("privacyBtn")); await p.press(p.radio("open"));

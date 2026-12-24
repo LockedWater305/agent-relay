@@ -480,15 +480,20 @@
     form.appendChild(field("Provider", sel, { name: "provider" }));
     form.appendChild(custom);
     form.appendChild(google);
-    form.appendChild(field("API key", key, { name: "apiKey", type: "password", autocomplete: "off", spellcheck: "false", placeholder: "Paste your key" }));
-    form.appendChild(field("Model (optional)", model, { name: "model", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "The model name your provider uses" }));
+    var secret = field("API key", key, { name: "apiKey", type: "password", autocomplete: "off", spellcheck: "false", placeholder: "Paste your key" });
+    form.appendChild(secret);
+    var which = field("Model (optional)", model, { name: "model", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "The model name your provider uses" });
+    form.appendChild(which);
     var acts = el("div", "su-acts"), save = el("button", "su-btn su-main", "Test and save"), forget = button("Remove my key", "", remove), skip = button("Skip for now", "su-quiet", next);
     save.type = "submit";
     acts.appendChild(save); acts.appendChild(forget); acts.appendChild(skip);
     form.appendChild(msg);
     form.appendChild(acts);
 
-    function isCustom() { return sel.value === "custom"; }
+    // Where no key can be kept (setup.ts keysOff), none is asked for: only what is so, and the way on.
+    if (data.keysOff) [sel.parentNode, secret, which, save].forEach(function (n) { n.hidden = true; });
+
+    function isCustom() { return !data.keysOff && sel.value === "custom"; }
     function look() {
       custom.hidden = !isCustom();
       var words = isCustom() && isGoogle(address.value.trim()) ? GOOGLE : "";
@@ -499,6 +504,7 @@
       var saved = !!(k && k.saved);
       now.textContent = saved
         ? "In use: your key ending " + k.hint + (k.model ? ", model " + k.model : "") + "."
+        : data.keysOff ? data.keysOff
         : data.facts.local ? "No key of yours is saved yet." : "No key of yours is saved. BeeZilla's AI answers you until you add one.";
       forget.hidden = !saved;
       skip.hidden = saved;
@@ -511,6 +517,7 @@
     }
     // What the step says depends on whether a key is saved: ask again, and change the words only.
     function refresh() {
+      window.dispatchEvent(new CustomEvent("bz:ai-key")); // what Lockdown does to voice may change (privacy.js)
       return call("GET", API).then(function (r) {
         if (!r.ok) return;
         data.facts = r.body.facts; data.steps = r.body.steps; data.modes = r.body.modes;
@@ -535,6 +542,7 @@
     });
     form.addEventListener("submit", function (e) {
       e.preventDefault();
+      if (data.keysOff) return;
       if (!key.value.trim()) { msg.textContent = "Paste your API key first."; key.focus(); return; }
       if (isCustom() && !address.value.trim()) { msg.textContent = "Type your provider's address first."; address.focus(); return; }
       msg.textContent = "Checking the key with your provider…";

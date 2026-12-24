@@ -97,12 +97,6 @@
     var text = el("privacyConfirmText"), err = el("privacyConfirmErr"), yesBtn = el("privacyYes"), noBtn = el("privacyNo");
     var radios = Array.prototype.slice.call(section.querySelectorAll('[role="radio"]'));
 
-    // Lockdown that has not reached the account yet says so until it has.
-    var NOT_SAVED = "Lockdown is on in this browser only so far: it has not reached your account yet. BeeZilla keeps trying.";
-    function sayUnsaved() {
-      if (M.unsaved()) { if (said.textContent !== NOT_SAVED) said.textContent = NOT_SAVED; }
-      else if (said.textContent === NOT_SAVED) said.textContent = "";
-    }
     function paint() {
       var mode = M.get(), m = M.words(mode);
       sign.innerHTML = '<span class="pv-icons">' + iconsFor(mode) + '</span><span class="pv-label">' + m.label + "</span>";
@@ -163,7 +157,7 @@
       if (mode === "open") { ask(); return; } // Open always asks first
       question.hidden = true;
       M.pick(mode).then(function (res) {
-        if (res.stale || res.ok || res.trying) return; // trying: sayUnsaved() has said it
+        if (res.stale || res.ok || res.trying) return; // still trying: privacy.js says so and takes it back
         if (res.confirmNeeded) { ask(); return; }
         said.textContent = res.stillOpen
           ? "That did not save, so your boards are still shared. Please try again."
@@ -206,11 +200,12 @@
       notNow();
     });
     // What went wrong stays until the mode changes again: Settings may have been closed before it was read.
-    window.addEventListener("bz:privacy", function () { said.textContent = ""; sayUnsaved(); paint(); });
-    window.addEventListener("bz:privacy-saved", sayUnsaved);
+    window.addEventListener("bz:privacy", function () { said.textContent = M.unsaved(); paint(); });
+    // Lockdown that has not reached the account, on this page or one before it; "" once it has.
+    window.addEventListener("bz:mode-unsaved", function () { said.textContent = M.unsaved(); });
 
     window.BeeZillaModeSetting = { open: show };
-    sayUnsaved();
+    said.textContent = M.unsaved();
     paint();
     // The dock is wider now: what steps aside for it (the board's zoom bar) looks again.
     try { window.dispatchEvent(new Event("resize")); } catch (_) { /* old browsers */ }

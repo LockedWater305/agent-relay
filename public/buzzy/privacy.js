@@ -33,9 +33,9 @@
  * have chosen Lockdown since. window.bzVoiceOff() is the sentence that says why there is no voice in
  * Lockdown with an own AI key, or "" (event "bz:voice-off" when it is learned).
  *
- * Lockdown that could not be saved is on in this browser only. The setting says so, and this file
- * goes on trying, on the next pages too ("bz.privacy.owed"), until the account has it or the
- * person chooses something else.
+ * Lockdown that could not be saved is on in this browser only. The setting says so
+ * (BeeZillaMode.unsaved(), event "bz:mode-unsaved"), and this file goes on trying, on the next pages
+ * too ("bz.privacy.owed"), until the account has it or the person chooses something else.
  */
 (function () {
   "use strict";
@@ -91,8 +91,7 @@
   function hearVoice(j) {
     if (!j || !j.ok || j.lockdownVoice === undefined) return;
     lockdownVoice = String(j.lockdownVoice || "");
-    if (!window.bzVoiceOff()) return;
-    try { window.dispatchEvent(new CustomEvent("bz:voice-off", { detail: { says: lockdownVoice } })); } catch (_) { /* old browsers */ }
+    if (window.bzVoiceOff()) tell("bz:voice-off", { says: lockdownVoice });
   }
 
   var confirmSaid = ""; // the server's own sentence once it has told us; else the page's copy
@@ -102,8 +101,6 @@
   // refuses Open there; the question then says why instead of offering a Yes.
   var openSays = "";
 
-  // Lockdown chosen here that the account did not take: a try has failed, so the setting says so.
-  var notSaved = false;
   // Resolves { ok, status, confirmNeeded, confirm }. Nothing here throws.
   function save(body) {
     return fetch("/api/buzzy/privacy", {
@@ -123,34 +120,6 @@
   function tell(name, detail) {
     try { window.dispatchEvent(new CustomEvent(name, { detail: detail })); } catch (_) { /* old browsers */ }
   }
-  // Whether the account has it changed, and not the mode: the setting says it again.
-  function heardBack() { tell("bz:privacy-saved"); }
-
-  // Try again until the account has the Lockdown chosen here, or something else is chosen.
-  var trying = false;
-  function keepTrying(wait) {
-    if (trying) return;
-    trying = true;
-    setTimeout(function () {
-      trying = false;
-      if (!owed()) { heardBack(); return; }
-      save({ mode: "lockdown" }).then(function (res) {
-        if (!owed()) {
-          // Advocate was chosen while this was on its way: the newer choice is the one that stands.
-          if (res.ok && read() === "advocate") save({ mode: "advocate" });
-          heardBack();
-          return;
-        }
-        if (res.ok) { owe(false); accountHas = true; onAccount = "lockdown"; }
-        else {
-          notSaved = true;
-          if (res.status !== 401) keepTrying(Math.min((wait || 5000) * 2, 60000)); // signed out: the next page tries
-        }
-        heardBack();
-      });
-    }, wait);
-  }
-
   function apply(mode) {
     write(mode);
     tell("bz:privacy", { mode: mode });
@@ -167,13 +136,44 @@
   var asked = 0;          // how many choices this page has sent: only the newest may speak
   var chosen = false;     // the person has chosen on this page, so a late first answer changes nothing
 
+  // Lockdown that is not on the account yet: a try has failed, so the setting says so.
+  var NOT_SAVED = "Lockdown is on in this browser only so far: it has not reached your account yet. BeeZilla keeps trying.";
+  var notSaved = false;
+  function sayUnsaved(yes) {
+    if (yes === notSaved) return; // said once, not at every try
+    notSaved = yes;
+    tell("bz:mode-unsaved");
+  }
+  // Try again until the account has the Lockdown chosen here, or something else is chosen.
+  var trying = false;
+  function keepTrying(wait) {
+    if (trying) return;
+    trying = true;
+    setTimeout(function () {
+      trying = false;
+      if (!owed()) { sayUnsaved(false); return; }
+      save({ mode: "lockdown" }).then(function (res) {
+        if (res.ok) { accountHas = true; onAccount = "lockdown"; }
+        if (!owed()) {
+          // Advocate was chosen while this was on its way: the newer choice is the one that stands.
+          if (res.ok && read() === "advocate") save({ mode: "advocate" }).then(function (r) { if (r.ok) onAccount = "advocate"; });
+          sayUnsaved(false);
+          return;
+        }
+        if (res.ok) { owe(false); sayUnsaved(false); return; }
+        sayUnsaved(true);
+        if (res.status !== 401) keepTrying(Math.min((wait || 5000) * 2, 60000)); // signed out: the next page tries
+      });
+    }, wait);
+  }
+
   /**
    * Lockdown or Advocate, at once on this page (the next message already carries it), then on the
    * account. Resolves what save() does, plus one of:
    *   stale      a newer choice was made meanwhile; it reports for itself
    *   stillOpen  leaving Open did not reach the account, so the boards are still shared and this
    *              page says Open again rather than a mode that isn't true
-   *   trying     Lockdown is on here, has not reached the account, and is being sent again
+   *   trying     Lockdown is on in this browser only so far, and is tried again until the account has it
    *   hereOnly   it is kept in this browser only
    */
   function pick(mode) {
@@ -187,10 +187,10 @@
     return save({ mode: mode }).then(function (res) {
       if (res.ok) { accountHas = true; onAccount = mode; }
       if (mine !== asked) res.stale = true;
-      else if (res.ok) owe(false);
-      else if (res.confirmNeeded) { /* the question says it */ }
+      else if (res.ok) { owe(false); }
+      else if (res.confirmNeeded) { /* nothing more to say */ }
       else if (was === "open") { owe(false); apply("open"); res.stillOpen = true; }
-      else if (owed()) { notSaved = true; res.trying = true; heardBack(); keepTrying(5000); }
+      else if (owed()) { res.trying = true; sayUnsaved(true); keepTrying(5000); }
       else res.hereOnly = true;
       return res;
     });
@@ -200,8 +200,9 @@
    * The mode for any page's script. One setting per account, one writer on the page:
    *   BeeZillaMode.get()              "advocate" | "lockdown" | "open"
    *   BeeZillaMode.saved()            the account holds a choice the person made
-   *   BeeZillaMode.unsaved()          Lockdown is on in this browser only so far, and is being sent again
    *   BeeZillaMode.info()             { confirm, openSays }: the question Open asks, and why it isn't here
+   *   BeeZillaMode.unsaved()          the sentence that says Lockdown is not on the account yet, or ""
+   *                                   (event "bz:mode-unsaved" when that changes)
    *   BeeZillaMode.ready              resolves once the account has answered (or could not be reached)
    *   BeeZillaMode.choose(mode, yes)  saves it; resolves { ok, confirmNeeded, confirm, code, error }.
    *                                   Open is refused with confirmNeeded until `yes` is true, which only
@@ -213,8 +214,8 @@
   var api = window.BeeZillaMode = {
     get: read,
     saved: function () { return accountHas; },
-    unsaved: function () { return notSaved && owed(); },
     info: function () { return { confirm: confirmSaid || CONFIRM_FALLBACK, openSays: openSays }; },
+    unsaved: function () { return notSaved && owed() ? NOT_SAVED : ""; },
     ready: null,
     order: ORDER,
     words: function (mode) { return MODES[mode] || null; },
@@ -226,7 +227,7 @@
       }
       var mine = ++asked;
       return save(yes === true ? { mode: mode, confirm: yes } : { mode: mode }).then(function (res) {
-        if (res.ok) { accountHas = true; onAccount = mode; chosen = true; if (mine === asked) { owe(false); apply(mode); } }
+        if (res.ok) { accountHas = true; onAccount = mode; chosen = true; if (mine === asked) { owe(false); notSaved = false; apply(mode); } }
         if (res.code === "not_available_here" && res.error) openSays = res.error;
         return res;
       });

@@ -90,7 +90,7 @@ async function open(browser, width, height, mode) {
 const covered = (page) => page.evaluate(() => {
   const out = [], y0 = scrollY;
   for (const b of document.querySelectorAll("#obBoard .wb-tools button, #obBoard .wb-toolbar button, #obBoard .wb-zoom button, #bzBoardShare button, #bzBoardShare a")) {
-    if (b.disabled || !b.getClientRects().length || b.closest(".privacy-pop")) continue;
+    if (b.disabled || !b.getClientRects().length) continue;
     b.scrollIntoView({ block: "center" });
     const r = b.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) continue;

@@ -77,7 +77,7 @@ const chooseApi = after(js, "choose: function (mode, yes) {") ?? "";
 check(/if \(mode === "open" && yes !== true\) \{\s*return Promise\.resolve\(\{ ok: false, status: 409, confirmNeeded: true/.test(chooseApi.slice(0, 400)), "without a yes, Open is refused before anything is sent");
 const confirms = (js.match(/[{,] confirm: (?!j\b|confirmSaid)/g) || []).length;
 check(confirms === 1 && /save\(yes === true \? \{ mode: mode, confirm: yes \} : \{ mode: mode \}\)/.test(chooseApi), `"confirm" is sent from one place, only with a yes (found ${confirms})`);
-check(/if \(res\.ok\) \{[^}]*owe\(false\); apply\(mode\); \}/.test(chooseApi), "Open is applied only after the server says yes");
+check(/if \(res\.ok\) \{[^}]*owe\(false\);[^}]*apply\(mode\); \}/.test(chooseApi), "Open is applied only after the server says yes, and an unsaved Lockdown is not owed any more");
 const pickFn = after(js, "function pick(mode) {") ?? "";
 check(/if \(!MODES\[mode\] \|\| mode === "open"\) return/.test(pickFn.slice(0, 120)), "pick() never takes Open");
 check(/was === "open"\) \{ owe\(false\); apply\("open"\); res\.stillOpen = true; \}/.test(pickFn), "leaving Open that did not save shows Open again");
@@ -94,16 +94,37 @@ for (const [part, what] of [
   ["with your own AI key, yours, or it is off", "speech with an own key"],
   ["On the website, your work is already in your cloud account", "the website"],
 ]) check(locked.includes(part), `Lockdown's sentence names ${what}`);
-check(locked.length <= 440, `Lockdown's sentence still fits the pop-up on a phone (${locked.length} characters)`);
+check(locked.length <= 440, `Lockdown's sentence still fits Settings on a phone (${locked.length} characters)`);
 
-// Lockdown that did not reach the account says so and keeps trying: privacy.js itself, run with
-// stand-ins for the page, the network and the clock.
+// Lockdown that did not reach the account says so and keeps trying: privacy.js and mode-setting.js
+// themselves, run with stand-ins for the dock, the network and the clock.
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-async function page({ store = {}, answers }) {
+const NOT_SAVED = /this browser only so far/;
+async function page({ store = {}, answers, account = "advocate" }) {
+  const el = (attrs = {}) => {
+    const heard = {};
+    return {
+      attrs, textContent: "", innerHTML: "", hidden: false, tabIndex: 0, title: "", querySelector: () => null, querySelectorAll: () => [], focus() {},
+      contains: () => false, insertBefore() {}, appendChild() {}, scrollIntoView() {}, classList: { toggle() {} },
+      getAttribute: (k) => attrs[k] ?? null, setAttribute: (k, v) => { attrs[k] = v; },
+      addEventListener: (type, fn) => { heard[type] = fn; }, click: () => heard.click(),
+    };
+  };
+  const radios = ["lockdown", "advocate", "open"].map((m) => el({ "data-mode": m }));
+  const section = el(), ids = { privacyConfirm: el() }, heard = {}, said = [];
+  section.querySelectorAll = () => radios;
+  section.querySelector = () => radios.find((r) => r.attrs["aria-checked"] === "true");
+  ids.bzDock = el();
+  ids.bzDock.querySelector = () => section;
+  ids.privacyConfirm.hidden = true;
   const timers = [], sent = [];
-  const window = { addEventListener() {}, dispatchEvent() {} };
-  runInContext(js, createContext({
-    window, CustomEvent: class {},
+  const window = {
+    addEventListener: (type, fn) => { (heard[type] ||= []).push(fn); }, dispatchEvent: (e) => { said.push(e.type); (heard[e.type] || []).forEach((fn) => fn(e)); return true; },
+    BeeZillaSettings: { gear: el(), isOpen: () => true, from: () => null, open() {}, close() {} },
+  };
+  const box = createContext({
+    window, Event: class { constructor(type) { this.type = type; } }, CustomEvent: class { constructor(type, o = {}) { this.type = type; this.detail = o.detail; } },
+    document: { getElementById: (id) => (ids[id] ||= el()), createElement: () => el(), head: el(), body: {}, activeElement: null },
     localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
     fetch: async (_url, init) => {
@@ -111,27 +132,28 @@ async function page({ store = {}, answers }) {
       sent.push(mode ?? "GET");
       const status = answers(mode, sent.length);
       if (!status) throw new Error("offline");
-      return { ok: status === 200, status, json: async () => ({ ok: true, saved: true, mode: "advocate" }) };
+      return { ok: status === 200, status, json: async () => ({ ok: true, saved: true, mode: account }) };
     },
-  }));
+  });
+  runInContext(js, box);
+  runInContext(ui, box);
   await tick();
   return {
-    store, sent, timers, unsaved: () => window.BeeZillaMode.unsaved(),
-    pick: async (m) => { window.BeeZillaMode.pick(m); await tick(); },
+    store, sent, timers, said, says: () => (ids.privacySaid.textContent + " " + ids.privacyDesc.textContent).trim(),
+    pick: async (m) => { radios.find((r) => r.attrs["data-mode"] === m).click(); await tick(); },
     later: async () => { for (const t of timers.splice(0)) t.fn(); await tick(); },
   };
 }
-check(/this browser only so far: it has not reached your account yet\. BeeZilla keeps trying\./.test(ui) && /if \(M\.unsaved\(\)\)/.test(ui), "Settings says that Lockdown has not reached the account, for as long as it hasn't");
 {
   let up = false;
   const p = await page({ answers: (mode) => (mode && !up ? 0 : 200) });
   await p.pick("lockdown");
-  check(p.unsaved() && p.store["bz.privacy"] === "lockdown", "Lockdown that was not saved is on here, and known to be unsaved");
+  check(NOT_SAVED.test(p.says()) && p.says().includes(locked), `unsaved Lockdown says it is on in this browser only so far (${p.says().slice(0, 90)})`);
   await p.later();
-  check(p.sent.filter((s) => s === "lockdown").length === 2 && p.unsaved(), "it is tried again, and still says so while it fails");
+  check(p.sent.filter((s) => s === "lockdown").length === 2 && NOT_SAVED.test(p.says()), "it is tried again, and still says so while it fails");
   up = true;
   await p.later();
-  check(!p.unsaved() && p.timers.length === 0, "once the account has it, the plain sentence is back and the trying ends");
+  check(p.says() === locked && p.timers.length === 0, "once the account has it, the plain sentence is back and the trying ends");
   const next = await page({ store: p.store, answers: () => 200 });
   check(next.store["bz.privacy"] === "advocate" && next.sent.join() === "GET", "after that the account decides again");
 }
@@ -156,6 +178,21 @@ check(/this browser only so far: it has not reached your account yet\. BeeZilla 
   during = () => { p.store["bz.privacy"] = "advocate"; };
   await p.later();
   check(p.sent.at(-1) === "advocate", `a late Lockdown does not stand against a newer choice (${p.sent})`);
+}
+
+{
+  // Open was on, and Lockdown did not reach the account: the boards are still shared, so nothing claims Lockdown.
+  const p = await page({ account: "open", answers: (mode) => (mode ? 0 : 200) });
+  await p.pick("lockdown");
+  await p.later();
+  check(p.store["bz.privacy"] === "open" && !p.store["bz.privacy.owed"] && /your boards are still shared/.test(p.says()) && p.sent.join() === "GET,lockdown", `a Lockdown that could not end Open is not claimed, nor tried behind their back (${p.sent})`);
+}
+{
+  // Said when it starts and when it ends, not at every try: a screen reader hears it once.
+  const p = await page({ answers: (mode, n) => (mode && n < 5 ? 0 : 200) });
+  await p.pick("lockdown");
+  for (let i = 0; i < 4; i++) await p.later();
+  check(p.said.filter((t) => t === "bz:mode-unsaved").length === 2 && p.says() === locked, `the unsaved Lockdown is announced once and taken back once (${p.said})`);
 }
 
 // The pilot leaves the question on screen after choosing Open.

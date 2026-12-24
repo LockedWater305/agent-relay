@@ -182,16 +182,26 @@
     el.reply.hidden = !text;
   }
 
+  /** Lockdown may leave no voice they chose (privacy.js bzVoiceOff, voiceAccount.ts): then nothing listens here either. */
+  function voiceOff() { return (window.bzVoiceOff && window.bzVoiceOff()) || ""; }
+  /** In Lockdown, also one the account hasn't got yet. */
+  function locked() {
+    var d = data();
+    return !!(window.bzPrivacy && window.bzPrivacy() === "lockdown") || !!(d.mode && d.mode.mode === "lockdown");
+  }
+
   function notice() {
+    var d = data(), own = locked() && !!(d.facts && d.facts.ownKey);
     var lines = [
-      "When you speak, that piece of sound goes through BeeZilla to the AI company that turns it into words for us. BeeZilla doesn't keep the sound or the words. That company has rules of its own.",
+      own
+        ? "When you speak, that piece of sound goes through BeeZilla to your own AI company, which turns it into words. BeeZilla doesn't keep the sound or the words. That company has rules of its own."
+        : "When you speak, that piece of sound goes through BeeZilla to the AI company that turns it into words for us. BeeZilla doesn't keep the sound or the words. That company has rules of its own.",
       "Steps are read out by a voice that's already on this device. If it has none, you read along.",
       "The microphone is off while a step is read, and when you stop, leave, or say nothing for a minute.",
       "Never say a key or a password out loud.",
     ];
-    var d = data();
     if (d.facts && d.facts.local) lines.push("In the app, turning what you say into words counts toward your AI use.");
-    if (d.mode && d.mode.mode === "lockdown") lines.push("You're in Lockdown. Talking here still sends your voice out: this way, or to your own AI provider if you saved a key of your own. The buttons don't.");
+    if (locked()) lines.push("You're in Lockdown. Talking here still sends your voice out this way. The buttons don't.");
     el.noticeText.textContent = "";
     lines.forEach(function (t) { el.noticeText.appendChild(make("p", "", t)); });
     show("notice", "");
@@ -199,16 +209,10 @@
   }
 
   // ── Starting, pausing, stopping ──────────────────────────────────────────
-  function locked() { return !!window.bzPrivacy && window.bzPrivacy() === "lockdown"; }
-  /** Why there is no voice here, or "": Lockdown with an own AI key can leave none (privacy.js). */
-  function voiceOff() { return window.bzVoiceOff ? window.bzVoiceOff() : ""; }
   function press() {
-    if (voiceOff()) { off(voiceOff() + BUTTONS_WORK); return; }
+    var off = voiceOff();
+    if (off) { show("off", off + BUTTONS_WORK); return; }
     if (accepted) begin(); else notice();
-  }
-  // Lockdown chosen while talking: the microphone closes before anything more is sent.
-  function modeChanged() {
-    if (voiceOff() && state !== "off") off(voiceOff() + BUTTONS_WORK);
   }
 
   /** Talk's own microphone, in the header of the page: one of us at a time. */
@@ -432,8 +436,7 @@
       asking = null;
       if (r.ok) { act(String(r.body.text || "").trim()); return; }
       if (r.status === 400 && r.body.code === "audio_too_short") { act(""); return; }
-      // Lockdown with an own AI key can leave no voice the person chose (voiceAccount.ts): it says why.
-      if (r.status === 403 && r.body.error) { off(String(r.body.error) + BUTTONS_WORK); return; }
+      if (r.status === 403 && r.body.error) { off(String(r.body.error) + BUTTONS_WORK); return; }   // Lockdown, with an own key that has no voice
       if (r.status === 401) { off("You're signed out, so BeeZilla can't listen. Sign in again to talk." + BUTTONS_WORK); return; }
       // The app on a computer gets its daily limit from the website, inside the route's own error.
       if (r.status === 429 || /\(429\)/.test(String(r.body.error || ""))) { off("That's all the listening for today." + BUTTONS_WORK); return; }
@@ -601,6 +604,11 @@
     else stop("Stopped. The microphone is off.");
   }
   function onHide() { if (document.hidden && isOn()) off("I stopped listening when you left this page."); }
+  /** Lockdown was chosen, or a key saved, and it leaves no voice: the microphone is let go at once. */
+  function onVoice() {
+    var why = voiceOff();
+    if (why && root && !gone && state !== "off") off(why + BUTTONS_WORK);
+  }
   function onLeave() { if (isOn()) off(""); }
   function onPage() { if (root && !root.isConnected) destroy(); }
   function tick() {
@@ -640,9 +648,9 @@
     window.removeEventListener("bz:setup-ready", mount);
     window.removeEventListener("bz:setup-step", onStep);
     window.removeEventListener("bz:page", onPage);
+    window.removeEventListener("bz:privacy", onVoice);
+    window.removeEventListener("bz:voice-off", onVoice);
     window.removeEventListener("pagehide", onLeave);
-    window.removeEventListener("bz:privacy", modeChanged);
-    window.removeEventListener("bz:voice-off", modeChanged);
     document.removeEventListener("visibilitychange", onHide);
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("input", onType);
@@ -656,9 +664,9 @@
   window.addEventListener("bz:setup-ready", mount);
   window.addEventListener("bz:setup-step", onStep);
   window.addEventListener("bz:page", onPage);
+  window.addEventListener("bz:privacy", onVoice);
+  window.addEventListener("bz:voice-off", onVoice);
   window.addEventListener("pagehide", onLeave);
-  window.addEventListener("bz:privacy", modeChanged);
-  window.addEventListener("bz:voice-off", modeChanged);
   document.addEventListener("visibilitychange", onHide);
   document.addEventListener("keydown", onKey);
   document.addEventListener("input", onType);
