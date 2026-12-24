@@ -16,8 +16,10 @@ again. Why it works the way it does: `docs/decisions/setup-in-eight-steps.md`.
 
 ## API
 
-`GET /api/buzzy/setup` answers `{ ok, facts: { local, ownKey }, steps, modes, levels, building, at, level,
+`GET /api/buzzy/setup` answers `{ ok, facts: { local, ownKey, ai? }, where?, steps, modes, levels, building, at, level,
 finished, mode: { mode, saved }, openAvailable, openSays?, keysOff? }`. It saves nothing, so a look is not a start.
+`facts.ai` (in the app only) is what the app answers with, and `where` which of two modes this is: both from
+`appMode.ts`, explained in `DESKTOP-APP.md`.
 
 `PUT /api/buzzy/setup` takes `{ step?, level?, finished?: true, later?: true }`, at least one of them, and
 answers like GET. What isn't named stays as it was. Anything else is refused with 400 and a plain sentence;
@@ -40,6 +42,12 @@ they started setup is not made to wait.
 finished nor put off, no mode chosen, no conversation yet. A Talk address that asks for something
 (`?job=`, `?agent=`) is left alone, and so is the page shell's own fetch. Unset, the default, nobody is
 sent anywhere.
+
+The app on a computer switches it on (`scripts/beezilla-local.mjs`; `0` switches it off there, and the Linux
+server does, because it has first steps of its own). Its window has no cookie, so there the session counts by
+itself. Projects, files and drawn workflows from an older version count as having done something here. While
+someone is in setup the app's Settings window stays shut: the AI step opens it. Whoever leaves setup without an
+AI gets it when Talk opens, as before (`desktop/window-rules.mjs`).
 
 ## What isn't there yet
 

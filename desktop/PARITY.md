@@ -1,5 +1,7 @@
 # BeeZilla desktop and hosted parity
 
+What each BeeZilla feature does inside the app: [docs/beezilla/DESKTOP-APP.md](../docs/beezilla/DESKTOP-APP.md).
+
 This file describes the desktop review based on the Windows 0.3.7 source. Hosted main and the desktop package have different release paths. A shared page or navigation link doesn't establish that its underlying feature works offline.
 
 ## What's shared and what differs
