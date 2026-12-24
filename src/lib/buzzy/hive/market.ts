@@ -40,15 +40,21 @@ interface Subject {
   subject: string; skill: string; honey?: number;
   needId?: string; skillId?: string; offerId?: string; tradeId?: string;
 }
-export interface Raised { verdict: "go" | "ask" | "no" | "paused"; ask: AskRow | null; undo: () => Promise<void> }
+export interface Raised {
+  verdict: "go" | "ask" | "no" | "paused"; ask: AskRow | null;
+  /** After a go: it didn't happen, so it isn't counted. */
+  undo: () => Promise<void>;
+  /** After a go: it did happen, so the person is told, when that is what they chose. */
+  tell: () => Promise<void>;
+}
 
 /** May this step be taken? A made-up install has nobody to ask, so it goes ahead. */
 export async function raise(sql: Sql, me: Actor, category: string, s: Subject): Promise<Raised> {
   const nothing = async () => {};
-  if (me.kind !== "person") return { verdict: "go", ask: null, undo: nothing };
+  if (me.kind !== "person") return { verdict: "go", ask: null, undo: nothing, tell: nothing };
   const honey = s.honey ?? 0;
   const d = await decide(sql, me.userId, category, { honey });
-  if (d.verdict === "no" || d.verdict === "paused") return { verdict: d.verdict, ask: null, undo: nothing };
+  if (d.verdict === "no" || d.verdict === "paused") return { verdict: d.verdict, ask: null, undo: nothing, tell: nothing };
   const covered = d.verdict !== "ask";
   const rows = await sql.query<AskRow>(
     `INSERT INTO buzzy_hive_asks (id, user_id, hive, install_id, category, subject, honey, skill, need_id, skill_id, offer_id, trade_id,
@@ -56,14 +62,19 @@ export async function raise(sql: Sql, me: Actor, category: string, s: Subject): 
      SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::int, $8::text, $9::text, $10::text, $11::text, $12::text,
             $13::text, $14::text, CASE WHEN $14::text IS NULL THEN NULL ELSE now() END
       WHERE ${notLocked("$2::text")}
+        -- What it is about must still be there: nobody is asked about something that was just stopped.
+        AND ($9::text IS NULL OR EXISTS (SELECT 1 FROM buzzy_hive_posts p WHERE p.id = $9::text AND p.state IN ('asking', 'open')))
+        AND ($10::text IS NULL OR EXISTS (SELECT 1 FROM buzzy_hive_posts p WHERE p.id = $10::text AND p.state IN ('asking', 'open')))
+        AND ($11::text IS NULL OR EXISTS (SELECT 1 FROM buzzy_hive_offers f WHERE f.id = $11::text AND f.state = 'waiting'))
+        AND ($12::text IS NULL OR EXISTS (SELECT 1 FROM buzzy_hive_trades t WHERE t.id = $12::text AND t.state = 'agreeing'))
      ON CONFLICT DO NOTHING RETURNING *`,
     [freshId("ak"), me.userId, me.hive, me.id, category, s.subject, honey, s.skill, s.needId ?? null, s.skillId ?? null,
       s.offerId ?? null, s.tradeId ?? null, covered ? "yes" : "waiting", covered ? "approval" : null]);
-  if (!covered) return { verdict: "ask", ask: rows[0] ?? null, undo: nothing };
+  if (!covered) return { verdict: "ask", ask: rows[0] ?? null, undo: nothing, tell: nothing };
   const undo = async () => { await giveBack(sql, me.userId, category, { honey, month: d.month }); };
-  if (!rows.length) { await undo(); return { verdict: "paused", ask: null, undo: nothing }; }
-  if (d.tell) await note(sql, me, doneLine(category, kindOf(s.skill), honey));
-  return { verdict: "go", ask: null, undo };
+  if (!rows.length) { await undo(); return { verdict: "paused", ask: null, undo: nothing, tell: nothing }; }
+  const tell = d.tell ? () => note(sql, me, doneLine(category, kindOf(s.skill), honey)) : nothing;
+  return { verdict: "go", ask: null, undo, tell };
 }
 
 /** For a step the person asked for themselves: a "never" or Lockdown is said, not swallowed. */
@@ -91,14 +102,30 @@ function field<T>(v: unknown, good: (v: unknown) => v is T, otherwise: T): T {
 }
 const oneOf = <T extends string>(...list: T[]) => (v: unknown): v is T => list.includes(v as T);
 
-async function roomFor(sql: Sql, me: Actor, kind: "need" | "skill" | "look"): Promise<void> {
-  const rows = await sql<{ open: number; today: number }>`
-    SELECT (SELECT count(*)::int FROM buzzy_hive_posts WHERE install_id = ${me.id} AND kind = ${kind} AND state IN ('asking', 'open')) AS open,
-           ((SELECT count(*) FROM buzzy_hive_posts WHERE install_id = ${me.id} AND created_at > now() - interval '1 day')
+/** How many are up at once is held by the table itself (freeSlot). */
+async function roomFor(sql: Sql, me: Actor): Promise<void> {
+  const rows = await sql<{ today: number }>`
+    SELECT ((SELECT count(*) FROM buzzy_hive_posts WHERE install_id = ${me.id} AND created_at > now() - interval '1 day')
             + (SELECT count(*) FROM buzzy_hive_asks WHERE install_id = ${me.id} AND category = 'hive_look' AND created_at > now() - interval '1 day'))::int AS today`;
   if (Number(rows[0]?.today ?? 0) >= MAX_NEW_A_DAY) throw new Refusal(409, "too_many", SAYS.tooManyToday);
-  const most = kind === "need" ? MAX_OPEN_NEEDS : kind === "skill" ? MAX_OPEN_SKILLS : Infinity;
-  if (Number(rows[0]?.open ?? 0) >= most) throw new Refusal(409, "too_many", SAYS.tooMany);
+}
+
+const MOST = { need: MAX_OPEN_NEEDS, skill: MAX_OPEN_SKILLS };
+/** The first of an install's places that isn't taken. No row when all are. $1 is the install. */
+const freeSlot = (kind: "need" | "skill"): string =>
+  `(SELECT s FROM generate_series(1, ${MOST[kind]}) AS s WHERE NOT EXISTS (
+      SELECT 1 FROM buzzy_hive_posts u WHERE u.install_id = $1::text AND u.kind = '${kind}' AND u.slot = s AND u.state IN ('asking', 'open')) ORDER BY s LIMIT 1)`;
+
+/** Puts a need or a skill in a free place. Two at once that pick the same place: one tries the next. */
+async function inFreeSlot(insert: () => Promise<PostRow[]>): Promise<PostRow> {
+  for (let i = 0; i <= MAX_OPEN_NEEDS; i++) {
+    try {
+      const row = (await insert())[0];
+      if (row) return row;
+      break;
+    } catch (e) { if (!isTaken(e)) throw e; }
+  }
+  throw new Refusal(409, "too_many", SAYS.tooMany);
 }
 
 // ── needs and skills ─────────────────────────────────────────────────────
@@ -106,11 +133,11 @@ async function roomFor(sql: Sql, me: Actor, kind: "need" | "skill" | "look"): Pr
 export interface NeedInput { skill: string; amount: number; days: number; pay: PostRow["pay"]; maxHoney: number | null; matters: PostRow["matters"] }
 
 export async function insertNeed(sql: Sql, me: Actor, n: NeedInput): Promise<PostRow> {
-  const rows = await sql.query<PostRow>(
-    `INSERT INTO buzzy_hive_posts (id, user_id, hive, install_id, kind, skill, user_number, install_number, amount, days, pay, max_honey, matters, ends_at)
-     VALUES ($1, $2, $3, $4, 'need', $5, $6, $7, $8, $9, $10, $11, $12, now() + make_interval(days => $13::int)) RETURNING *`,
-    [freshId("nd"), me.userId, me.hive, me.id, n.skill, oneTimeNumber(), oneTimeNumber(), n.amount, n.days, n.pay, n.maxHoney, n.matters, SIGNAL_DAYS]);
-  return rows[0]!;
+  return inFreeSlot(() => sql.query<PostRow>(
+    `INSERT INTO buzzy_hive_posts (id, user_id, hive, install_id, kind, slot, skill, user_number, install_number, amount, days, pay, max_honey, matters, ends_at)
+     SELECT $2::text, $3::text, $4::text, $1::text, 'need', f.s, $5::text, $6::text, $7::text, $8::int, $9::int, $10::text, $11::int, $12::text,
+            now() + make_interval(days => $13::int) FROM ${freeSlot("need")} AS f RETURNING *`,
+    [me.id, freshId("nd"), me.userId, me.hive, n.skill, oneTimeNumber(), oneTimeNumber(), n.amount, n.days, n.pay, n.maxHoney, n.matters, SIGNAL_DAYS]));
 }
 
 /** Up it goes, at a random moment, unless it was stopped or Lockdown came on. */
@@ -156,13 +183,14 @@ export async function addNeed(sql: Sql, me: Actor, body: unknown, o: HiveOptions
     input.pay = "free";
     input.maxHoney = null;
   }
-  await roomFor(sql, me, "need");
+  await roomFor(sql, me);
   const need = await insertNeed(sql, me, input);
   try {
     const r = orSay(await raise(sql, me, "hive_seek", { subject: `need:${need.id}`, skill: skill.id, needId: need.id }));
     if (r.verdict !== "go") return { need, ask: r.ask };
     const up = await openPost(sql, need.id, o);
     if (!up) { await r.undo(); throw refuse.lockdown(); }
+    await r.tell();
     return { need: up, ask: null };
   } catch (e) {
     await sql`DELETE FROM buzzy_hive_posts WHERE id = ${need.id} AND state = 'asking'`;
@@ -203,7 +231,7 @@ export async function addSkill(sql: Sql, me: Actor, body: unknown, o: HiveOption
   const kind = skillOf(b);
   if (!isHoney(b.honey)) throw refuse.bad();
   const days = stepUp(DAYS, field(b.days, isDays, 7));
-  await roomFor(sql, me, "skill");
+  await roomFor(sql, me);
   const same = await sql<PostRow>`
     SELECT * FROM buzzy_hive_posts WHERE install_id = ${me.id} AND kind = 'skill' AND skill = ${kind.id} ORDER BY created_at DESC LIMIT 1`;
   const before = same[0];
@@ -218,16 +246,17 @@ export async function addSkill(sql: Sql, me: Actor, body: unknown, o: HiveOption
     throw shown.held === "crowd" ? new Refusal(409, "stands_out", SAYS.crowd, { prices: [] })
       : new Refusal(409, "stands_out", SAYS.price(shown.prices), { prices: shown.prices });
   }
-  const rows = await sql.query<PostRow>(
-    `INSERT INTO buzzy_hive_posts (id, user_id, hive, install_id, kind, skill, user_number, install_number, days, honey, delivered, stars_sum, stars_count, ends_at)
-     VALUES ($1, $2, $3, $4, 'skill', $5, $6, $7, $8, $9, $10, $11, $12, now() + make_interval(days => $13::int)) RETURNING *`,
-    [freshId("sk"), me.userId, me.hive, me.id, kind.id, oneTimeNumber(), oneTimeNumber(), days, shown.honey, terms.delivered, terms.starsSum, terms.starsCount, SIGNAL_DAYS]);
-  const post = rows[0]!;
+  const post = await inFreeSlot(() => sql.query<PostRow>(
+    `INSERT INTO buzzy_hive_posts (id, user_id, hive, install_id, kind, slot, skill, user_number, install_number, days, honey, delivered, stars_sum, stars_count, ends_at)
+     SELECT $2::text, $3::text, $4::text, $1::text, 'skill', f.s, $5::text, $6::text, $7::text, $8::int, $9::int, $10::int, $11::int, $12::int,
+            now() + make_interval(days => $13::int) FROM ${freeSlot("skill")} AS f RETURNING *`,
+    [me.id, freshId("sk"), me.userId, me.hive, kind.id, oneTimeNumber(), oneTimeNumber(), days, shown.honey, terms.delivered, terms.starsSum, terms.starsCount, SIGNAL_DAYS]));
   try {
     const r = orSay(await raise(sql, me, "hive_offer", { subject: `skill:${post.id}`, skill: kind.id, skillId: post.id }));
     if (r.verdict !== "go") return { skill: post, ask: r.ask };
     const up = await openPost(sql, post.id, o);
     if (!up) { await r.undo(); throw refuse.lockdown(); }
+    await r.tell();
     return { skill: up, ask: null };
   } catch (e) {
     await sql`DELETE FROM buzzy_hive_posts WHERE id = ${post.id} AND state = 'asking'`;
@@ -247,7 +276,8 @@ export async function makeOffer(
             amount, honey, days, record, auto, shown_at)
      SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text, $9::text, $10::text, $11::int, $12::int, $13::int,
             $14::jsonb, $15::boolean, now() + make_interval(secs => $16::float8 * random())
-      WHERE ${notLocked("$2::text")} AND $6::text <> $7::text
+      WHERE ${notLocked("$2::text, (SELECT b.user_id FROM buzzy_hive_installs b WHERE b.id = $7::text)")} AND $6::text <> $7::text
+        AND ($5::text IS NULL OR EXISTS (SELECT 1 FROM buzzy_hive_posts k WHERE k.id = $5::text AND k.state = 'open'))
         AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM buzzy_hive_posts n WHERE n.id = $4::text AND n.state = 'open'))
         AND ($17::int IS NULL OR $17::int > (SELECT count(*) FROM buzzy_hive_offers b
               WHERE b.from_install = $6::text AND b.skill = $8::text AND b.created_at > now() - interval '30 days'))
@@ -277,9 +307,13 @@ export async function lookNow(sql: Sql, me: Actor, skill: string, o: HiveOptions
 
 export async function look(sql: Sql, me: Actor, body: unknown, o: HiveOptions): Promise<{ ask: AskRow | null; found: OfferRow[] | null }> {
   const kind = skillOf(objectOf(body));
-  await roomFor(sql, me, "look");
+  await roomFor(sql, me);
   const r = orSay(await raise(sql, me, "hive_look", { subject: `look:${kind.id}`, skill: kind.id }));
-  if (r.verdict === "go") return { ask: null, found: await lookNow(sql, me, kind.id, o) };
+  if (r.verdict === "go") {
+    const found = await lookNow(sql, me, kind.id, o);
+    await r.tell();
+    return { ask: null, found };
+  }
   if (r.ask) return { ask: r.ask, found: null };
   const same = await sql<AskRow>`SELECT * FROM buzzy_hive_asks WHERE install_id = ${me.id} AND subject = ${`look:${kind.id}`} AND state = 'waiting'`;
   return { ask: same[0] ?? null, found: null };
@@ -287,8 +321,9 @@ export async function look(sql: Sql, me: Actor, body: unknown, o: HiveOptions): 
 
 /** The offers for one need, best first for this person. `free` and `paid` say which kinds may be suggested. */
 export async function rankFor(sql: Sql, need: PostRow, may: { free: boolean; paid: boolean } = { free: true, paid: true }): Promise<Ranked & { rows: OfferRow[] }> {
-  const rows = await sql<OfferRow>`
-    SELECT * FROM buzzy_hive_offers WHERE need_id = ${need.id} AND state = 'waiting' AND shown_at <= now()`;
+  // An offer from somebody who is in Lockdown now can't be taken, so it isn't suggested either.
+  const rows = await sql.query<OfferRow>(
+    `SELECT f.* FROM buzzy_hive_offers f WHERE f.need_id = $1::text AND f.state = 'waiting' AND f.shown_at <= now() AND ${notLocked("f.user_id")}`, [need.id]);
   const purse = await purseOf(sql, need.install_id);
   const could = rows.filter((r) => (r.honey > 0 ? may.paid : may.free));
   const ranked = rankOffers(could.map((r) => ({ id: r.id, honey: Number(r.honey), days: Number(r.days), record: r.record })), {
@@ -312,7 +347,7 @@ export async function suggest(sql: Sql, me: Actor, need: PostRow, o: HiveOptions
     const r = await raise(sql, me, takeCategory(honey), { subject: `take:${need.id}`, skill: need.skill, honey, needId: need.id, offerId: best.id });
     if (r.verdict === "no") { may[honey > 0 ? "paid" : "free"] = false; continue; }
     if (r.verdict !== "go") return;
-    if (!(await buy(sql, me, best.id, o))) await r.undo();
+    if (await buy(sql, me, best.id, o)) await r.tell(); else await r.undo();
     return;
   }
 }
@@ -330,7 +365,7 @@ export async function buy(sql: Sql, me: Actor, offerId: string, o: HiveOptions):
   return (await sql<TradeRow>`SELECT * FROM buzzy_hive_trades WHERE id = ${t.id}`)[0] ?? t;
 }
 
-async function askMaker(sql: Sql, maker: Actor, t: TradeRow, o: HiveOptions): Promise<void> {
+export async function askMaker(sql: Sql, maker: Actor, t: TradeRow, o: HiveOptions): Promise<void> {
   const r = await raise(sql, maker, "hive_work", { subject: `work:${t.id}`, skill: t.skill, honey: Number(t.honey), tradeId: t.id });
   if (r.verdict === "no") { await callOff(sql, t.id, "seller_said_no"); return; }
   if (r.verdict !== "go") return;
@@ -338,7 +373,9 @@ async function askMaker(sql: Sql, maker: Actor, t: TradeRow, o: HiveOptions): Pr
   if (done === null || done === "no_honey") {
     await r.undo();
     if (done === "no_honey") await callOff(sql, t.id, "not_enough_honey", false);
+    return;
   }
+  await r.tell();
 }
 
 // ── answers ──────────────────────────────────────────────────────────────
