@@ -39,7 +39,8 @@ app.
    counts in the middle of a spoken conversation.
 8. **Lockdown that did not save says so.** The setting says it is on in this browser only so far, and
    `privacy.js` keeps trying, on the next pages too, until the account has it or something else is
-   chosen.
+   chosen. It is kept with the account's id, so on a shared computer it is never saved for the next
+   person.
 
 ## What Lockdown does not do
 

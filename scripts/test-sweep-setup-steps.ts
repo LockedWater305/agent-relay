@@ -187,19 +187,22 @@ async function main() {
   };
 
   await ok("setup started, no mode chosen: an empty answer, and none of their work is read", async () => {
-    const { r, seen } = await opportunities([{ "?column?": 1 }], []);
+    const { r, seen } = await opportunities([{ before: false }], []);
     assert.equal(r.status, 200);
     assert.deepEqual(r.body.opportunities, []);
     assert.equal(r.body.active, true);
     assert.match(String(r.body.message), /Choose a mode in Setup/);
-    assert.ok(!seen.some((s) => PRIVATE.test(s)), "no conversation, title or board was read");
+    // The one statement that asks whether there was a conversation before setup reads no word of one.
+    const guard = seen.filter((s) => /FROM buzzy_setup/.test(s));
+    for (const s of guard) assert.doesNotMatch(s, /\b(title|content|summary|state)\b/);
+    assert.ok(!seen.some((s) => PRIVATE.test(s) && !guard.includes(s)), "no conversation, title or board was read");
   });
 
-  await ok("no setup row, or a mode they chose: as before", async () => {
-    for (const [setup, mode] of [[[], []], [[{ "?column?": 1 }], [{ mode: "advocate", open_since: null, open_handle: null }]]]) {
+  await ok("no setup row, a mode they chose, or conversations from before setup: as before", async () => {
+    for (const [setup, mode] of [[[], []], [[{ before: true }], []], [[{ before: false }], [{ mode: "advocate", open_since: null, open_handle: null }]]]) {
       const { r, seen } = await opportunities(setup!, mode!);
       assert.equal(r.status, 200);
-      assert.ok(seen.some((s) => PRIVATE.test(s)), "their work is compared");
+      assert.ok(seen.some((s) => PRIVATE.test(s) && !/FROM buzzy_setup/.test(s)), "their work is compared");
     }
   });
 

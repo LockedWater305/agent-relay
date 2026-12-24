@@ -7,6 +7,7 @@ import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { conversationRoute } from "./deleteConversation";
+import { refuseOtherSite } from "./sameOrigin";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -30,7 +31,10 @@ export default defineEventHandler(async (event) => {
   const rest = /^\/api\/buzzy\/conversations\/(.+)$/.exec(path);
   if (!rest) return json(404, { ok: false, error: "Not found", code: "not_found" });
 
-  const user = await getSessionUserFromHeaders(headersFromEvent(event));
+  const headers = headersFromEvent(event);
+  const refused = refuseOtherSite(method, headers);
+  if (refused) return refused;
+  const user = await getSessionUserFromHeaders(headers);
   if (!user) return json(401, { ok: false, error: "Sign in required", code: "signed_out" });
 
   let body: unknown = null;

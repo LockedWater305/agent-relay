@@ -100,7 +100,8 @@ check(locked.length <= 440, `Lockdown's sentence still fits Settings on a phone 
 // themselves, run with stand-ins for the dock, the network and the clock.
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const NOT_SAVED = /this browser only so far/;
-async function page({ store = {}, answers, account = "advocate" }) {
+// `who` is the account signed in; like the server, it refuses a Lockdown sent for somebody else's.
+async function page({ store = {}, answers, account = "advocate", who = "u_ann", saved = true }) {
   const el = (attrs = {}) => {
     const heard = {};
     return {
@@ -117,7 +118,7 @@ async function page({ store = {}, answers, account = "advocate" }) {
   ids.bzDock = el();
   ids.bzDock.querySelector = () => section;
   ids.privacyConfirm.hidden = true;
-  const timers = [], sent = [];
+  const timers = [], sent = [], landed = [], now = { who };
   const window = {
     addEventListener: (type, fn) => { (heard[type] ||= []).push(fn); }, dispatchEvent: (e) => { said.push(e.type); (heard[e.type] || []).forEach((fn) => fn(e)); return true; },
     BeeZillaSettings: { gear: el(), isOpen: () => true, from: () => null, open() {}, close() {} },
@@ -128,18 +129,20 @@ async function page({ store = {}, answers, account = "advocate" }) {
     localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: (k) => { delete store[k]; } },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
     fetch: async (_url, init) => {
-      const mode = init.method === "PUT" ? JSON.parse(init.body).mode : null;
+      const put = init.method === "PUT" ? JSON.parse(init.body) : null, mode = put?.mode ?? null;
       sent.push(mode ?? "GET");
       const status = answers(mode, sent.length);
       if (!status) throw new Error("offline");
-      return { ok: status === 200, status, json: async () => ({ ok: true, saved: true, mode: account }) };
+      if (put?.owner && put.owner !== now.who) return { ok: false, status: 403, json: async () => ({ ok: false, code: "other_account", error: "Somebody else is signed in now." }) };
+      if (put && status === 200) landed.push([now.who, mode]);
+      return { ok: status === 200, status, json: async () => ({ ok: true, saved, mode: account, ...(now.who ? { owner: now.who } : {}) }) };
     },
   });
   runInContext(js, box);
   runInContext(ui, box);
   await tick();
   return {
-    store, sent, timers, said, says: () => (ids.privacySaid.textContent + " " + ids.privacyDesc.textContent).trim(),
+    store, sent, landed, now, timers, said, says: () => (ids.privacySaid.textContent + " " + ids.privacyDesc.textContent).trim(),
     pick: async (m) => { radios.find((r) => r.attrs["data-mode"] === m).click(); await tick(); },
     later: async () => { for (const t of timers.splice(0)) t.fn(); await tick(); },
   };
@@ -194,6 +197,69 @@ async function page({ store = {}, answers, account = "advocate" }) {
   for (let i = 0; i < 4; i++) await p.later();
   check(p.said.filter((t) => t === "bz:mode-unsaved").length === 2 && p.says() === locked, `the unsaved Lockdown is announced once and taken back once (${p.said})`);
 }
+
+// A shared computer: the browser's memory belongs to the account it was made on. What nav.js forgets
+// at a sign-out is run here from its own source.
+const signOut = after(nav, "function signOut(e) {") ?? "";
+const forget = after(signOut.slice(0, signOut.indexOf('window.location.href')), "writeIdentityCache(null);") ?? "";
+const signedOut = (store) => runInContext(forget, createContext({ window: { localStorage: { getItem: (k) => store[k] ?? null, removeItem: (k) => { delete store[k]; } } } }));
+const down = (mode) => (mode ? 0 : 200);
+{
+  // Ann's Lockdown never reached Ann's account; Bo is next on this browser, new to BeeZilla or not.
+  for (const [saved, account] of [[false, "advocate"], [true, "advocate"], [true, "open"]]) {
+    const ann = await page({ answers: down });
+    await ann.pick("lockdown"); await ann.later();
+    signedOut(ann.store);
+    const bo = await page({ store: ann.store, who: "u_bo", saved, account, answers: () => 200 });
+    await bo.later();
+    check(bo.landed.length === 0 && bo.sent.join() === "GET", `the next person's account gets nothing of it (${saved}, ${account}: ${bo.sent})`);
+    check(!NOT_SAVED.test(bo.says()) && !bo.says().includes(locked), `and their page doesn't say Lockdown (${bo.says().slice(0, 60)})`);
+    signedOut(bo.store);
+    const again = await page({ store: bo.store, answers: () => 200 });
+    await again.later();
+    check(JSON.stringify(again.landed) === '[["u_ann","lockdown"]]' && again.says() === locked, `Ann comes back and it is saved for Ann (${JSON.stringify(again.landed)})`);
+  }
+}
+{
+  // The same without a sign-out: the session ran out, or Bo signed in on another tab while Ann's page still tries.
+  const ann = await page({ answers: down });
+  await ann.pick("lockdown");
+  const bo = await page({ store: { ...ann.store }, who: "u_bo", saved: false, answers: () => 200 });
+  await bo.later();
+  check(bo.landed.length === 0, "no sign-out: still nothing for the next person");
+  let up = false;
+  const tab = await page({ answers: (mode) => (mode && !up ? 0 : 200) });
+  await tab.pick("lockdown");
+  up = true; tab.now.who = "u_bo";
+  await tab.later(); await tab.later();
+  check(tab.landed.length === 0 && tab.timers.length === 0 && tab.store["bz.privacy.owed"] === "u_ann", `a page left open doesn't save it for whoever is signed in now, and stops trying (${JSON.stringify(tab.landed)})`);
+}
+{
+  // The mode itself, saved and all, is the last person's as well: a new account doesn't start in it.
+  const ann = await page({ account: "lockdown", answers: () => 200 });
+  signedOut(ann.store);
+  const bo = await page({ store: ann.store, who: "u_bo", saved: false, answers: () => 200 });
+  check(bo.landed.length === 0 && !bo.says().includes(locked), `a new account doesn't get the last person's saved Lockdown (${bo.sent})`);
+  // Chosen when nobody was signed in, it is carried up once, as ever.
+  const nobody = await page({ store: ann.store, who: "", answers: () => 401 });
+  await nobody.pick("lockdown");
+  const cy = await page({ store: nobody.store, who: "u_cy", saved: false, answers: () => 200 });
+  await cy.later();
+  check(JSON.stringify(cy.landed) === '[["u_cy","lockdown"]]', `chosen before signing in, it goes with whoever signs in (${JSON.stringify(cy.landed)})`);
+}
+{
+  // The page never learned whose it was: this browser still tries, and a sign-out forgets it.
+  const ann = await page({ who: "", answers: () => 0 });
+  await ann.pick("lockdown");
+  const same = await page({ store: { ...ann.store }, answers: () => 200 });
+  await same.later();
+  check(JSON.stringify(same.landed) === '[["u_ann","lockdown"]]', "account not known: the next page still saves it");
+  signedOut(ann.store);
+  const bo = await page({ store: ann.store, who: "u_bo", saved: false, answers: () => 200 });
+  await bo.later();
+  check(bo.landed.length === 0 && !bo.says().includes(locked), `account not known: signing out forgets it (${bo.sent})`);
+}
+check(/owner: userId/.test(ts) && /b\.owner !== userId\) return reply\(403, .*code: "other_account"/.test(ts), "the server names the account, and refuses a mode sent for another one");
 
 // The pilot leaves the question on screen after choosing Open.
 const pv = after(pilot, 'case "privacy":') ?? "";

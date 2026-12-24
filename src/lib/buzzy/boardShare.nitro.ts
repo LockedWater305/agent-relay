@@ -13,6 +13,7 @@ import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { boardShareRoute, previewPage, readBoardPage, type PageRead } from "./boardShare";
 import { publicHeaders } from "./pageShare";
+import { refuseOtherSite } from "./sameOrigin";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -49,7 +50,10 @@ export default defineEventHandler(async (event) => {
 
   const rest = /^\/api\/buzzy\/board-shares(?:\/(.*))?$/.exec(path);
   if (!rest) return json(404, { ok: false, error: "Not found", code: "not_found" });
-  const user = await getSessionUserFromHeaders(headersFromEvent(event));
+  const headers = headersFromEvent(event);
+  const refused = refuseOtherSite(method, headers);
+  if (refused) return refused;
+  const user = await getSessionUserFromHeaders(headers);
   if (!user) return json(401, { ok: false, error: "Sign in required", code: "signed_out" });
 
   if (rest[1] === "preview") {

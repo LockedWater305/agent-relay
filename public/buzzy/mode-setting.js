@@ -153,10 +153,13 @@
     }
     function choose(mode) {
       said.textContent = "";
-      if (mode === M.get()) { question.hidden = true; return; }
+      // The mode shown may be only where everybody starts. Pressing it then makes it their choice.
+      var same = mode === M.get();
+      if (same && (M.saved() || mode === "open")) { question.hidden = true; return; }
       if (mode === "open") { ask(); return; } // Open always asks first
       question.hidden = true;
       M.pick(mode).then(function (res) {
+        if (res.ok && same && !res.stale) said.textContent = "Saved. Your mode is " + M.words(mode).label + "."; // nothing else shows it
         if (res.stale || res.ok || res.trying) return; // still trying: privacy.js says so and takes it back
         if (res.confirmNeeded) { ask(); return; }
         said.textContent = res.stillOpen
