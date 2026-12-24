@@ -252,7 +252,7 @@
     var rest = spec.fields(form);
     put(form, put(top, name, x), field("Kind of work", kind), again);
     rest.nodes.forEach(function (n) { form.appendChild(n); });
-    put(form, T.words("p", "bzx-hint", "Others in the Hive see only these choices and a new number. They can\u2019t see who you are."), bad, send);
+    put(form, T.words("p", "bzx-hint", "Others in the Hive see only these choices and a new number. They can\u2019t see who you are, but could sometimes guess that two offers come from the same person."), bad, send);
     fillKinds(kind);
 
     // The answer can come after the window was closed or built again: then these are only loose elements.

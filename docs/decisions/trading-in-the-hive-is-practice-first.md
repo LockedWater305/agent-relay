@@ -28,6 +28,7 @@ a need to a finished trade, with nothing real in it.
 
 **What this can't do, and the only thing to say about it:** other people can't see who you are.
 BeeZilla's server can. Whoever sees offers from look-alikes and guesses is right about one time in five.
+Where somebody says what they need or offers something, the screen says that such a guess can be right.
 
 **Before real installs could meet** (not built, and each needs a decision or work of its own):
 

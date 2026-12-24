@@ -49,9 +49,10 @@ class El {
   getBoundingClientRect() { return { left: 0, top: 0, width: this.w, height: this.h }; }
   getClientRects() { return this.w ? [1] : []; }
   focus() { this.page.active = this; }
+  pass(e: any) { (this.on[e.type] ?? []).forEach((f: any) => f(e)); if (this.parent && !e.stopped) this.parent.pass(e); }
   fire(type: string, more = {}) {
     const e: any = { type, target: this, defaultPrevented: false, stopped: false, preventDefault() { e.defaultPrevented = true; }, stopPropagation() { e.stopped = true; }, ...more };
-    for (let n: any = this; n && !e.stopped; n = n.parent) (n.on[type] ?? []).forEach((f: any) => f(e));
+    this.pass(e);
     return e;
   }
 }
