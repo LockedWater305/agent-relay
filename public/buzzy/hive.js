@@ -224,7 +224,7 @@
       busy = false;
       if (r.ok) { market = r; if (again) release(); paint(); return; }
       if (!market) ids().forEach(function (id) {
-        if (id !== "agents") tell(pane(id), r.code === "off" ? "Trading with other people\u2019s BeeZillas isn\u2019t switched on here yet." : r.code === "signed_out" ? "Sign in to see what\u2019s in the Hive." : r.error);
+        if (id !== "agents") tell(pane(id), r.code === "off" ? "Trading in the Hive isn\u2019t switched on here yet." : r.code === "signed_out" ? "Sign in to see what\u2019s in the Hive." : r.error);
       });
     });
   }

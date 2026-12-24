@@ -14,7 +14,7 @@ import { rankFor, sellersOf, takeCategory } from "./market";
 import { HIVE_REAL_TRADING } from "./settings";
 import { purseOf, type Actor, type AskRow, type HiveOptions, type OfferRow, type PostRow, type TradeRow } from "./store";
 import type { AskView, HoneyLine, IdeaView, Market, NeedView, NoteView, OfferView, QuestionView, SkillView, TradeView } from "./types";
-import { askLine, HONEY_WHY, lookWords, needWords, offerTitle, recordWords, SAYS, skillWords, TRADE_WHY } from "./words";
+import { askLine, HONEY_WHY, lookWords, needWords, offerTitle, PRACTICE_ASK, recordWords, SAYS, skillWords, TRADE_WHY } from "./words";
 
 const iso = (v: unknown): string => (v instanceof Date ? v : new Date(String(v))).toISOString();
 /** A day, not a moment. */
@@ -103,13 +103,13 @@ async function wordsFor(sql: Sql, me: Actor, a: AskRow, o: HiveOptions): Promise
   if (a.offer_id) {
     const f = (await sql<OfferRow>`SELECT * FROM buzzy_hive_offers WHERE id = ${a.offer_id}`)[0];
     if (!f) return "";
-    const price = Number(f.honey) > 0 ? `${f.honey} honey is set aside when the maker agrees, and paid when you're happy with it` : "It's free";
+    const price = Number(f.honey) > 0 ? `${f.honey} trial honey is set aside when the made-up maker agrees, and paid when you're happy with it` : "It's free, and the maker is made up";
     return `${offerTitle(kind, Number(f.amount))}, within ${f.days} ${Number(f.days) === 1 ? "day" : "days"}.${recordWords(f.record)} ${price}.`;
   }
   if (a.trade_id) {
     const t = (await sql<TradeRow>`SELECT * FROM buzzy_hive_trades WHERE id = ${a.trade_id}`)[0];
     if (!t) return "";
-    const pay = Number(t.honey) > 0 ? `You get ${t.maker_honey} honey when they're happy with it; BeeZilla keeps ${t.bee_honey}.` : "It's for free.";
+    const pay = Number(t.honey) > 0 ? `You get ${t.maker_honey} trial honey when the made-up buyer is happy with it; BeeZilla keeps ${t.bee_honey}.` : "It's for free, and the buyer is made up.";
     return `${offerTitle(kind, Number(t.amount))}, within ${t.days} ${Number(t.days) === 1 ? "day" : "days"}. ${pay}`;
   }
   return "";
@@ -139,7 +139,8 @@ export async function questionFor(sql: Sql, me: Actor, o: HiveOptions): Promise<
   const rows = await sql<AskRow>`
     SELECT * FROM buzzy_hive_asks WHERE install_id = ${me.id} AND state = 'waiting' AND (later_until IS NULL OR later_until <= now()) ORDER BY created_at, id LIMIT 1`;
   const [a] = await askViews(sql, me, rows, o);
-  return a ? { id: a.id, line: a.line, kind: "permission", detail: a.words, offerId: a.offerId } : null;
+  // What would go out is shown word for word in the window; here it is followed by what it is.
+  return a ? { id: a.id, line: a.line, kind: "permission", detail: a.offerId || a.tradeId ? a.words : `${a.words} ${PRACTICE_ASK}`.trim(), offerId: a.offerId } : null;
 }
 
 export const emptyMarket = (say: string): Market => ({

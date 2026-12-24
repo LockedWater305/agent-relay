@@ -140,7 +140,7 @@
   function approvals() {
     return call("GET", APPROVALS).then(function (r) {
       if (!r.ok) return r;
-      return { ok: true, paused: !!r.paused || !!r.locked || locked(), items: list(r.items).map(fromApproval).sort(function (a, b) {
+      return { ok: true, paused: !!r.paused || !!r.locked || locked(), unread: !!r.unread && !locked(), items: list(r.items).map(fromApproval).sort(function (a, b) {
         return (SAFEST_IS_ONE ? a.risk - b.risk : b.risk - a.risk) || a.name.localeCompare(b.name);
       }) };
     });

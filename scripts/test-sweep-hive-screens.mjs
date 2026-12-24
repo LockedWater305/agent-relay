@@ -71,4 +71,32 @@ for (const f of ["hive.js", "hive-offers.js", "hive-trades.js", "ask-bar.js", "a
   assert.doesNotMatch(s, /innerHTML\s*=\s*(?!["'][^"']*["']\s*;|SVG|ICON|X_)[^;]*(?:\.(?:title|does|words|why|line|detail|name|note)\b)/, `${f} puts the Hive's words in as markup`);
   assert.doesNotMatch(s, /stand-in|hiveStandIn/, `${f} carries made-up data`);
 }
+// Trading is practice, and every place that speaks of it says so: nobody else is there, no honey is worth
+// anything, and there is no check that a sentence could promise.
+{
+  const says = (f, re, why) => assert.match(read(f), re, `${f}: ${why}`);
+  says("agents.js", /practice trades with made-up people/, "the window's own line");
+  says("hive-trades.js", /the people and the honey are made up/, "the honey's line");
+  says("approvals.html", /The Hive is practice: its people and honey are made up\./, "the page's own line");
+  for (const f of ["agents.js", "hive.js", "hive-offers.js", "hive-trades.js", "ask-bar.js", "approvals.html"]) assert.doesNotMatch(read(f), /safety check|trades with other people/, f);
+  const words = readFileSync(new URL("../src/lib/buzzy/hive/words.ts", import.meta.url), "utf8");
+  const lines = words.slice(words.indexOf("export function askLine"), words.indexOf("export const lookWords")).match(/case "hive_[^\n]+/g);
+  assert.equal(lines.length, 6);
+  for (const l of lines) {
+    assert.match(l, /practice Hive|made-up (?:maker|buyer)/, l);
+    assert.doesNotMatch(l, /\} honey\b/, l);
+  }
+}
+{ // A mode the server couldn't read pauses the approvals without being called Lockdown
+  const { D } = load({ change: (j) => (j.items ? { ...j, paused: true, unread: true } : j) });
+  const r = await D.approvals();
+  assert.deepEqual([r.paused, r.unread], [true, true]);
+  assert.deepEqual([(await load({ mode: "lockdown" }).D.approvals()).unread], [false]);
+  assert.match(read("approvals.html"), /unread \? "Your privacy mode couldn\\u2019t be read/);
+}
+{ // A colony's example name is work or a hobby, never something private
+  const themes = read("agents.js").match(/var THEMES = \[[\s\S]*?\n {2}\];/)[0];
+  assert.ok(themes.match(/name: "/g).length >= 8);
+  assert.doesNotMatch(themes, /name: "[^"]*(?:health|family|money|legal)|purpose: "[^"]*(?:health|wellbeing|family|money)/i);
+}
 console.log("hive-screens: Lockdown asks nothing, prices and risks fail safe, answers go as given");
