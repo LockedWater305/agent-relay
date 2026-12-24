@@ -236,7 +236,7 @@
         ],
         "pages": [
           "talk",
-          "index",
+          "library",
           "memory",
           "remember",
           "experts",
@@ -254,7 +254,7 @@
         ],
         "pages": [
           "talk",
-          "index",
+          "library",
           "memory",
           "remember",
           "experts",
@@ -279,7 +279,7 @@
           "src/lib/buzzy/paper.ts"
         ],
         "pages": [
-          "index"
+          "library"
         ],
         "routes": [
           "/api/buzzy/documents",
@@ -295,7 +295,7 @@
           "src/lib/buzzy/paper.ts"
         ],
         "pages": [
-          "index"
+          "library"
         ],
         "routes": [
           "/api/buzzy/documents",
@@ -657,7 +657,6 @@
         ],
         "routes": [
           "/api/buzzy/search",
-          "/api/buzzy/search-status",
           "/api/search-token"
         ]
       },
@@ -747,10 +746,11 @@
           "/api/buzzy/runs"
         ],
         "migrations": [
-          "0049_buzzy_graphs.sql"
+          "0049_buzzy_graphs.sql",
+          "0055_local_graph_revisions.sql"
         ]
       },
-      "note": "/buzzy/graph renders on the local runtime; graphs are per-install in PGlite."
+      "note": "/buzzy/graph renders on the local runtime; graphs are per-install in PGlite. 0055_local_graph_revisions.sql is the desktop line's own: installs have run it, and scripts/migrate.mjs never runs it on the website."
     },
     {
       "id": "frontier.ranking",
@@ -986,7 +986,7 @@
       "id": "art.canvas",
       "name": "Sketch — compose a board and render an image",
       "owner": "buzzy",
-      "state": "web-only",
+      "state": "both",
       "web": {
         "evidence": [
           "src/lib/buzzy/art.ts",
@@ -1002,16 +1002,26 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "not ported: the local runtime has no art route, canvas, project page or turn log"
+        "evidence": [
+          "src/lib/buzzy/art.ts",
+          "src/lib/buzzy/art.nitro.ts",
+          "public/buzzy/sketch.html",
+          "docs/beezilla/SKETCH.md"
+        ],
+        "pages": [
+          "sketch"
+        ],
+        "routes": [
+          "/api/buzzy/art"
+        ]
       },
-      "why": "New surface: image generation needs the provider's chat-completions image modality and a plan quota (imagesPerDay). Desktop runs its own runtime and ships without it until phase 5."
+      "note": "One code on both lines since the desktop line took in main. What differs in the app: docs/beezilla/DESKTOP-APP.md."
     },
     {
       "id": "project.workspace",
       "name": "Project page — deliverables, activity log, transcript",
       "owner": "buzzy",
-      "state": "web-only",
+      "state": "both",
       "web": {
         "evidence": [
           "public/buzzy/project.html",
@@ -1027,10 +1037,20 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "not ported: the local runtime has no art route, canvas, project page or turn log"
+        "evidence": [
+          "public/buzzy/project.html",
+          "src/lib/buzzy/chat.nitro.ts",
+          "migrations/0052_buzzy_project_deliverables.sql"
+        ],
+        "pages": [
+          "project"
+        ],
+        "routes": [
+          "/api/buzzy/projects",
+          "/api/buzzy/sessions"
+        ]
       },
-      "why": "Thread -> project -> deliverable hierarchy with a derived status. Desktop still lists jobs without deliverables or a turn log."
+      "note": "One code on both lines since the desktop line took in main. What differs in the app: docs/beezilla/DESKTOP-APP.md."
     },
     {
       "id": "inference.music-token",
@@ -1073,7 +1093,7 @@
       "id": "projects.schema",
       "name": "Project -> deliverable link + per-turn log",
       "owner": "buzzy",
-      "state": "web-only",
+      "state": "both",
       "web": {
         "evidence": [
           "migrations/0052_buzzy_project_deliverables.sql",
@@ -1088,15 +1108,25 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "desktop assets have no job_id/session_id and no turn log yet — phase 5"
-      }
+        "evidence": [
+          "migrations/0052_buzzy_project_deliverables.sql",
+          "src/lib/buzzy/server.ts",
+          "src/lib/buzzy/chat.nitro.ts"
+        ],
+        "routes": [
+          "/api/buzzy/projects"
+        ],
+        "migrations": [
+          "0052_buzzy_project_deliverables.sql"
+        ]
+      },
+      "note": "One code on both lines since the desktop line took in main. What differs in the app: docs/beezilla/DESKTOP-APP.md."
     },
     {
       "id": "mission.lanes",
       "name": "Mission lanes + project lane enforcement",
       "owner": "buzzy",
-      "state": "web-only",
+      "state": "both",
       "web": {
         "evidence": [
           "migrations/0052_mission_lanes.sql",
@@ -1108,16 +1138,23 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "not yet in the desktop bundle (reported by the parity gate as bundle drift)"
-      }
+        "evidence": [
+          "migrations/0052_mission_lanes.sql",
+          "migrations/0053_project_lanes_enforce.sql"
+        ],
+        "migrations": [
+          "0052_mission_lanes.sql",
+          "0053_project_lanes_enforce.sql"
+        ]
+      },
+      "note": "One code on both lines since the desktop line took in main. What differs in the app: docs/beezilla/DESKTOP-APP.md."
     },
     {
       "id": "cloud.sync",
       "name": "This computer and the cloud: the account comes down by itself; what is made on the computer is pushed only with a yes",
       "owner": "buzzy",
-      "state": "web-only",
-      "note": "Both halves are in main's src (BZ_RUNTIME decides which answers). The desktop line gets them with its next merge of main; flip this entry to 'both' in that merge. docs/beezilla/CLOUD-SYNC.md.",
+      "state": "both",
+      "note": "One code on both lines since the desktop line took in main. What differs in the app: docs/beezilla/DESKTOP-APP.md.",
       "web": {
         "evidence": [
           "src/lib/buzzy/cloudSync.ts",
@@ -1136,16 +1173,29 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "not merged into feat/local-runtime yet; the Connect window can open the website's /buzzy/cloud?code=… link."
+        "evidence": [
+          "src/lib/buzzy/cloudSync.ts",
+          "src/lib/buzzy/cloudSyncCloud.ts",
+          "src/lib/buzzy/cloudSyncLocal.ts",
+          "src/lib/buzzy/cloudSync.nitro.ts"
+        ],
+        "pages": [
+          "cloud"
+        ],
+        "routes": [
+          "/api/buzzy/sync"
+        ],
+        "migrations": [
+          "0085_buzzy_cloud_sync.sql"
+        ]
       }
     },
     {
       "id": "setup.flow",
       "name": "Setting up BeeZilla in eight steps, the mode as one setting, and Share on each board",
       "owner": "buzzy",
-      "state": "web-only",
-      "note": "Made for both (BZ_RUNTIME decides the few sentences that differ). The desktop line gets it with its next merge of main; flip this entry to 'both' in that merge. docs/beezilla/SETUP.md.",
+      "state": "both",
+      "note": "One code on both lines since the desktop line took in main. What differs in the app: docs/beezilla/DESKTOP-APP.md.",
       "web": {
         "evidence": [
           "src/lib/buzzy/setup.ts",
@@ -1165,8 +1215,22 @@
         ]
       },
       "desktop": {
-        "evidence": [],
-        "note": "not merged into feat/local-runtime yet."
+        "evidence": [
+          "src/lib/buzzy/setup.ts",
+          "src/lib/buzzy/setupSteps.ts",
+          "src/lib/buzzy/boardShare.ts",
+          "public/buzzy/mode-setting.js"
+        ],
+        "pages": [
+          "setup"
+        ],
+        "routes": [
+          "/api/buzzy/setup"
+        ],
+        "migrations": [
+          "0110_buzzy_setup.sql",
+          "0111_buzzy_board_sharing.sql"
+        ]
       }
     }
   ],
