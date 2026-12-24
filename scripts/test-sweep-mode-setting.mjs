@@ -195,6 +195,20 @@ if (setting) {
   await p.press(p.id("privacyBtn")); await p.press(p.radio("open")); await p.press(p.id("privacyYes"));
   check("…also when only the answer to Yes says so", p.id("privacyConfirmText").textContent === "Not on this computer." && p.id("privacyYes").hidden && p.mode() === "advocate");
 
+  // The app and the website each keep a mode (src/lib/buzzy/appMode.ts): said when there are two.
+  check("with one mode to speak of, nothing about another is shown", p.id("privacyWhere").hidden && p.win.BeeZillaMode.where() === null && p.radio("open").attrs["aria-disabled"] === "false");
+  const where = { here: "app", says: "This is the app's.", link: { label: "Change the website's mode", url: "https://beezilla.example/buzzy/setup#mode" } };
+  const words = { advocate: "Advocate here.", lockdown: "Lockdown here.", open: "Open there." };
+  p = await page({ account: { mode: "advocate", saved: true, openAvailable: false, openSays: "Open needs the website.", where, words } });
+  const line = p.id("privacyWhere"), link = line.kids.find((k) => k.className === "bzs-link");
+  check("in the app it says which mode this is, and links to the website's in the browser", !line.hidden && line.kids[0].textContent === "This is the app's." && link.textContent === where.link.label && link.href === where.link.url && link.target === "_blank");
+  check("…the modes are described as they are there", p.id("privacyDesc").textContent === "Advocate here." && p.radio("lockdown").attrs["aria-label"] === "Lockdown: Lockdown here.");
+  check("…and Open is marked as off with its reason in view, before anything is pressed", p.radio("open").attrs["aria-disabled"] === "true" && p.id("privacyOpenOff").textContent === "Open needs the website." && p.puts.length === 0);
+  p = await page({ account: { mode: "advocate", saved: true, openAvailable: true, where: { here: "website", says: "This is the website's." }, words } });
+  check("on the website with a linked computer the modes keep their own words", p.id("privacyWhere").kids.length === 1 && /looks for opportunities/.test(p.id("privacyDesc").textContent));
+  p = await page({ account: { mode: "advocate", saved: true, where: { here: "app", says: "Here.", link: { label: "x", url: "javascript:alert(1)" } } } });
+  check("only a web address becomes a link", p.id("privacyWhere").kids.length === 1);
+
   p = await page({ stored: "open", account: { mode: "advocate", saved: false } });
   check("an Open kept only in this browser is not a yes", p.mode() === "advocate" && p.puts.length === 0);
   p = await page({ stored: "lockdown", account: { mode: "advocate", saved: false } });

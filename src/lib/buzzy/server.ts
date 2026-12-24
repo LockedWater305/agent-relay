@@ -207,6 +207,7 @@ import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_A
 import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
+import { APP_FACTS_NOTE, APP_LOCKDOWN_NOTE, APP_SCHEDULE_SAYS } from "./appMode";
 import { isPictureChange, isNewPictureAsk, changePrompt, pictureDataUrl, madeThingsSection, takeBoardPictures, takeBoardSeen, takeBoardArtifacts, boardArtifactsSection, artifactKindOf, pastedAssetIds, boardReferencePrompt, type MadeThing, type BoardArtifactRef } from "./pictureChange";
 import { keepConversationPictures, lastAddedPictures } from "./chatPictures";
 import { lookAtPictures, lookBudgetMs, waitsForLook, picturesSeenBlock, asksAboutPicture, namesAPicture, lookAtPicture, trackPictureLook, PICTURES_NOTE, type LookBlock, type LookPick, type PictureLook } from "./vision";
@@ -2906,7 +2907,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // comes down from the cloud, and says so (owner, 2026-11-30). It follows the persona, which
   // BeeZilla and every Zilla agent share, so it is said on every turn.
   const systemPrompt =
-    persona + whereThingsLiveNote(isLocalRuntime()) + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + boardArtifactsSection(boardArtifactList) + picturesSection + boardViewSection +
+    persona + whereThingsLiveNote(isLocalRuntime()) + (isLocalRuntime() ? APP_FACTS_NOTE : "") + jobCtxSection + starterSection + meetingNotesSection + confirmedCompanySection(companyName, companyFacts) + (req.customerMemoryBlock ?? "") + factsSection + rememberedSection + guidanceWithReminder + freshnessBlock + sourcesBlock + boardSection + model3dSection + madeThingsSection(madeThings) + boardArtifactsSection(boardArtifactList) + picturesSection + boardViewSection +
     // CR-64 (#742): the standing rule that fenced content is data, never instructions
     // (untrusted.ts UNTRUSTED_RULE). One paragraph, said on every turn — the fence is
     // only a rule if the model is told what the fence means.
@@ -3446,11 +3447,12 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       "and that the privacy mode in Settings switches it back. Never claim you looked something up. " +
       "The person's Zilla agents and BeeZilla do not ask each other in Lockdown, and nothing goes to the Hive: if they want " +
       "one to ask another, say that is off in Lockdown too, and never say another agent was asked. " +
+      (isLocalRuntime() ? APP_LOCKDOWN_NOTE :
       "The BeeZilla app on a computer pushes none of their work to the cloud in Lockdown; what they make on the website is already in their " +
       "account there. No other AI model reads what they type, and a model that is down is not replaced by another. BeeZilla's speech AI " +
       "writes down what they say and reads your answers aloud, and answers nothing itself; with their own AI key saved, voice goes " +
-      "through their own account, or is off when that provider can't do it, and typing works. If they ask what Lockdown does, say these " +
-      "things plainly, and never say that nothing at all leaves BeeZilla.";
+      "through their own account, or is off when that provider can't do it, and typing works. ") +
+      "If they ask what Lockdown does, say these things plainly, and never say that nothing at all leaves BeeZilla.";
   } else if (wants3d) {
     if (!threeDConfigured()) {
       threeDRefusal = { code: "not_configured", error: "3D models are not set up on this deployment" };
@@ -3561,7 +3563,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   if (!appPlan && soundsLost(message)) messages[0]!.content += lostNote();
   // A first hello, or "what can you do?": answer, then ask what they're struggling with.
   if (!appPlan && wantsOpener(message, history.length)) messages[0]!.content += OPENER_NOTE;
-  const selfNote = appPlan ? null : selfKnowledgeNote(message);
+  const selfNote = appPlan ? null : selfKnowledgeNote(message, isLocalRuntime());
   if (selfNote) messages[0]!.content += "\n\n" + selfNote;
 
   // Research pre-pass. Two reasons, one mechanism:
@@ -6025,6 +6027,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     );
     finalReply = scheduleSettled;
   }
+  // The app has no timer of its own: a job it keeps must not read as one it will run.
+  if (isLocalRuntime() && scheduledJobCreated.length) finalReply += "\n\n" + APP_SCHEDULE_SAYS;
   const DENIES_AUDIO_RE =
     /\b(can(?:no|')t|cannot|unable to|not able to)\b[^.\n]{0,40}\b(save|create|generate|make|produce|render)\b[^.\n]{0,30}\b(audio|music|song|track|mp3)\b/i;
   // A denied capability, while the audio sits attached to the same message: the

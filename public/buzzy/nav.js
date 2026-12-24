@@ -2442,6 +2442,11 @@
       sec("music").hidden = true;
       q(".bzs-note").textContent = "Your usage couldn\u2019t be loaded just now. Open this again in a moment.";
     }
+    // The app on a computer has no plan of its own (appMode.ts): it says where plans are.
+    function planElsewhere(says) {
+      planUnavailable();
+      q(".bzs-note").textContent = says;
+    }
     function planLoading() {
       var badge = q(".bzs-plan");
       badge.hidden = false;
@@ -2485,6 +2490,7 @@
           if (mine !== seq) return;
           if (d && d.signedOut) { showSignedIn(false); return; }
           if (d && d.ok && d.plan) paintPlan(d);
+          else if (d && d.ok && d.local) planElsewhere(String(d.says || ""));
           else planUnavailable();
         });
         getJSON("/api/wallet").then(function (d) {

@@ -29,13 +29,15 @@
  */
 import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
-import { getSql } from "@/lib/db";
+import { getSql, type Sql } from "@/lib/db";
+import { modeWhere } from "./appMode";
 import { CLOUD_COMES_DOWN, NEVER_OVERWRITTEN, isLocalRuntime } from "./cloudSync";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 import {
   FILE_MAX_BYTES, approveLinkCode, collectDeviceKey, describeLinkCode, deviceOf, deviceStatus, fileForDevice, listDevices,
   pullPage, receiveFile, receiveRows, startLinkCode, unlinkDevice,
 } from "./cloudSyncCloud";
+import { MODE_NAMES, readMode } from "./openBoards";
 import {
   checkLink, cloudFileHere, ensureCloudPuller, linkStatus, pullNow, pushUnits, resolveConflict, startLink, unlink,
 } from "./cloudSyncLocal";
@@ -73,6 +75,14 @@ async function body(event: any): Promise<Record<string, unknown>> {
   }
 }
 
+/** Which mode this side is in, and that the other side keeps its own. Nothing on the website until a computer is linked. */
+async function modeOnPage(sql: Sql, userId: string): Promise<{ mode?: { name: string; says: string; link?: { label: string; url: string } } }> {
+  const where = await modeWhere(sql, userId);
+  if (!where) return {};
+  try { return { mode: { name: MODE_NAMES[(await readMode(sql, userId)).mode], says: where.says, ...(where.link ? { link: where.link } : {}) } }; }
+  catch { return {}; } // a mode that can't be read isn't named
+}
+
 const status = (r: { ok: boolean; status?: number }) => (r.ok ? 200 : r.status ?? 400);
 
 export default defineEventHandler(async (event) => {
@@ -91,7 +101,7 @@ export default defineEventHandler(async (event) => {
     ensureCloudPuller();
     const user = await getSessionUserFromHeaders(h);
     if (!user) return json(401, { ok: false, error: "Sign in required", code: "signed_out" });
-    if (which === "status" && method === "GET") return json(200, await linkStatus(sql, user.id));
+    if (which === "status" && method === "GET") return json(200, { ...(await linkStatus(sql, user.id)), ...(await modeOnPage(sql, user.id)) });
     if (which === "link" && method === "POST") {
       const r = await startLink(sql, user.id, {}, (await body(event)).name);
       return json(status(r), r);
@@ -194,7 +204,7 @@ export default defineEventHandler(async (event) => {
   const user = await getSessionUserFromHeaders(h);
   if (!user) return json(401, { ok: false, error: "Sign in required", code: "signed_out" });
   if (which === "status" && method === "GET") {
-    return json(200, { ok: true, local: false, words: { cloud: CLOUD_COMES_DOWN, neverOverwritten: NEVER_OVERWRITTEN }, devices: await listDevices(sql, user.id) });
+    return json(200, { ok: true, local: false, words: { cloud: CLOUD_COMES_DOWN, neverOverwritten: NEVER_OVERWRITTEN }, devices: await listDevices(sql, user.id), ...(await modeOnPage(sql, user.id)) });
   }
   if (which === "link-code" && method === "GET") {
     const r = await describeLinkCode(sql, query.get("code"));

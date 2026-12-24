@@ -19,7 +19,10 @@ export interface SelfAnswer {
   q: string;
   a: string;
   sources: { file: string; symbol: string }[];
+  /** Where it is true. In the app, a website-only answer is given with ONLY_ON_WEBSITE after it. */
   surfaces: ("website" | "desktop")[];
+  /** The answer inside the app on a computer, where it differs. */
+  app?: string;
   limits?: string;
 }
 
@@ -111,13 +114,14 @@ export function relevantAnswers(message: string, k = 5): SelfAnswer[] {
 }
 
 const NOTE_LIMIT = 2500;
+const ONLY_ON_WEBSITE = " (This is on the website only. In the app they are using now it isn't available: say so, and that they can push the work to the cloud and do it there.)";
 
 /**
  * The system note for a question about BeeZilla, or null for anything else.
  * It tells the model to answer from these facts and to say it is not sure when
  * they do not cover the question — never to invent a feature, plan or setting.
  */
-export function selfKnowledgeNote(message: string): string | null {
+export function selfKnowledgeNote(message: string, local = false): string | null {
   if (!isAboutBeeZilla(message)) return null;
   let note =
     "VERIFIED FACTS ABOUT BEEZILLA — the owner is asking about BeeZilla itself. Answer from these facts in plain words. " +
@@ -126,7 +130,8 @@ export function selfKnowledgeNote(message: string): string | null {
   const found = relevantAnswers(message, 5);
   if (!found.length) return note + "\n(No verified fact matches this question.)";
   for (const f of found) {
-    const line = `\nQ: ${f.q}\nA: ${f.a}` + (f.limits ? ` (Limit: ${f.limits})` : "");
+    const line = `\nQ: ${f.q}\nA: ${(local && f.app) || f.a}` + (f.limits ? ` (Limit: ${f.limits})` : "") +
+      (local && !f.surfaces.includes("desktop") ? ONLY_ON_WEBSITE : "");
     if (note.length + line.length > NOTE_LIMIT) break;
     note += line;
   }

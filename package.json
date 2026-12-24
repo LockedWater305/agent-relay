@@ -83,7 +83,7 @@
     "pretest:cite-guard": "node scripts/probe-hive-screens.mjs",
     "test:cite-guard": "node scripts/probe-cite-guard.mjs",
     "posttest:cite-guard": "node scripts/probe-privacy-note.mjs",
-    "pretest:brand-export": "node scripts/probe-setup.mjs && node scripts/probe-setup-talk.mjs",
+    "pretest:brand-export": "node scripts/probe-setup.mjs && node scripts/probe-setup-talk.mjs && node scripts/probe-desktop-pages.mjs",
     "posttest:brand-export": "node scripts/probe-board-share.mjs",
     "test:brand-export": "node scripts/probe-brand-export.mjs",
     "test:board-wheel": "node scripts/probe-board-wheel.mjs",

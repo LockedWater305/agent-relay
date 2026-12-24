@@ -1468,6 +1468,13 @@
         if (current !== "scheduled" || !listEl.isConnected) return;
         var j = got[1];
         if (!j || !Array.isArray(j.scheduled)) { listEl.innerHTML = '<p class="ob-empty">Your scheduled tasks couldn’t be loaded. Try again in a moment.</p>'; return; }
+        // The app keeps repeating work but has no timer for it: it says so above the list (appMode.ts).
+        if (typeof j.says === "string" && j.says) {
+          var note = document.createElement("p");
+          note.className = "ob-empty";
+          note.textContent = j.says;
+          listEl.parentNode.insertBefore(note, listEl);
+        }
         var jobs = j.scheduled;
         var bots = [{ id: "bzilla", name: "BeeZilla" }].concat((A && A.list ? A.list() : []).map(function (a) { return { id: a.id, name: a.name }; }));
         // A job whose bot was removed (it still runs) shows under BeeZilla, never under no one.

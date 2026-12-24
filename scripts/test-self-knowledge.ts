@@ -26,7 +26,8 @@ function check(ok: unknown, label: string): void {
 // understand my pictures?" (sk-057) met in one merge, 2026-11-29.
 // 61 since the cloud and the BeeZilla app on a computer (sk-058…061, owner 2026-11-30: "the
 // agents should know that and make that clear to the user").
-check(SELF_ANSWERS.length === 61, `exactly 61 answers (got ${SELF_ANSWERS.length})`);
+// 63 since the app on a computer answers for itself: what it does when closed, and where its AI is set (sk-062, sk-063).
+check(SELF_ANSWERS.length === 63, `exactly 63 answers (got ${SELF_ANSWERS.length})`);
 const ids = new Set<string>();
 const root = resolve(import.meta.dirname, "..");
 const fileText = new Map<string, string>();

@@ -124,6 +124,16 @@
   // The desktop app has no one to share with: the server says so (openAvailable: false) and
   // refuses Open there; the question then says why instead of offering a Yes.
   var openSays = "";
+  // The app on a computer and the website each keep a mode of their own (appMode.ts). When there are
+  // two, the server says which one this is, and the app gives its own sentence for each mode.
+  var where = null;
+  function hearWhere(j) {
+    if (!j || !j.where || typeof j.where.says !== "string") return;
+    where = j.where;
+    if (where.here === "app" && j.words) ORDER.forEach(function (m) { if (typeof j.words[m] === "string") MODES[m].desc = j.words[m]; });
+    if (j.openAvailable === false && j.openSays) openSays = String(j.openSays);
+    tell("bz:mode-where");
+  }
 
   // Resolves { ok, status, confirmNeeded, confirm }. Nothing here throws.
   function save(body) {
@@ -227,6 +237,8 @@
    *   BeeZillaMode.get()              "advocate" | "lockdown" | "open"
    *   BeeZillaMode.saved()            the account holds a choice the person made
    *   BeeZillaMode.info()             { confirm, openSays }: the question Open asks, and why it isn't here
+   *   BeeZillaMode.where()            null, or { here: "app"|"website", says, link?: { label, url } }: which of two
+   *                                   modes this is, and where the other is changed (event "bz:mode-where")
    *   BeeZillaMode.unsaved()          the sentence that says Lockdown is not on the account yet, or ""
    *                                   (event "bz:mode-unsaved" when that changes)
    *   BeeZillaMode.ready              resolves once the account has answered (or could not be reached)
@@ -241,6 +253,7 @@
     get: read,
     saved: function () { return accountHas; },
     info: function () { return { confirm: confirmSaid || CONFIRM_FALLBACK, openSays: openSays }; },
+    where: function () { return where; },
     unsaved: function () { return notSaved && owed() ? NOT_SAVED : ""; },
     ready: null,
     order: ORDER,
@@ -268,7 +281,7 @@
         if (r.status === 401) sure = true; // signed out: there is no account to be in Lockdown
         return r.ok ? r.json() : null;
       })
-      .then(function (j) { hearVoice(j); return j && j.ok && MODES[j.mode] ? j : null; });
+      .then(function (j) { hearVoice(j); hearWhere(j); return j && j.ok && MODES[j.mode] ? j : null; });
   }
   // The first ask failed. Ask a few times more, but only to be sure, and only ever towards
   // Lockdown: a late answer must not undo what the person chose here meanwhile.

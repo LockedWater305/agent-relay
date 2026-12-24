@@ -106,6 +106,7 @@ body[data-bz-active="setup"] :is(#bzNav, .bz-navbar, #bzChrome .bz-co-wrap) { di
 .su-ask p { margin: 0 0 .7rem; }
 .su-acts { display: flex; flex-wrap: wrap; gap: .6rem; }
 .su-after { margin: 1rem 0 0; max-width: 68ch; }
+.su-where-mode a { color: #FFC107; }
 .su-strong { margin: 1rem 0 0; padding: .8rem 1rem; max-width: 68ch; border: 1px solid #6A6A6A; background: #191919; color: #F4F4F4; font-size: 1.05rem; }
 
 /* ── Connect an AI ─────────────────────────────────────────────────────────── */

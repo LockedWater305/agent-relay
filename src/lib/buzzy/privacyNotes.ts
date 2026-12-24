@@ -10,7 +10,7 @@
  * nothing is refused because of it. The words are in privacy-note.js and key-check.js.
  */
 import type { Sql } from "@/lib/db";
-import { isLocalRuntime } from "./cloudSync";
+import { appOwnAccount } from "./appMode";
 import type { Reply } from "./openBoards";
 import { isPrivateHost, ownKeyFor } from "./userKeys";
 
@@ -32,9 +32,9 @@ export function kindOfAddress(address: string): NoteKind | null {
 export async function noteKinds(sql: Sql, userId: string): Promise<NoteKind[]> {
   const own = await ownKeyFor(sql, userId);
   let kind = own.kind === "ready" ? kindOfAddress(own.override.baseUrl) : null;
-  // The app on a computer keeps its main key in its own settings page. Only Google's is told apart
-  // there: any other address may be BeeZilla's own account.
-  if (own.kind !== "ready" && isLocalRuntime() && kindOfAddress(process.env.BZ_CHAT_BASE_URL?.trim() ?? "") === "google-key") kind = "google-key";
+  // The app on a computer keeps its main key in its own Settings window. It counts when it is theirs,
+  // and not when the app answers on their BeeZilla account (appMode.ts tells the two apart).
+  if (own.kind !== "ready") kind = kindOfAddress(appOwnAccount()?.baseUrl ?? "");
   return kind ? [kind] : [];
 }
 

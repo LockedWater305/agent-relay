@@ -49,6 +49,8 @@
     '<button type="button" class="fold-item" role="radio" data-mode="open" aria-checked="false">Open</button>',
     "</div>",
     '<div class="bzm-desc" id="privacyDesc"></div>',
+    // Which of two modes this is (the app's or the website's), and why Open isn't here. Empty when there is one.
+    '<div class="bzm-where" id="privacyWhere" hidden></div>',
     // What went wrong with a save, said once when it happens (role=status reads it out).
     '<div class="bzm-said" id="privacySaid" role="status"></div>',
     '<div class="bzm-confirm" id="privacyConfirm" role="group" aria-labelledby="privacyConfirmHead" aria-describedby="privacyConfirmText" hidden>',
@@ -94,9 +96,34 @@
     section.hidden = false;
     function el(id) { return document.getElementById(id); }
     var desc = el("privacyDesc"), said = el("privacySaid"), question = el("privacyConfirm");
+    var whereBox = el("privacyWhere");
     var text = el("privacyConfirmText"), err = el("privacyConfirmErr"), yesBtn = el("privacyYes"), noBtn = el("privacyNo");
     var radios = Array.prototype.slice.call(section.querySelectorAll('[role="radio"]'));
 
+    function paintWhere() {
+      var w = M.where ? M.where() : null, off = M.info().openSays;
+      whereBox.textContent = "";
+      whereBox.hidden = !w;
+      if (!w) return;
+      var says = document.createElement("p");
+      says.textContent = w.says;
+      whereBox.appendChild(says);
+      if (w.link && /^https?:\/\//.test(w.link.url)) {
+        var a = document.createElement("a");
+        a.className = "bzs-link";
+        a.textContent = w.link.label;
+        a.href = w.link.url;
+        a.target = "_blank"; // the app opens it in the browser
+        a.rel = "noopener noreferrer";
+        whereBox.appendChild(a);
+      }
+      if (off) {
+        var why = document.createElement("p");
+        why.id = "privacyOpenOff";
+        why.textContent = off;
+        whereBox.appendChild(why);
+      }
+    }
     function paint() {
       var mode = M.get(), m = M.words(mode);
       sign.innerHTML = '<span class="pv-icons">' + iconsFor(mode) + '</span><span class="pv-label">' + m.label + "</span>";
@@ -113,7 +140,12 @@
         // Each choice says what it does, under the pointer and to a screen reader.
         r.title = w.desc;
         r.setAttribute("aria-label", w.label + ": " + w.desc);
+        // Open where nobody can be shared with: in view, marked as off, and pressing it says why.
+        var off = rm === "open" && !!M.info().openSays;
+        r.setAttribute("aria-disabled", off ? "true" : "false");
+        if (off) r.title = M.info().openSays;
       });
+      paintWhere();
     }
     function onRadio() { return section.querySelector('[role="radio"][aria-checked="true"]'); }
     function asking() { return !question.hidden; }
@@ -206,6 +238,8 @@
     window.addEventListener("bz:privacy", function () { said.textContent = M.unsaved(); paint(); });
     // Lockdown that has not reached the account, on this page or one before it; "" once it has.
     window.addEventListener("bz:mode-unsaved", function () { said.textContent = M.unsaved(); });
+
+    window.addEventListener("bz:mode-where", paint);
 
     window.BeeZillaModeSetting = { open: show };
     said.textContent = M.unsaved();

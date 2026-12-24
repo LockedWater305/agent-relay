@@ -58,7 +58,7 @@ export function whyStopped(mode: PrivacyMode | null, madeIn: unknown, pausedAt: 
 
 export const SAYS = {
   lockdown: "Lockdown is on, so boards can't be shared. You can change the mode in Settings.",
-  local: `Sharing works on ${HOST}. The BeeZilla app on a computer has no public address to share from.`,
+  local: `Sharing works on ${HOST}. The BeeZilla app on a computer has no public address to share from. Push this conversation to the cloud (Settings, then Cloud), and share it on the website.`,
   unread: "Your privacy mode couldn't be read, so nothing is shared right now. Try again in a moment.",
   noTeam: "There's nobody on your team yet. To invite someone, press Share on a document BeeZilla made, then Selected team.",
   notOpenYet: "Not open yet. Sharing one board with everyone on BeeZilla is switched off for now.",

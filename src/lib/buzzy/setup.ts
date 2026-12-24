@@ -13,6 +13,7 @@
  * conversations isn't built.
  */
 import type { Sql } from "@/lib/db";
+import { appAi, modeWhere } from "./appMode";
 import { OPEN_NOT_HERE, readMode, type Reply } from "./openBoards";
 import { BEING_BUILT, LEVEL_CHOICES, STEP_IDS, isLevel, isStep, modeChoices, setupSteps, type Level, type SetupFacts, type StepId } from "./setupSteps";
 import { canSeal, keySummary, noSealWords } from "./userKeys";
@@ -40,13 +41,16 @@ export async function readSetup(sql: Sql, userId: string): Promise<SetupState> {
 /** GET: everything the page shows, for this person on this copy of BeeZilla. */
 export async function getSetup(sql: Sql, userId: string, env: Env = process.env): Promise<Reply> {
   const [state, mode, key] = [await readSetup(sql, userId), await readMode(sql, userId), await keySummary(sql, userId)];
-  const facts: SetupFacts = { local: isLocal(env), ownKey: key.saved };
+  const ai = appAi(env);
+  const facts: SetupFacts = { local: isLocal(env), ownKey: key.saved, ...(ai ? { ai } : {}) };
+  const where = await modeWhere(sql, userId, env);
   return reply(200, {
     ok: true, facts,
     steps: setupSteps(facts), modes: modeChoices(facts), levels: LEVEL_CHOICES, building: BEING_BUILT,
     at: state.step, level: state.level, finished: state.finished,
     mode: { mode: mode.mode, saved: mode.saved },
     openAvailable: !facts.local, ...(facts.local ? { openSays: OPEN_NOT_HERE } : {}),
+    ...(where ? { where } : {}),
     // Said before a key is asked for: here one could not be locked away.
     ...(canSeal() ? {} : { keysOff: noSealWords() }),
   });
@@ -113,7 +117,7 @@ export async function setupRoute(sql: Sql, userId: string, method: string, body:
 
 // ── The first visit ──────────────────────────────────────────────────────
 
-/** Off unless this copy of BeeZilla sets BZ_SETUP_FIRST_VISIT=1. */
+/** Off unless this copy of BeeZilla sets BZ_SETUP_FIRST_VISIT=1. The app does (scripts/beezilla-local.mjs). */
 export const firstVisitOn = (env: Env = process.env) => (env.BZ_SETUP_FIRST_VISIT ?? "").trim() === "1";
 
 /** Words a shared or advertised link carries. They ask for nothing, so the visit is still a plain one. */
@@ -137,8 +141,13 @@ export function goesToSetup(f: FirstVisitFacts | null): boolean {
 export async function firstVisitFacts(sql: Sql, userId: string): Promise<FirstVisitFacts> {
   const state = await readSetup(sql, userId);
   const mode = await readMode(sql, userId);
+  // Work without a conversation counts too: an app from before conversations were kept has only
+  // projects, files or drawn workflows, and whoever made those is not new here.
   const talked = await sql<{ yes: boolean }>`
     SELECT (EXISTS (SELECT 1 FROM buzzy_sessions WHERE user_id = ${userId})
-      OR EXISTS (SELECT 1 FROM buzzy_chat_messages WHERE user_id = ${userId})) AS yes`;
+      OR EXISTS (SELECT 1 FROM buzzy_chat_messages WHERE user_id = ${userId})
+      OR EXISTS (SELECT 1 FROM buzzy_jobs WHERE user_id = ${userId})
+      OR EXISTS (SELECT 1 FROM buzzy_assets WHERE user_id = ${userId})
+      OR EXISTS (SELECT 1 FROM buzzy_graphs WHERE user_id = ${userId})) AS yes`;
   return { finished: state.finished, later: state.later, modeSaved: mode.saved, hasConversation: talked[0]?.yes === true };
 }

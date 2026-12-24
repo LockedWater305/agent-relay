@@ -72,6 +72,16 @@
     <h1 id="title">This computer and the cloud</h1>
     <div class="rule" id="rule"><p class="muted">Loading…</p></div>
 
+    <!-- The app and the website each keep a privacy mode of their own: which one this side is in, and
+         where the other is changed. Shown when there are two (appMode.ts). -->
+    <div class="card hidden" id="modeCard">
+      <h2>Privacy mode</h2>
+      <div class="line">
+        <div><div class="who" id="modeName"></div><div class="muted" id="modeSays"></div></div>
+        <div class="acts"><a class="btn alt" href="/buzzy/setup#mode">Change it here</a><a class="btn alt hidden" id="modeThere" target="_blank" rel="noopener noreferrer"></a></div>
+      </div>
+    </div>
+
     <!-- The BeeZilla app on a computer -->
     <section id="here" class="hidden">
       <div class="card" id="linkCard">
@@ -230,6 +240,16 @@
     });
   }
 
+  function showMode(m, local) {
+    $("modeCard").classList.toggle("hidden", !m);
+    if (!m) return;
+    $("modeName").textContent = m.name + (local ? " in this app" : " on the website");
+    $("modeSays").textContent = m.says;
+    var there = m.link && /^https?:\/\//.test(m.link.url);
+    $("modeThere").classList.toggle("hidden", !there);
+    if (there) { $("modeThere").href = m.link.url; $("modeThere").textContent = m.link.label; }
+  }
+
   var state = {};
   function showHere(d) {
     var pushWasOff = state.pushOff || "";
@@ -356,6 +376,7 @@
     return call("GET", "status").then(function (d) {
       if (d.httpStatus === 401) { $("signedOut").classList.remove("hidden"); $("rule").textContent = ""; return; }
       if (!d.ok) { rule([["", d.error || "This couldn't be loaded. Try again in a moment."]]); return; }
+      showMode(d.mode, d.local);
       if (d.local) showHere(d); else showCloud(d);
     });
   }
