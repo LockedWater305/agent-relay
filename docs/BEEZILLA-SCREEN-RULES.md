@@ -105,8 +105,11 @@ belong together", and is never used as decoration.
 
 1. **The point and the dent match**: the same depth and the same angle, on controls of the same height.
    The gap between them is a thin, even line that follows the slant.
-2. **A row reads in one direction.** The first control has a point at its end, the ones between have a
-   dent at the start and a point at the end, and the last has a dent at its start.
+2. **A row reads in one direction.** Every control has a point at its end, and every one but the first
+   a dent at its start.
+   **The outside ends point outward:** the far left of the first control and the far
+   right of the last are pointed like a button that stands alone, so the whole row reads as one shape.
+   This holds at every width and in every state, also in a row of one.
 3. **Where it belongs:**
    - the mode, in Settings: Lockdown, Advocate and Open;
    - the Talk button ("Talk to BeeZilla") and the state beside it ("Paused, press to continue");
