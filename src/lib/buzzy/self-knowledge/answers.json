@@ -574,7 +574,7 @@
   {
     "id": "sk-027",
     "q": "Which privacy mode do I start in?",
-    "a": "Everyone starts on Advocate, on the website and in the desktop app. Switching to Open asks you first and nothing is shared until you say yes. Once you pick a mode, it is saved to your account and applies everywhere you sign in.",
+    "a": "Everyone starts on Advocate, on the website and in the desktop app. Switching to Open asks you first and nothing is shared until you say yes. Once you pick a mode, it is saved to your account and applies everywhere you sign in. It is the first thing in Settings, and the button beside the gear shows which one you are on.",
     "sources": [
       {
         "file": "src/lib/buzzy/openBoards.ts",
@@ -587,6 +587,10 @@
       {
         "file": "public/buzzy/privacy.js",
         "symbol": "Saved to the account"
+      },
+      {
+        "file": "public/buzzy/mode-setting.js",
+        "symbol": "the sign beside the gear"
       }
     ],
     "surfaces": [

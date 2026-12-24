@@ -94,8 +94,8 @@
   // edge at twice the border's width and the clip trims the outer half, which leaves the border's own
   // width all the way round. A focused box gets a 2px accent line in place of the ring the clip cuts off.
   // A drop-down is drawn the same way (it paints no ::before either) and keeps the page's focus colour.
-  // The Talk bar round the button and the box is painted whole, not clipped: its privacy window opens
-  // out of it, and a clip would cut that off.
+  // The Talk bar round the button and the box is painted whole, not clipped: a clip would cut off
+  // whatever opens out of it.
   var wrapSelector = '.bz-search, .talk-field';
   var paintSelector = '.talk-bar';
   var fieldSelector = wrapSelector + ', ' + paintSelector + ', [data-bz-shaped-field], select';

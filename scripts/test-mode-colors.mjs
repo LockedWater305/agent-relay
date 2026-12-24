@@ -2,22 +2,23 @@
 // advocate should be yellow, lockdown should be red. But right now, the open icon is yellow…
 // So be careful with that."
 //
-// A guard that needs no browser, so CI can run it: it reads public/buzzy/privacy.css and holds
-// it to three rules.
+// A guard that needs no browser, so CI can run it: it reads public/buzzy/mode-setting.css and
+// holds it to four rules.
 //   1. Every colour a rule gives to ONE mode (its selector names data-mode="open" / "advocate" /
 //      "lockdown") is that mode's: green, yellow, red. Greys (white or dark label text) are fine.
 //   2. The button has a colour for each mode in every state a person can put it in: at rest,
-//      pointer over it, its picker open, keyboard focus, and the same in the light theme.
+//      pointer over it, Settings open, keyboard focus, and the same in the light theme.
 //      (Hover and the open picker once painted EVERY mode yellow, and Open had none of its own.)
 //   3. The states that belong to no mode (.privacy-btn:hover, [aria-expanded], :focus-visible)
 //      set no hue at all, because a hue there lands on all three modes.
+//   4. In Settings each choice has its colour in its word, and the one that is on is filled with it.
 // The picture itself is scripts/probe-mode-colors.mjs (a real browser, both themes).
 //   usage: node scripts/test-mode-colors.mjs
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
-const css = readFileSync(path.join(root, "public/buzzy/privacy.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+const css = readFileSync(path.join(root, "public/buzzy/mode-setting.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
 let failed = 0;
 const check = (name, ok, detail) => {
@@ -99,7 +100,7 @@ check("the stylesheet colours all three modes", ["open", "advocate", "lockdown"]
 const STATES = [
   ["at rest", (s, m, light) => s === `${light}.privacy-btn[data-mode="${m}"]`],
   ["pointer over it", (s, m, light) => s === `${light}.privacy-btn[data-mode="${m}"]:hover`],
-  ["picker open", (s, m, light) => s === `${light}.privacy-btn[data-mode="${m}"][aria-expanded="true"]`],
+  ["Settings open", (s, m, light) => s === `${light}.privacy-btn[data-mode="${m}"][aria-expanded="true"]`],
   ["keyboard focus", (s, m, light) => s === `${light}.privacy-btn[data-mode="${m}"]:focus-visible`],
 ];
 for (const [themeName, light] of [["dark", ""], ["light", ':root[data-theme="light"] ']]) {
@@ -115,6 +116,14 @@ for (const [themeName, light] of [["dark", ""], ["light", ':root[data-theme="lig
 const shared = rules.filter((r) => /^(?::root\[data-theme="light"\] )?\.privacy-btn(:hover|\[aria-expanded="true"\]|:focus-visible)?$/.test(r.selector) && !modeOf(r.selector));
 check("the button's mode-free states exist", shared.length >= 3);
 check("the button's mode-free states set no hue (it would land on all three modes)", shared.every((r) => hued(r.decls).length === 0), shared.filter((r) => hued(r.decls).length).map((r) => r.selector).join("; "));
+
+// 4. the setting itself: three choices, each in its colour, and the one that is on filled with it
+for (const mode of ["open", "advocate", "lockdown"]) {
+  const base = `#bzSettings .bzm-row > [data-mode="${mode}"]`;
+  const one = (sel, prop) => rules.filter((r) => r.selector === sel).flatMap((r) => hexes(r.decls[prop])).map(family);
+  check(`Settings: ${mode} is written in its colour`, one(base, "color").join() === WANT[mode], one(base, "color").join());
+  check(`Settings: ${mode}, when it is on, is filled with its colour`, one(`${base}[aria-checked="true"]`, "background").join() === WANT[mode], one(`${base}[aria-checked="true"]`, "background").join());
+}
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nall checks passed");
 process.exit(failed ? 1 : 0);
