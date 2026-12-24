@@ -2233,6 +2233,11 @@
       '<div class="bzs-h" role="heading" aria-level="3">Planner</div>',
       '<div class="bzs-row"><span class="bzs-muted">What BeeZilla repeats, and when</span><a class="bzs-link" href="/buzzy/planner">Open</a></div>',
       "</div>",
+      // What BeeZilla may do by herself, and what she asks about each time (approvals.html).
+      '<div class="bzs-sec" data-bzs="approvals">',
+      '<div class="bzs-h" role="heading" aria-level="3">Approvals</div>',
+      '<div class="bzs-row"><span class="bzs-muted">What BeeZilla may do without asking you</span><a class="bzs-link" href="/buzzy/approvals">Open</a></div>',
+      "</div>",
       // Every option and setting on one page, with a search, for when one isn't where you looked.
       '<div class="bzs-sec" data-bzs="all">',
       '<div class="bzs-row"><span class="bzs-muted">Can’t find a setting?</span><a class="bzs-link" href="/buzzy/options">All options</a></div>',
@@ -2325,6 +2330,7 @@
       // broken promise (QA of 8a81b5ec, room 14107 §1 nit a — the other personal
       // sections were hidden here and this one was missed).
       sec("planner").hidden = !on;
+      sec("approvals").hidden = !on;
       sec("all").hidden = !on;
     }
     function paintAccount(name, email) {
