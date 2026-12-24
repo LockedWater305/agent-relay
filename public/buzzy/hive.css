@@ -36,3 +36,49 @@
 .bzx-field input, .bzx-field select { font: inherit; font-size: 16px; min-height: 40px; width: 100%; padding: 6px 10px; background: #121212; color: #f2f2f2; border: 1px solid #5a5a5a; }
 @media (pointer: coarse), (max-width: 700px) { .bzx-btn, #bzHive .bzx-view, .bzx-field input, .bzx-field select { min-height: 44px; } }
 @media (forced-colors: active) { #bzHive .bzx-view[aria-selected="true"], .bzx-btn.is-yes { outline: 2px solid Highlight; outline-offset: -4px; } }
+
+/* ── Trades ── (hive-trades.js) */
+#bzHive .bzt-part { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+#bzHive .bzt-h { margin: 0; padding: 0; border: 0; font-size: 14px; font-weight: 800; line-height: 1.3; color: #fff; }
+#bzHive .bzt-part h4 { margin: 0; padding: 0; border: 0; font-size: 14px; font-weight: 700; line-height: 1.35; color: #fff; overflow-wrap: anywhere; }
+#bzHive .bzt-part p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+#bzHive .bzt-some { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+#bzHive .bzt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+#bzHive .bzt-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; background: #181818; border: 1px solid #262626; }
+#bzHive .bzt-way { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-block: 10px; border-top: 1px solid #2a2a2a; }
+#bzHive .bzt-meta { font-size: 13px; color: #b5b5b5; }
+#bzHive .bzt-meta .bzx-honey, #bzHive .bzt-sum .bzx-honey { color: #fff; }
+#bzHive .bzt-turn { font-size: 13px; color: #e8e8e8; }
+#bzHive .bzt-came { display: flex; flex-direction: column; gap: 4px; padding-left: 10px; border-left: 3px solid #4a4a4a; }
+#bzHive .bzt-came-h { font-size: 13px; font-weight: 700; color: #fff; }
+/* The steps: words, not buttons. The one it is at is the only one in the accent, and the line under the row says it too. */
+#bzHive .bzt-steps { list-style: none; }
+#bzHive .bzt-steps > li {
+  flex: 1 1 auto; min-height: 36px; display: flex; align-items: center; justify-content: center; text-align: center;
+  padding: 4px 14px 4px 15px; background: #1d1d1d; color: #a5a5a5; font-size: 12px; font-weight: 600; line-height: 1.15;
+}
+#bzHive .bzt-steps > li:first-child { padding-left: 8px; }
+#bzHive .bzt-steps > li:last-child { padding-right: 8px; }
+#bzHive .bzt-steps > .is-past { background: #333; color: #e8e8e8; }
+#bzHive .bzt-steps > .is-now { background: var(--bz-accent); color: var(--bz-accent-ink); font-weight: 800; }
+#bzHive .bzt-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
+#bzHive .bzt-toggle > span { min-width: 0; }
+#bzHive .bzt-arrow { flex: 0 0 auto; width: 12px; height: 12px; }
+#bzHive .bzt-toggle[aria-expanded="true"] .bzt-arrow { transform: rotate(90deg); }
+#bzHive .bzt-body { display: flex; flex-direction: column; gap: 8px; }
+#bzHive .bzt-body[hidden] { display: none; }
+#bzHive .bzt-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; padding-bottom: 8px; border-bottom: 1px solid #242424; font-size: 13px; line-height: 1.45; }
+#bzHive .bzt-line > * { min-width: 0; overflow-wrap: anywhere; }
+#bzHive .bzt-what { color: #b5b5b5; }
+#bzHive .bzt-line .bzt-end { flex: 0 0 auto; margin-left: auto; font-size: 13px; color: #cfcfcf; font-variant-numeric: tabular-nums; }
+#bzHive .bzt-link { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+#bzHive .bzt-ask { font-weight: 700; color: #fff; }
+#bzHive .bzt-pick { display: flex; align-items: center; gap: 8px; min-height: 40px; background: #2a2a2a; color: #f2f2f2; font-size: 14px; cursor: pointer; }
+#bzHive .bzt-pick:hover { background: #363636; }
+#bzHive .bzt-pick:has(input:checked) { font-weight: 800; background: #404040; }
+#bzHive .bzt-pick:has(input:focus-visible) { outline: 2px solid #fff; outline-offset: -4px; }
+#bzHive .bzt-stars > .bzt-pick { justify-content: center; gap: 5px; }
+#bzHive .bzt-why { display: flex; flex-direction: column; gap: 3px; }
+#bzHive .bzt-why > .bzt-pick { padding: 6px 10px; }
+@media (pointer: coarse), (max-width: 700px) { #bzHive .bzt-pick { min-height: 44px; } }
+@media (forced-colors: active) { #bzHive .bzt-steps > .is-now { outline: 2px solid Highlight; outline-offset: -4px; } }
