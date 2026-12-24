@@ -45,7 +45,7 @@ const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(
 function start(answer) {
   const doc = new El("html"), body = new El("body");
   doc.appendChild(body);
-  const document = Object.assign(doc, { body, activeElement: body, documentElement: doc, createElement: (t) => new El(t), createElementNS: (_n, t) => new El(t) });
+  const document = Object.assign(doc, { body, activeElement: body, documentElement: doc, getElementById: (id) => doc.walk().find((n) => n.id === id) || null, createElement: (t) => new El(t), createElementNS: (_n, t) => new El(t) });
   const calls = [], copied = [];
   const window = { document, innerWidth: 1280, innerHeight: 800, on: {},
     addEventListener: (t, f) => (window.on[t] ||= []).push(f), removeEventListener: (t, f) => { window.on[t] = (window.on[t] || []).filter((x) => x !== f); },
@@ -139,6 +139,13 @@ const off = (key) => c(key, { available: false, code: "privacy_lockdown", reason
   b.wb.click();
   assert.ok(p.strip());
   p.document.body.focus();
+  // Settings lies over the page: one Esc is Settings' own, and the strip under it stays.
+  const settings = new El("div");
+  settings.id = "bzSettings";
+  p.document.body.appendChild(settings);
+  p.document.body.fire("keydown", { key: "Escape" });
+  assert.ok(p.strip(), "Esc with Settings open closed the Share strip under it");
+  settings.hidden = true;
   p.document.body.fire("keydown", { key: "Escape" });
   assert.equal(p.strip(), null);
   assert.equal(p.document.activeElement, b.share);

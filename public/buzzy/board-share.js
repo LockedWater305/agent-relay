@@ -384,6 +384,9 @@
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || e.defaultPrevented || !panel || !document.contains(panel.root)) return;
     if (window.BeeZillaPageShare && window.BeeZillaPageShare.isOpen()) return;
+    // Settings lies over the page, so its Esc comes first. Keys pressed in the strip never get here.
+    var settings = document.getElementById("bzSettings");
+    if (settings && !settings.hidden) return;
     e.preventDefault();
     close();
   });
