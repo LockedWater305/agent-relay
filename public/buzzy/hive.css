@@ -75,8 +75,12 @@
 #bzHive .bzo-offers .bzx-answers .bz-fold { --bz-fold-tip: 8px; }
 #bzHive .bzo-offers .bzx-answers .bz-fold > * { --bz-control-padding: 2px; flex: 1 1 auto; min-width: min-content; white-space: normal; }
 #bzHive .bzo-offers .bzx-answers > .bzx-btn { --bz-control-padding: 2px; }
-#bzHive .bzo-offers .bzx-sure { padding: 6px; }
-#bzHive .bzo-offers .bzx-sure p { font-size: 12.5px; }
+#bzHive .bzo-offers .bzx-answers .bz-fold > :last-child { min-width: 46px; }
+/* "From now on" asks under both cards, across both columns: in half a window its Approve is out of sight. */
+#bzHive .bzo-offers .bzx-sure.is-across { grid-column: 1 / -1; }
+#bzHive .bzo-offers .bzo-offer .bzx-sure { padding: 6px; }
+#bzHive .bzo-offers .bzo-offer .bzx-sure p { font-size: 12.5px; }
+#bzHive .bzx-sure .bzx-sure-of { font-weight: 700; color: #fff; }
 
 #bzHive .bzo-ask { display: flex; flex-direction: column; gap: 6px; padding: 10px; background: #181818; border-top: 3px solid #333; }
 #bzHive .bzo-label { font-size: 12.5px; font-weight: 600; color: #cfcfcf; }

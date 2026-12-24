@@ -135,9 +135,31 @@ async function main(browser, check, width) {
   await press(page, "hive_buy:save");
   check(at("a refused amount goes back to the saved one"), await until(async () => { const b = await row(page, "hive_buy"); return b.says === "That didn\u2019t save." && b.box === "60"; }), await row(page, "hive_buy"));
   check(at("still clean with everything open"), clean(await audit(page, "#apMain")), await audit(page, "#apMain"));
+  if (width < 700) { const under = await underTheDock(page); check(at("with everything open too, the mode's sign and the gear lie on no word and no button"), under.signs === 2 && !under.bad.length, under); }
   await shot(page, `approvals-${width}-all`);
   check(at("no script errors"), page.errors.length === 0, page.errors);
   await page.close();
+}
+
+/** On a phone the mode's sign and the gear stay at the bottom right: at no point of the scroll may they lie on a word or a button. */
+async function underTheDock(page) {
+  return page.evaluate(async () => {
+    const main = document.querySelector("#apMain"), dock = () => [...document.querySelectorAll("#bzDock > *")].map((n) => n.getBoundingClientRect()).filter((r) => r.width);
+    const meets = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1, bad = [];
+    const text = [];
+    for (const w = document.createTreeWalker(main, NodeFilter.SHOW_TEXT); w.nextNode();) if (w.currentNode.textContent.trim() && !w.currentNode.parentElement.closest(".ap-sr")) text.push(w.currentNode);
+    const from = scrollY;
+    for (let y = 0; ; y += 60) {
+      scrollTo(0, y);
+      await new Promise((r) => requestAnimationFrame(() => r()));
+      const d = dock();
+      for (const t of text) { const r = document.createRange(); r.selectNodeContents(t); if ([...r.getClientRects()].some((x) => d.some((k) => meets(x, k)))) bad.push(t.textContent.trim().slice(0, 40)); }
+      for (const b of main.querySelectorAll("button, a, input")) if (b.offsetParent && d.some((k) => meets(b.getBoundingClientRect(), k))) bad.push("press: " + b.textContent.trim().slice(0, 40));
+      if (y >= document.documentElement.scrollHeight - innerHeight) break;
+    }
+    scrollTo(0, from);
+    return { signs: dock().length, bad: [...new Set(bad)] };
+  });
 }
 
 async function keyboard(browser, check) {
@@ -171,6 +193,7 @@ async function lockdown(browser, check, width) {
   await press(page, "hive_look:ask");
   check(at("a stricter one is sent; when the server refuses, its sentence shows"), (await until(async () => /nothing goes to the Hive/.test((await row(page, "hive_look")).says))) && puts(hive).length === 1 && (await row(page, "hive_look")).on === "Approve generally", await row(page, "hive_look"));
   check(at("clean"), clean(await audit(page, "#apMain")), await audit(page, "#apMain"));
+  if (width < 700) { const under = await underTheDock(page); check(at("the mode's sign and the gear lie on no word and no button"), under.signs === 2 && !under.bad.length, under); }
   await shot(page, `approvals-${width}-lockdown`);
   // Out of Lockdown: the line goes without a reload, also when the server hears of it a moment later.
   await page.evaluate(() => { localStorage.setItem("bz.privacy", "advocate"); window.dispatchEvent(new CustomEvent("bz:privacy", { detail: { mode: "advocate" } })); });

@@ -119,12 +119,21 @@
       return r;
     });
   }
-  function offerAnswers(o, m) {
+  // Under the pair of cards the offer stands in; where the cards are under each other, under its own.
+  function across(card) {
+    return function (question) {
+      var row = card.parentNode, cards = Array.prototype.filter.call(row.children, function (n) { return n.classList.contains("bzo-offer"); }), i = cards.indexOf(card);
+      var pair = cards[i % 2 ? i - 1 : i + 1], beside = pair && Math.abs(pair.getBoundingClientRect().top - card.getBoundingClientRect().top) < 2;
+      var after = beside && i % 2 === 0 ? pair : card;
+      row.insertBefore(question, after.nextSibling);
+    };
+  }
+  function offerAnswers(o, m, card) {
     var ask = m.asks.filter(function (a) { return a.offerId === o.id; })[0];
     return T.answers({
       key: "offer:" + o.id, yes: o.swap ? "Yes, swap" : o.free ? "Yes" : "Yes, for \u25c8\u00a0" + o.honey.toLocaleString(), about: o.title + ", from " + T.who(o.who),
       canBeGeneral: ask ? ask.canBeGeneral : o.category === "hive_take_free" || o.category === "hive_buy" || o.category === "hive_swap", byNumber: o.category === "hive_swap",
-      always: ALWAYS[o.category], limit: o.category === "hive_buy", limitStart: Math.max(50, o.honey),
+      always: ALWAYS[o.category], limit: o.category === "hive_buy", limitStart: Math.max(50, o.honey), across: card && across(card),
       answer: function (what, limitHoney) { return sending(T.data().answerOffer(o.id, what, limitHoney)); },
     });
   }
@@ -179,7 +188,7 @@
     if (!bare) box.appendChild(T.words("p", "bzo-pick", pick ? "BeeZilla\u2019s pick" : ""));
     var f = facts(o, m, bare), name = f.querySelector(".bzo-title");
     if (name) { box.setAttribute("role", "group"); box.setAttribute("aria-labelledby", name.id); }
-    return put(box, f, less(o), offerAnswers(o, m));
+    return put(box, f, less(o), offerAnswers(o, m, bare ? null : box));
   }
   // Something else on offer: a row that opens to the same offer.
   function offerRow(o, m) {

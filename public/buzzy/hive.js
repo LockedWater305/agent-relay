@@ -68,17 +68,20 @@
   // Yes, no, or this kind from now on: the same three everywhere something waits for the person.
   // opts: { key, yes, canBeGeneral, always (the sentence that says what "from now on" means),
   //         limit (true: a monthly honey limit goes with it), byNumber (approved on the Approvals page), about (what it is for, read out),
+  //         across(question): puts the "from now on" question somewhere wider than these answers,
   //         answer(what, limitHoney) → the hive-data.js call }
   function answers(opts) {
     var box = el("div", "bzx-answers"), sure = null;
+    function mine(n) { return box.contains(n) || !!sure && sure.contains(n); }
+    function presses() { return [box, sure].filter(Boolean).reduce(function (all, n) { return all.concat(Array.prototype.slice.call(n.querySelectorAll("button, input"))); }, []); }
     function done(what, limitHoney) {
       // The pressed button is switched off while the answer is on its way; the view keeps the keyboard's place.
       var at = document.activeElement, home = box.closest(".bzx-pane");
-      if (at && box.contains(at) && home) home.focus({ preventScroll: true }); else at = null;
-      Array.prototype.forEach.call(box.querySelectorAll("button, input"), function (n) { n.disabled = true; });
+      if (at && mine(at) && home) home.focus({ preventScroll: true }); else at = null;
+      presses().forEach(function (n) { n.disabled = true; });
       opts.answer(what, limitHoney).then(function (r) {
         if (r.ok) { say(what === "no" ? "No. That won\u2019t be asked again." : what === "always" ? "Yes, and from now on for this kind. You can take it back in Approvals." : r.trade ? "Yes. You can follow it in Trades." : "Yes."); return load(true); }
-        Array.prototype.forEach.call(box.querySelectorAll("button, input"), function (n) { n.disabled = false; });
+        presses().forEach(function (n) { n.disabled = false; });
         if (at && at.isConnected) at.focus({ preventScroll: true });
         say(r.error, true);
       });
@@ -95,7 +98,8 @@
     }
     var from = button("Approve this kind from now on", "is-quiet", function () {
       if (sure) return shut();
-      sure = el("div", "bzx-sure", { "data-open": "1" });
+      sure = el("div", "bzx-sure", { "data-open": "1", role: "group", "aria-label": "From now on" + about });
+      if (opts.across && opts.about) sure.appendChild(words("p", "bzx-sure-of", opts.about));
       sure.appendChild(words("p", "", opts.always || "From now on BeeZilla says yes to this kind by herself and tells you afterwards. You can take it back in Approvals."));
       var limit = null;
       if (opts.limit) {
@@ -113,10 +117,11 @@
         }, { "data-key": opts.key + ":sure" }),
         button("Not now", "", function () { shut(); }, { "data-key": opts.key + ":notnow" }),
       ]));
-      box.appendChild(sure);
+      if (opts.across) { sure.classList.add("is-across"); opts.across(sure); } else box.appendChild(sure);
       window.addEventListener("keydown", onKey, true);
       from.setAttribute("aria-expanded", "true");
       sure.querySelector("button, input").focus({ preventScroll: true });
+      if (sure.scrollIntoView) sure.scrollIntoView({ block: "nearest" });
     }, { "data-key": opts.key + ":always", "aria-expanded": "false", "aria-label": "Approve this kind from now on" + about });
     // Esc answers this question first ("Not now"), before the window's own Esc (agents.js onHiveKey).
     function onKey(e) {

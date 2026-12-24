@@ -81,6 +81,18 @@
       .ap-pick, .ap-btn, .ap-form input { min-height: 44px; }
       .ap-link { padding: 0.7rem 0; }
     }
+    /* A phone has the mode's sign and the gear in one column at the right (mode-setting.css). Words and buttons
+       end before it, and the last of them scrolls clear of it. */
+    @media (max-width: 640px) {
+      #apMain { --ap-lane: calc(var(--bz-dock-w, 60px) + 4px); padding-bottom: calc(var(--bz-dock-h, 102px) + 1rem) !important; }
+      #apMain > h1, #apMain > .ap-lede, #apMain > .ap-paused { margin-right: calc(var(--ap-lane) - 0.9rem); }
+      #apMain > .ap-card { padding-right: calc(var(--ap-lane) - 0.9rem); }
+    }
+    @media (max-width: 360px) {
+      .ap-pick { font-size: 0.78rem; }
+      .ap-group .bz-fold { --bz-fold-tip: 8px; }
+      .ap-group .bz-fold > .ap-pick { --bz-control-padding: 2px; gap: 4px; }
+    }
     @media (max-width: 560px) {
       #apMain { padding: 1.6rem 0.9rem 3.5rem; }
       .ap-card { padding: 0.9rem 0.8rem; }

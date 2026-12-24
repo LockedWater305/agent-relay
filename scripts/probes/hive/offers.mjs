@@ -5,7 +5,8 @@ import { hiveStandIn } from "../../fixtures/hive-stand-in.mjs";
 
 const PANE = '#bzHive [data-hive-view="offers"]';
 const key = (page, k) => page.locator(`${PANE} [data-key="${k}"]`);
-const writes = (hive) => hive.log.filter((l) => l.method !== "GET");
+// A form asks for a preview of its words as it is filled in, at its own pace: that isn't an answer.
+const writes = (hive) => hive.log.filter((l) => l.method !== "GET" && !l.path.endsWith("/preview"));
 const last = (hive) => writes(hive).at(-1);
 const focused = (page) => page.evaluate(() => (document.activeElement && document.activeElement.getAttribute("data-key")) || (document.activeElement && document.activeElement.id) || "");
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -44,6 +45,9 @@ async function atWidth(browser, check, width) {
     check(`${w}: the pick is marked in words, once, on the first`, same(pick.map((t) => t.trim()), ["BeeZilla\u2019s pick", ""]), pick);
     const paidText = await page.locator(`${PANE} [data-offer="o-paid"]`).innerText();
     check(`${w}: a paid offer shows its split and that its maker is new`, /28 to the maker, 7 to BeeZilla/.test(paidText) && /New here/.test(paidText), paidText);
+    const nos = await page.locator(`${PANE} .bzo-offers [data-key$=":no"]`).evaluateAll((all) => all.map((n) => { const s = getComputedStyle(n), r = n.getBoundingClientRect(); return Math.round(r.width - parseFloat(s.getPropertyValue("--bz-fold-tip") || 0)); }));
+    check(`${w}: each No is 36px wide or more where it can be pressed`, nos.length === 2 && nos.every((n) => n >= 36), nos);
+    if (width > 700) check(`${w}: so is the piece of the Hive that always shows, from top to bottom`, await page.locator("#bzAgents .bzag-peek").evaluate((n) => n.getBoundingClientRect().height) >= 36);
     check(`${w}: her still face stands by the idea`, await page.locator(`${PANE} .bzo-idea img[data-bz-bee-still]`).count() === 1);
     const html = await page.locator(PANE).innerHTML();
     check(`${w}: no install number is anywhere in the view`, !["5520817", "7719302", "2093348", "8811203", "6602915"].some((n) => html.includes(n)));
@@ -57,6 +61,15 @@ async function atWidth(browser, check, width) {
     check(`${w}: a row on offer opens to its answers`, await key(page, "offer:o-other:yes").isVisible());
     await key(page, "offer:o-paid:always").click();
     check(`${w}: "from now on" asks for a monthly amount`, await key(page, "offer:o-paid:limit").isVisible() && await focused(page) === "offer:o-paid:limit");
+    // The question belongs to both columns: a half-wide card would push Approve out of the window.
+    const from = await page.evaluate((s) => {
+      const q = (n) => document.querySelector(s + " " + n), box = (n) => { const r = n.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, h: r.height, w: r.width }; };
+      const pane = document.querySelector(s), live = document.querySelector("#bzHive .bzx-live"), sure = q('[data-key="offer:o-paid:sure"]');
+      return { ask: box(sure.closest(".bzx-sure")), grid: box(q(".bzo-offers")), free: box(q('[data-offer="o-free"]')), paid: box(q('[data-offer="o-paid"]')), limit: box(q('[data-key="offer:o-paid:limit"]')), sure: box(sure),
+        view: { t: box(pane).t, b: live.offsetHeight ? Math.min(box(pane).b, box(live).t) : box(pane).b }, about: sure.closest(".bzx-sure").textContent };
+    }, PANE);
+    check(`${w}: that question is as wide as both cards, under them`, Math.abs(from.ask.w - from.grid.w) < 2 && from.ask.t >= Math.max(from.free.b, from.paid.b) - 1, from);
+    check(`${w}: with the amount and Approve in view, and what it is for`, from.limit.t >= from.view.t && from.sure.b <= from.view.b + 1 && /Infographics|infographics/.test(from.about), from);
     await clean(page, check, `${w} everything open`);
     await shot(page, `offers-${width}-open`);
 

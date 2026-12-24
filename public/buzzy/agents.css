@@ -49,8 +49,8 @@ html.bz-has-agents { scroll-padding-left: var(--bzag-w, 72px); }
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 32px 0 0;                    /* the Hive's piece sits in this space, over nothing */
-  scroll-padding-top: 32px;
+  padding: 42px 0 0;                    /* the Hive's piece sits in this space, over nothing */
+  scroll-padding-top: 42px;
 }
 /* Always one Hive row taller than what fits, so the Hive can wait above BeeZilla however few agents there are. */
 #bzAgents .bzag-inner { display: flex; flex-direction: column; min-height: calc(100% + var(--hive-h, 64px)); }
@@ -214,7 +214,7 @@ img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
   --bz-tip: 0px;
   box-sizing: border-box;
   position: absolute; top: 0; left: 0; right: 0; z-index: 3;
-  height: 26px;
+  height: 36px;
   display: flex; align-items: center; justify-content: center; gap: 5px;
   cursor: pointer;
   font-size: 12px; font-weight: 700; line-height: 1;

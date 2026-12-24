@@ -4,7 +4,7 @@
 import { audit, openPage, shot } from "../../fixtures/hive-page.mjs";
 import { hiveStandIn } from "../../fixtures/hive-stand-in.mjs";
 
-const writes = (hive) => hive.log.filter((l) => l.method !== "GET");
+const writes = (hive) => hive.log.filter((l) => l.method !== "GET" && !l.path.endsWith("/preview"));
 const last = (hive) => writes(hive).at(-1);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const comes = async (page, test, ms = 6000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await test()) return true; await page.waitForTimeout(50); } return false; };
