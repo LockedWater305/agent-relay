@@ -152,9 +152,9 @@ try {
     });
 
     // The product call's one condition: privacy (Advocate / Open / Lockdown) must stay
-    // reachable here. The settings gear has no Privacy section, so the control itself has
-    // to be on screen: fully inside the viewport, and the thing a finger lands on at its
-    // centre (a rect alone misses an overlay, a hit-test alone misses a 0x0 button).
+    // reachable here. Its sign beside the gear opens it, so the sign has to be on screen:
+    // fully inside the viewport, and the thing a finger lands on at its centre (a rect alone
+    // misses an overlay, a hit-test alone misses a 0x0 button).
     const priv = await page.evaluate(() => {
       const btn = document.getElementById("privacyBtn");
       if (!btn) return { present: false };
@@ -164,10 +164,10 @@ try {
       const inView = r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
       const hitBtn = !!hit && (hit === btn || btn.contains(hit));
       btn.click();
-      const pop = document.getElementById("privacyPop");
+      const pop = document.getElementById("bzSettings");
       const pr = pop ? pop.getBoundingClientRect() : null;
       const bg = pop ? getComputedStyle(pop).backgroundColor : null;
-      const modes = [...document.querySelectorAll('#privacyPop [role="radio"][data-mode]')].map((e) => e.getAttribute("data-mode"));
+      const modes = [...document.querySelectorAll('#bzSettings [role="radio"][data-mode]')].map((e) => e.getAttribute("data-mode"));
       const popInView = !!pr && pr.left >= 0 && pr.top >= 0 && pr.right <= innerWidth && pr.bottom <= innerHeight;
       btn.click();
       return {
@@ -178,7 +178,7 @@ try {
         bg, modes,
       };
     });
-    const privOk = priv.present && priv.inView && priv.hitBtn && priv.opened && priv.bg !== "rgba(0, 0, 0, 0)" && priv.modes.join(",") === "advocate,lockdown,open";
+    const privOk = priv.present && priv.inView && priv.hitBtn && priv.opened && priv.bg !== "rgba(0, 0, 0, 0)" && priv.modes.join(",") === "lockdown,advocate,open";
     // The cut is a phone one: at ≤640 See board goes, the field/mic/Send, the search and the
     // places row stay. Desktop must keep it. (The Talk bar's paper clip is gone since #571:
     // Attach a file lives in the Idea Board's tools.)
@@ -209,8 +209,8 @@ try {
 } finally {
   await browser.close();
 }
-// The cut is Memory-only: Talk is where the privacy button and See board live, and it must
-// keep both. One width is enough to catch a rule that leaked.
+// The cut is Memory-only: See board lives on Talk, and the mode's sign on every page, so Talk must
+// have both. One width is enough to catch a rule that leaked.
 {
   const vp = { w: 390, h: 664 };
   const browser2 = await chromium.launch();

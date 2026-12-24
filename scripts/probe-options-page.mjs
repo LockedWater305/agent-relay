@@ -22,7 +22,7 @@
 //      Leaving the page takes its window resize listener off again (no detached page kept alive).
 //   G. At 390px wide there is no sideways scroll and nothing sticks out past the right edge.
 //   H. No script errors; a desktop and a phone screenshot are saved.
-//   I. Open, Advocate and Lockdown are drawn in the privacy button's colours (read from privacy.css).
+//   I. Open, Advocate and Lockdown are drawn in the colours of the mode's button (read from mode-setting.css).
 //   J. An option drags onto the Idea Board by its handle, with real mouse drags: the handle has a
 //      grab cursor and is seen at rest (3:1 against the card; the card itself does not drag), the
 //      header's strip comes up, and dropped there a new note lands on the board (name, what it
@@ -85,11 +85,11 @@ vm.createContext(sandbox);
 vm.runInContext(readFileSync(join("public", "buzzy", "options-data.js"), "utf8"), sandbox);
 const OPTIONS = sandbox.window.BZ_OPTIONS || [];
 const GROUPS = [...new Set(OPTIONS.map((o) => o.group))];
-// The privacy button's own colours (privacy.css): Open green, Advocate yellow, Lockdown red.
-const privacyCss = readFileSync(join("public", "buzzy", "privacy.css"), "utf8");
+// The mode's button's own colours (mode-setting.css): Open green, Advocate yellow, Lockdown red.
+const modeCss = readFileSync(join("public", "buzzy", "mode-setting.css"), "utf8");
 const rgbOf = (hex) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
 const MODE_RGB = Object.fromEntries(["open", "advocate", "lockdown"].map((m) => {
-  const hex = new RegExp(`\\.privacy-btn\\[data-mode="${m}"\\]\\s*\\{\\s*color:\\s*(#[0-9a-f]{6})`, "i").exec(privacyCss)?.[1];
+  const hex = new RegExp(`\\.privacy-btn\\[data-mode="${m}"\\]\\s*\\{\\s*color:\\s*(#[0-9a-f]{6})`, "i").exec(modeCss)?.[1];
   return [m, hex ? rgbOf(hex) : "?"];
 }));
 
@@ -290,7 +290,7 @@ try {
   const backToGear = await page.evaluate(() => ({ shut: document.getElementById("bzSettings").hidden, focus: (document.activeElement && document.activeElement.id) || "" }));
   check("Esc from inside Settings closes it and gives the focus back to the gear", inPanel && backToGear.shut && backToGear.focus === "bzGear", `focus in the panel first=${inPanel}; ${JSON.stringify(backToGear)}`);
 
-  // ── I. the privacy modes in the privacy button's colours ─────────────────
+  // ── I. the privacy modes in their button's colours ─────────────────
   await search("privacy");
   const modeRows = await page.$$eval("#aoList .ao-item", (els) => els.map((e) => ({
     name: e.querySelector(".ao-name").textContent,
@@ -299,7 +299,7 @@ try {
   })));
   for (const m of ["Open", "Advocate", "Lockdown"]) {
     const got = modeRows.find((x) => x.name === m && x.group === "Privacy modes");
-    check(`${m} is drawn in its mode colour (the privacy button's ${MODE_RGB[m.toLowerCase()]})`, !!got && got.colour === MODE_RGB[m.toLowerCase()], got ? got.colour : "not listed");
+    check(`${m} is drawn in its mode colour (its button's ${MODE_RGB[m.toLowerCase()]})`, !!got && got.colour === MODE_RGB[m.toLowerCase()], got ? got.colour : "not listed");
   }
   await search("open");
   const libOpen = (await page.$$eval("#aoList .ao-item", (els) => els.map((e) => ({

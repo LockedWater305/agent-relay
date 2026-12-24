@@ -221,7 +221,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     const rw = await page.evaluate(() => { const s = getComputedStyle(document.querySelector("#probeRwHost #rwSearch")); return { clip: s.clipPath.slice(0, 40), outlined: /^url\("data:image\/svg\+xml/.test(s.backgroundImage), radius: s.borderTopLeftRadius }; });
     check("a work search box added later is a hexagon with a whole outline", /100% 50%/.test(await page.evaluate(() => getComputedStyle(document.querySelector("#probeRwHost #rwSearch")).clipPath)) && rw.outlined && rw.radius === "0px", rw);
   }
-  // The Talk box: whole as one line and as many, and the privacy window opens out of its bar uncut.
+  // The Talk box: whole as one line and as many, and Settings opens uncut at the mode.
   await page.goto(`${ORIGIN}/buzzy/talk`, { waitUntil: "domcontentloaded" });
   await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   await page.waitForTimeout(900);
@@ -241,11 +241,11 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await page.locator("#privacyBtn").click();
   await page.waitForTimeout(500);
   const pop = await page.evaluate(() => {
-    const p = document.getElementById("privacyPop"), r = p.getBoundingClientRect();
+    const p = document.getElementById("bzSettings"), r = p.getBoundingClientRect();
     const at = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && p.contains(e); };
     return [at(r.left + 6, r.bottom - 6), at(r.right - 6, r.bottom - 6), at(r.left + 6, r.top + 6), at(r.right - 6, r.top + 6)];
   });
-  check(`Talk bar @${w}: the privacy window opens out of it uncut`, pop.every(Boolean), pop);
+  check(`Mode @${w}: Settings opens at it with every corner uncut`, pop.every(Boolean), pop);
   await signedIn.close();
   const signedOut = await browser.newContext({ viewport: { width: w, height: h } });
   await (await visit(signedOut, SIGNED_OUT, "out")).close();
