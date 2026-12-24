@@ -152,10 +152,13 @@ export async function marketView(sql: Sql, me: Actor, o: HiveOptions): Promise<M
   const posts = await sql<PostRow>`
     SELECT * FROM buzzy_hive_posts WHERE install_id = ${me.id} AND (state IN ('asking', 'open') OR updated_at > now() - interval '30 days')
      ORDER BY (state IN ('asking', 'open')) DESC, created_at DESC LIMIT 60`;
-  // Offers to me, once they have come in, and the ones made for me.
+  // Offers to me, once they have come in, and the ones made for me. While a maker thinks about the yes to
+  // one of them the need is closed and the others can't be taken, so they wait out of sight: they are
+  // shown again when that comes to nothing.
   const offers = await sql<OfferRow & { trade_id: string | null }>`
     SELECT f.*, t.id AS trade_id FROM buzzy_hive_offers f LEFT JOIN buzzy_hive_trades t ON t.offer_id = f.id
      WHERE ((f.to_install = ${me.id} AND f.shown_at <= now()) OR f.from_install = ${me.id}) AND (f.state = 'waiting' OR f.updated_at > now() - interval '30 days')
+       AND NOT (f.state = 'waiting' AND f.need_id IS NOT NULL AND EXISTS (SELECT 1 FROM buzzy_hive_posts p WHERE p.id = f.need_id AND p.state = 'closed'))
      ORDER BY (f.state = 'waiting') DESC, f.created_at DESC LIMIT 200`;
   const mySkills = posts.filter((p) => p.kind === "skill" && p.state === "open").map((p) => p.skill);
   // What others look for, when it is something this person offers.
