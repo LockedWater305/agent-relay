@@ -38,6 +38,8 @@ const STARTS: Record<string, string[]> = {
   "0.3.7": RAN.map(([n]) => n).filter((n) => n !== "0055_local_graph_revisions"),
   "desktop line": RAN.map(([n]) => n),
 };
+/** The Postgres inside PGlite: a data folder opens only in the major version that made it. */
+const PGLITE_LINE = "0.5."; // 0.5.x is Postgres 18; 0.6.0 is 19 and would refuse every installed app's folder
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (name: string) => readFileSync(join(root, "migrations", `${name}.sql`), "utf8").replace(/\r\n/g, "\n");
 const now = readdirSync(join(root, "migrations")).filter((f) => f.endsWith(".sql")).map((f) => f.slice(0, -4)).sort((a, b) => `/${a}.sql`.localeCompare(`/${b}.sql`));
@@ -50,6 +52,10 @@ if (!start) {
     assert.equal(createHash("sha256").update(read(name)).digest("hex").slice(0, 12), hash, `${name}.sql was changed after installed apps ran it: put it back and add a new file`);
   }
   console.log(`  ok   the ${RAN.length} files installed apps have run are here, unchanged (${now.length - RAN.length} new)`);
+  const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8")) as { packages: Record<string, { version?: string }> };
+  const pglite = lock.packages["node_modules/@electric-sql/pglite"]?.version ?? "";
+  assert.ok(pglite.startsWith(PGLITE_LINE), `PGlite ${pglite} may hold another Postgres than the one installed apps' data folders were made with: they need a way over first`);
+  console.log(`  ok   PGlite ${pglite} opens what 0.5.4, the installed apps' version, wrote`);
   let bad = 0;
   for (const from of Object.keys(STARTS)) {
     const env = { ...process.env, UPGRADE_FROM: from, BZ_RUNTIME: "local", BZ_DATA_DIR: mkdtempSync(join(tmpdir(), "bz-upgrade-")), DATABASE_URL: "" };
@@ -99,16 +105,18 @@ if (start === "desktop line") await pg.exec("insert into buzzy_graph_revisions (
 const TABLES = ['"user"', "buzzy_sessions", "buzzy_jobs", "buzzy_chat_messages", "buzzy_user_memory", "buzzy_assets", "buzzy_scheduled_jobs", "ar_projects", "ar_missions", "buzzy_graphs", "buzzy_graph_nodes"];
 const columns = Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, (await rowsOf<{ c: string }>(pg,
   "select quote_ident(column_name) as c from information_schema.columns where table_schema = 'public' and table_name = $1 order by 1", [t.replaceAll('"', "")])).map((r) => r.c)])));
-const saved = async (db: Pg) => Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, await rowsOf(db, `select ${columns[t]!.map((c: string) => `${c}::text as ${c}`).join(", ")} from ${t} order by id::text`)])));
+const saved = async (db: Pg) => { await db.exec("set time zone 'UTC'"); return Object.fromEntries(await Promise.all(TABLES.map(async (t) => [t, await rowsOf(db, `select ${columns[t]!.map((c: string) => `${c}::text as ${c}`).join(", ")} from ${t} order by id::text`)]))); };
 const before = await saved(pg);
 for (const t of TABLES) assert.ok((before[t] as unknown[]).length > 0, `${t} has something to lose`);
 
 // ── this app opens it, through the same code the app runs ──
+await pg.exec("set time zone 'Etc/GMT+5'"); // PGlite before 0.5.12 kept the computer's own zone
 (globalThis as { __pgliteInstance__?: Promise<Pg> }).__pgliteInstance__ = Promise.resolve(pg);
 const began = Date.now();
 const { getSql } = await import("../src/lib/db");
 await getSql();
 const took = Date.now() - began;
+assert.equal((await rowsOf<{ z: string }>(pg, "select current_setting('TimeZone') as z"))[0]!.z, "UTC", "days and months are counted as on the website");
 const ran = await rowsOf<{ name: string }>(pg, "select name from _migrations");
 assert.equal(ran.length, now.length, "every file is recorded once, and none was run a second time under a shorter name");
 assert.deepEqual(await saved(pg), before, "what they had saved is what they have");

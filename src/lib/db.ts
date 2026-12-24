@@ -230,6 +230,9 @@ async function createPgliteSql(): Promise<Sql> {
     throw err;
   });
   const pg = await globalRef.__pgliteInstance__;
+  // The website's clock is UTC, and so is a database made now. One made by an older app kept its
+  // computer's zone as a fixed offset, which shifts days, months and times read as text.
+  if (pgliteDataDir) await pg.exec("set time zone 'UTC'");
 
   // Apply migrations/ (the single schema source) so preview matches production.
   // Under Vite, SQL is inlined via import.meta.glob. Under plain Node/tsx
