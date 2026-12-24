@@ -97,7 +97,7 @@ try {
     await wait(page);
     const before = await now(page);
     check(`${on} the browser listens, as before`, before.made === 1 && before.did[0] === "start" && before.listening, before);
-    await press(page, '#privacyPop [data-mode="lockdown"]');
+    await press(page, '#bzSettings [data-bzs="mode"] [data-mode="lockdown"]');
     await wait(page);
     const after = await now(page);
     check(`${on} turning Lockdown on ends it at once, and no other is made`, after.made === 1 && /^start,abort/.test(after.did[0]), after);
@@ -120,7 +120,7 @@ try {
     const m = await now(page);
     check(`[board] ${mode}: Speak ${made ? "uses the browser, as before" : "records, and never makes the browser's recogniser"}`, m.made === made && (made ? m.did[0] === "start" : m.mics >= 1), m);
     if (made) {
-      await press(page, '#privacyPop [data-mode="lockdown"]');
+      await press(page, '#bzSettings [data-bzs="mode"] [data-mode="lockdown"]');
       await wait(page);
       const after = await now(page);
       check("[board] turning Lockdown on ends it, and the rest is recorded", after.made === 1 && after.did[0] === "start,abort" && after.mics >= 1, after);
