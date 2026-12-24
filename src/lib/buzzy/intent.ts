@@ -56,6 +56,131 @@ export function isExecuteCommand(message: string): boolean {
 }
 
 /**
+ * Did they say NOT to make a file of this ("just chat", "don't save this", "no file"),
+ * or use a saving word without ordering one?
+ *
+ *   "told"   : they said it stays in the chat. Nothing is made or filed this turn, not even
+ *              when a draft is already on file or the same message says what to write.
+ *   "no-ask" : a question about saving ("did you save this as a file?") or a request for
+ *              Memory ("save this in your memory"). Not an order for a file, no more.
+ *   null     : neither. Every detector here reads the message as it always did.
+ *
+ * It decides the Library only. The conversation itself is still kept in the history, and
+ * what BeeZilla remembers is remember.ts's business.
+ *
+ * Narrow on purpose, because a false "told" swallows work: the refusal has to be said to
+ * BeeZilla, at the start of a clause, about the thing itself. "Don't make the document
+ * longer than a page", "tell Sam not to save it" and a quoted "don't save this" are not
+ * refusals. "Not a PDF, a Word file" and "no document, draw it" name what they want
+ * instead, so those are orders.
+ */
+export function refusesFile(message: string): "told" | "no-ask" | null {
+  const clauses = withoutQuoted(message)
+    .split(/[.!?;:\n]+(?=\s|$)|\s*[,—–]\s*|\s+-+\s+|\s+(?:but|and|then|so)\s+/i)
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const read = clauses.map((c) => ({ c, no: refusalIn(c), aside: SAVING_QUESTION.test(c) || (TO_MEMORY.test(c) && !OTHER_KIND.test(c)) }));
+  if (read.some((r) => r.no === "any")) return "told";
+  const asks = read.filter((r) => !r.no && !r.aside).map((r) => r.c);
+  const refused = read.filter((r) => r.no).map((r) => r.no);
+  if (refused.length) {
+    const another = asks.some((c) => isFileRequest(c) || makesMedia(c) || OTHER_KIND.test(c) ||
+      ((refused.includes("draft") || refused.includes("talk")) && isDraftRequest(c)));
+    if (!another) return "told";
+  }
+  if (read.some((r) => r.aside) && !asks.some((c) => isFileRequest(c) || isDraftRequest(c))) return "no-ask";
+  return null;
+}
+
+/** Quoted words, and what a piece of writing is to say, are material: not something said to BeeZilla. */
+function withoutQuoted(message: string): string {
+  return String(message || "")
+    .replace(/"[^"]*"|“[^”]*”|«[^»]*»/g, "…")
+    // A single quote opens only after a space and closes only before one: "don't" is a word.
+    .replace(/(^|[\s(:,])['‘](?:[^'’]|['’](?=\p{L})){0,400}['’](?!\p{L})/gu, "$1…")
+    .replace(/’/g, "'")
+    .replace(/\b(?:write|draft|make|create|says?|saying|reads?|reading)\b([^.!?:\n]{0,80}):[^.!?\n]*/gi, "$1");
+}
+
+const FILE_KIND = "(?:files?|library|documents?|docs?|drafts?|pdfs?|docx?|word(?: (?:files?|documents?|docs?))?|spreadsheets?|cop(?:y|ies))";
+/** The refused thing ends the thought: "don't make a file yet", never "don't make a file name up". */
+const ENDS =
+  "(?=\\s*(?:$|[^\\w\\s]|(?:please|thanks|thank you|yet|again|now|for now|this time|any ?more|anywhere|either|though|needed|necessary|required|" +
+  "(?:for|of|from|out of|with) (?:this|that|it|me|now)|" +
+  `as an? (?:\\w+ )?${FILE_KIND}|(?:to|in|into) (?:an?|the|my|your|our) (?:\\w+ )?(?:${FILE_KIND}|folder|project|computer|drive))\\b))`;
+const TO_BEEZILLA =
+  "^(?:(?:and|but|so|also|oh|ok|okay|hey|please|actually|just|well|btw)\\s+)*" +
+  "(?:(?:can|could|would|will) you (?:please )?|you |i(?:'d| would) (?:rather|prefer)(?: that)? you |i (?:said|told you|asked you) |make sure (?:you |to )?)?";
+const NOT_TO = "(?:please )?(?:do not|don'?t|never|not to|not|no need to)\\s+(?:ever |please )?";
+const THE_THING = "(?:this|that|it|these|those|any(?:thing| of (?:this|that|it))|(?:this|our|the) (?:chat|conversation)|an? copy)";
+
+const CHAT = "(?:chat|conversation|thread|session)";
+/** "Answer in chat only", never "a bug that happens only in chat". */
+const SAID_PLAINLY = "^(?:(?!\\b(?:which|who|about|happens?|appears?|is|are|was)\\b).)*?";
+
+const NOT_SAVED = [
+  `${TO_BEEZILLA}${NOT_TO}(?:save|store|keep|export|file)\\s+${THE_THING}${ENDS}`,
+  `${TO_BEEZILLA}(?:avoid|mind not|please avoid)\\s+(?:saving|storing|keeping|exporting|filing)\\s+${THE_THING}${ENDS}`,
+  `\\bwithout\\s+(?:saving|storing|keeping|exporting|filing)\\s+${THE_THING}${ENDS}`,
+  `\\bi (?:do not|don'?t) (?:want|need) (?:you to (?:save|store|keep|file) ${THE_THING}|${THE_THING} (?:to be )?(?:saved|stored|kept|filed))${ENDS}`,
+  // Kept to this chat. "for this chat" counts only beside a word for keeping.
+  `${SAID_PLAINLY}\\b(?:in|to) (?:this |the |our )?${CHAT} only\\b`,
+  `${SAID_PLAINLY}\\b(?:only|just) (?:here )?in (?:this |the |our )?${CHAT}\\b(?!')`,
+  `\\b(?:save|store|keep|remember) (?:${THE_THING} )?(?:only |just )?(?:for|in|during) this ${CHAT}\\b(?!')`,
+].map((s) => new RegExp(s, "i"));
+
+/** Refused by kind, so another kind in the same message is still an order. */
+const NO_KIND = [
+  `${TO_BEEZILLA}(?:with )?no\\s+(?:new |actual |separate )?(${FILE_KIND})${ENDS}`,
+  `\\b(?:without|with no)\\s+(?:(?:making|creating|writing) )?(?:an? |any )?(?:new |separate )?(${FILE_KIND})${ENDS}`,
+  `${TO_BEEZILLA}${NOT_TO}(?:make|create|write|produce|generate|give me|start|open)\\s+(?:me )?(?:an? |any |another )(?:new |separate |library )?(${FILE_KIND})${ENDS}`,
+  `${TO_BEEZILLA}${NOT_TO}(?:make|turn|put)\\s+${THE_THING}\\s+(?:in|into)\\s+(?:an? |any |the |my )?(${FILE_KIND})${ENDS}`,
+  `${TO_BEEZILLA}${NOT_TO}(?:overwrite|replace|touch|update)\\s+(?:the |my |our |that )(?:existing |current |saved |old )?(${FILE_KIND})${ENDS}`,
+  `\\bi (?:do not|don'?t) (?:want|need) (?:an? |any |another )(?:new |separate )?(${FILE_KIND})${ENDS}`,
+].map((s) => new RegExp(s, "i"));
+
+/** "Let's just chat", "I only want to talk it through". */
+const ONLY_TALK = new RegExp(
+  "^(?:(?:and|but|so|ok|okay|hey|please|actually|no|let'?s|let us|can we|could we|i|we|i'd|we'd|would|like to|want to)\\s+)*" +
+    "(?:just|only)\\s+(?:want(?:ed)? to |wanna |like to |here to )?(?:chat|talk)(?:ing)?" +
+    "(?=\\s*(?:$|[^\\w\\s]|(?:about|through|with (?:you|me)|to (?:you|me)|it|this|for|please|now|first|here)\\b))",
+  "i",
+);
+/** Another thing to make, named by its kind. */
+const OTHER_KIND = /\b(?:pdf|docx?|word|markdown|csv|xlsx?|spreadsheet|infographic|slides?)\b/i;
+
+/** What this one clause refuses: "any" file at all, one kind of document, or nothing. */
+function refusalIn(clause: string): "any" | "kind" | "draft" | "talk" | null {
+  // "Don't save it to memory" says where not to keep a fact: remember.ts, not the Library.
+  if (/\bmemory\b/i.test(clause)) return null;
+  if (NOT_SAVED.some((re) => re.test(clause))) {
+    return /\bas an? (?:\w+ )?(?:pdf|docx?|word|spreadsheet|draft)/i.test(clause) ? "kind" : "any";
+  }
+  for (const re of NO_KIND) {
+    const kind = re.exec(clause)?.[1]?.toLowerCase();
+    if (kind) return /^(?:file|library|cop)/.test(kind) ? "any" : /^draft/.test(kind) ? "draft" : "kind";
+  }
+  return ONLY_TALK.test(clause) ? "talk" : null;
+}
+
+/** "Did you save this as a file?", "how do I export it?": about saving, not an order to. */
+const SAVING_QUESTION = new RegExp(
+  "^(?:(?:and|but|so|ok|okay|hey)\\s+)*(?:" +
+    "(?:how (?:do|can|would|should|to)|where|when|why(?! not\\b)|(?:did|have|has|had) you)\\b.{0,60}\\b(?:sav(?:e|es|ed|ing)|stor(?:e|es|ed|ing)|kept|export(?:ed|ing)?|download(?:ed|ing)?|filed?)|" +
+    "(?:will|is|was|does|has) (?:this|that|it)\\b.{0,30}\\b(?:saved|stored|kept|filed|exported))\\b",
+  "i",
+);
+/** The thing goes to Memory, which is not the Library. */
+const TO_MEMORY =
+  /\b(?:save|store|keep|put|add|commit)\b.{0,40}\b(?:in|to|into) (?:(?:my|your|our|the|long[- ]term) ){0,2}memory\b(?! (?:card|stick|lane|book))/i;
+
+/** A picture, a track, a model, a video, a chart or a diagram, asked for in this clause. */
+function makesMedia(clause: string): boolean {
+  return isImageRequest(clause) || isMusicRequest(clause) || is3dRequest(clause) || isVideoRequest(clause) ||
+    isDiagramRequest(clause) || isChartRequest(clause);
+}
+
+/**
  * A request to actually MAKE audio — not to talk about it.
  *
  * Strict on purpose: the verb and the audio noun have to be in the same clause, so
@@ -188,10 +313,11 @@ export function isDraftRequest(message: string): boolean {
   // document ever landed on the work item (live: doc 404 after the answers
   // were saved). Every other journey's noun (letter, proposal, plan, summary)
   // was already here; research-brief shipped after this list was written.
+  // "Make it brief" is how long, not a brief.
   // The schedule classifier keeps its own doors (door b in the same ruling):
   // a cadence anywhere makes "make a reminder every Monday" a schedule, not
   // a draft, and asksToManageSchedule decides that, not this list.
-  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|briefs?|reminders?|notices?)\b/i.test(m)) return true;
+  if (/(?:^|[.!?]\s*)(?:please\s+|(?:can|could|would)\s+you\s+|would\s+you\s+please\s+|please\s+could\s+you\s+)?(?:write|draft|compose|create|make|produce)\b(?!\s+(?:it|this|that)\s+(?:more\s+)?brief\b)[^.\n]{0,60}\b(?:letter|email|essay|poem|story|article|proposal|plan|summary|checklist|script|infographic|one-pager|briefs?|reminders?|notices?)\b/i.test(m)) return true;
   // A song is a thing to make, not a question to answer: without this the draft
   // gate stayed shut, the music tool was never offered, and the model filled the
   // silence with "the track is in your Library".

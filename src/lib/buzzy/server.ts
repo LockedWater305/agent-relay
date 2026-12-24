@@ -76,6 +76,7 @@ import {
   printIntent,
   asksInsteadOfDoing,
   goReminder,
+  NO_FILE_NOTE,
   decodeState,
   encodeState,
   interviewQuestion,
@@ -205,7 +206,7 @@ import {
   type TalkEvent,
 } from "./agentTalk";
 import { makeAgent, makeAgentOffer, madeMessage, MAKE_AGENT_MAX_PER_TURN, MAKE_AGENT_SENTENCE } from "./orchestrate";
-import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, spokenLengthSeconds } from "./intent";
+import { isDraftRequest, isFileRequest, isExplicitDocumentRequest, isExecuteCommand, isMusicRequest, isImageRequest, is3dRequest, isDiagramRequest, isChartRequest, videoAsk, videoSourceReference, producesDeliverable, conversationAsksForWrittenMessage, refusesFile, spokenLengthSeconds } from "./intent";
 import { drawBoard, loadJobBoard, saveJobBoard, type BoardDoc } from "./drawBoard";
 import { selfKnowledgeNote, wantsOpener, OPENER_NOTE } from "./self-knowledge";
 import { APP_FACTS_NOTE, APP_LOCKDOWN_NOTE, APP_SCHEDULE_SAYS } from "./appMode";
@@ -1388,12 +1389,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // the word "library" or an explicit format, so the single most common request
   // ("research X and save it in the file") fell through the gate and the product
   // answered without producing anything.
-  const wantsLibraryFile = isFileRequest(message);
+  // …unless they said the opposite. "Just chat", "don't save this" and "no file" close every
+  // door this turn has to the Library: the draft gate, the makers (whose things are always
+  // kept there), the job row and the document. "Did you save this as a file?" is no order either.
+  let noFile = refusesFile(personWordsOutsidePaste(message) ?? message);
+  const wantsLibraryFile = !noFile && isFileRequest(message);
   // A 3D model is its own deliverable: the 3D pre-pass below starts it and the
   // reply only says it is on its way. Without this, "make a 3D model of a race
   // track" also read as a song ("make … track") and as a request for a document.
   const threeDClarification = model3dClarificationReply(message, rawHistory);
-  const wants3d = is3dRequest(message) || threeDClarification !== null;
+  const wants3d = !noFile && (is3dRequest(message) || threeDClarification !== null);
   // A video is its own deliverable and the most expensive thing the product can
   // start, so it is recognised HERE, before the music and picture pre-passes: "make
   // me a picture reel" must be a video job, not one PNG. The kit brief is explicit
@@ -1407,14 +1412,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   const stageOnlyAsk = !wantsAnimation(message) && afterAnimations && wantsStage(message) &&
     /\b(?:show|put|place|display|see|view|drop|fit)\b/i.test(message);
   let animateAsk = wantsAnimation(message) || stageOnlyAsk;
+  if (noFile) animateAsk = false;
   /** The words that asked for the animations a "keep going" would carry on with. */
-  const lastAnimationAsk = !animateAsk && asksForTheRest(message)
+  const lastAnimationAsk = !noFile && !animateAsk && asksForTheRest(message)
     ? String([...history].reverse().find((h) => h.role === "user" && wantsAnimation(String(h.content ?? "")))?.content ?? "")
     : "";
   // "Keep going" right after animations: whether it carries a request on is settled below from
   // the conversation's last request (only one for every picture leaves pictures to do).
   let continuingAsk = Boolean(lastAnimationAsk) && afterAnimations;
   let videoRequest = animateAsk || continuingAsk ? null : videoAsk(message);
+  if (noFile) videoRequest = null;
   // CR-75, room 16665 #6: a video named as the SOURCE of an image ("make an image
   // first of the helicopter as seen in the video on second three") is not an order
   // for a new clip — the image lane owns the turn. Without this the words started
@@ -1427,7 +1434,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // the Roman Republic" is minutes of narration, not eight seconds of footage, and a book never stops
   // to interview (owner, 2026-12-16: "continue to be persistent, not waiting on the user to answer").
   const bookTurn = await bookTurnKind({
-        continuationOnly: animateAsk || continuingAsk || wants3d,
+        continuationOnly: noFile !== null || animateAsk || continuingAsk || wants3d,
         lockdown: req.privacy === "lockdown",
         userId, sessionId: turnSessionId ?? null, message,
         clipAsked: Boolean(videoRequest),
@@ -1461,7 +1468,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // and the regex behind isDraftRequest is only ever an approximation of one.
   // "Just go" and the end of the questions also mean "produce it now": set below, once
   // the one-mode step is known.
-  let requestedDraft = !wants3d && !wantsVideo && (isDraftRequest(message) || req.execute === true);
+  let requestedDraft = !noFile && !wants3d && !wantsVideo && (isDraftRequest(message) || req.execute === true);
 
   // ── Extract this turn's newly-revealed decisions (fills the box) ────
   // Structural, separate from the reply turn: a dedicated JSON extraction
@@ -1754,7 +1761,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     isExplicitDocumentRequest(message) ||
     DRAFT_NOUN_ASK.test(message) ||
     SONG_ASK.test(message) ||
-    DRAFT_IT_ASK.test(message) ||
+    (DRAFT_IT_ASK.test(message) && !goAheadGesture) ||
     // room 16272: isDraftRequest arms not covered by the copies above are
     // still real deliverable asks — unless isExecuteCommand is the match, or
     // (16325) the only evidence is a phrase-only go-ahead gesture.
@@ -2239,6 +2246,11 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // "Just go" after the choice, or the end of the questions: produce it now, the
   // same as pressing Do it.
   const goHow = step.kind === "go" ? step.how : "fresh";
+  // "Draft a reminder, no file", then "just go": the work is still theirs in chat only,
+  // unless this message asks for the file after all.
+  if (!noFile && step.kind === "go" && step.interview && !isFileRequest(message)) {
+    noFile = refusesFile(step.interview.request) === "told" ? "told" : null;
+  }
   // The rule's "go" on a request to make something real (a document, a plan, a project).
   // A schedule ask is answered by plan_dates alone: it must not open the document gate,
   // or a "work out when" turn would also be offered the renderers.
@@ -2336,6 +2348,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // "remember my budget is 40k. Just go for it" saved but delivered
   // nothing when the unconditional clear dropped the re-armed gate).
   if (memoryOnlySaveAsk && !(step.kind === "go" && goHow !== "fresh")) requestedDraft = false;
+  if (noFile) requestedDraft = false;
   // Does this turn make or change something for them? Only then is there anything to
   // assume. A question about BeeZilla, a definition or a fact decides nothing, and the
   // assumptions list used to be invented on those turns: #450/#452 QA asked "What is
@@ -2622,7 +2635,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // "Your ambient pad is done — the player is attached below" in 6.9 s without ever
   // calling generate_music, because prose was cheaper than a tool call.
   // Same three signals draftGateOpen is built from, which is declared further down.
-  const audioRule = (wereAllFilled || requestedDraft || hasExistingDraft)
+  const audioRule = !noFile && (wereAllFilled || requestedDraft || hasExistingDraft)
     ? "\n\nAUDIO: if the owner asks for music or audio — a song, track, pad, loop, score, jingle, " +
       "soundtrack or soundscape — your FIRST action is to call generate_music with the full brief in " +
       "`prompt` (style, instruments, BPM, key, section timings, length). Describe a track only after that " +
@@ -2973,7 +2986,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // asked for a file, not a conversation about files. The quota check inside
   // gatedMusic is what decides whether this account may spend, not the UI tab.
   // A command for the page ("add a step called draw the poster") makes nothing itself.
-  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && !bookOwnsTurn && musicConfigured()) {
+  if (!lockdown && !appPlan && !wants3d && !wantsVideo && isMusicRequest(message) && !noFile && !bookOwnsTurn && musicConfigured()) {
     const brief = message.slice(0, 2000);
     // Every way a length is said: "3 minutes", "3-minute" (hyphenated — missed
     // here before and silently fell back to 20s while the reply claimed the full
@@ -3336,7 +3349,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // ── Art pre-pass ───────────────────────────────────────────────────
   // "draw me a duck" is a request for a file, and the canvas is not the only way in.
   // Same rule as music: the harness renders, the model narrates what exists.
-  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !bookOwnsTurn && !boardFound && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
+  if (!lockdown && !appPlan && !renderedImage && !animateAsk && !continuingAsk && !wants3d && !wantsVideo && !bookOwnsTurn && !boardFound && !noFile && !(videoSourceAsk && videoArtifactsInPlay.length) && (isImageRequest(message, { history }) || pictureToChange || boardPictureChange) && artConfigured()) {
     const artStarted = Date.now();
     let prompt = message.slice(0, 1000);
     // A change is drawn from the picture it changes, sent along as the reference.
@@ -3615,15 +3628,15 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // offered only on a turn that actually asked for a diagram. A request for an agent is not
   // one, even when the agent's job sounds like a drawing ("make me an agent for my sales
   // pipeline"): make_agent answers it, and nothing is drawn on a board nobody asked to change.
-  const diagramIntent = !wants3d && !wantsVideo && !hive.makeAgent && isDiagramRequest(message);
+  const diagramIntent = !noFile && !wants3d && !wantsVideo && !hive.makeAgent && isDiagramRequest(message);
   // CR-46 slice 3 (issue #600): a DATA-CHART ask opens the same gate the renderers
   // sit behind, exactly like the diagram ask above — "make me a pie chart of my
   // sales" is an order to make a deliverable. isChartRequest defers to the diagram,
   // video, 3D and document detectors, so the other makers keep their nouns. The
   // chart tool itself stays narrower: selectTools pins it only when a pasted table
   // is in hand, because a chart needs rows.
-  const chartIntent = !wants3d && !wantsVideo && !hive.makeAgent && isChartRequest(message);
-  const draftGateOpen = wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent || chartIntent;
+  const chartIntent = !noFile && !wants3d && !wantsVideo && !hive.makeAgent && isChartRequest(message);
+  const draftGateOpen = !noFile && (wereAllFilled || requestedDraft || hasExistingDraft || goMakesSomething || diagramIntent || chartIntent);
   // BeeZilla's own browser (the globe): a turn where the owner asks for something to be done on a
   // website, or tells it to get going while the board has a browser node (browserRun.ts).
   // Not when the message set a browser job up on the board ("when you get to that step, go to…"):
@@ -3666,6 +3679,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
       hasTable: pastedTables.length > 0,
       executeRequested: req.execute === true || browserCommand(message, browserNodes),
       wantsLibraryFile,
+      noFile: noFile !== null,
     },
   };
   // CR-21: is there a paper on this job? The existence query runs only when a
@@ -3876,6 +3890,8 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   if (step.kind === "go" && (goHow !== "fresh" || goMakesSomething || printWanted)) {
     messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + goReminder(surface === "voice", printWanted) };
   }
+  // After everything above that says work is saved in the Library: this turn it is not.
+  if (noFile === "told") messages[0] = { role: "system", content: String(messages[0]!.content) + "\n\n" + NO_FILE_NOTE };
   if (req.live) afterNotes.push(liveVoiceNote(req.live.heard));
   if (afterNotes.length) messages.push({ role: "system", content: afterNotes.join("\n\n") });
   // CR-63 (#741): the prompt version — a HASH of the instructions exactly as they are about
@@ -5931,7 +5947,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // #791: an opener that still owes its discovery questions delivers NOTHING — no
   // draft, no draftText, no document, no job art (that whole block sits inside this
   // predicate), so a model that wrote a brief anyway cannot leave one behind.
-  const deliversThisTurn = !wants3d && !researchOpenerAsk && producesDeliverable({
+  const deliversThisTurn = !noFile && !wants3d && !researchOpenerAsk && producesDeliverable({
     renderedDocText,
     requestedDraft,
     draftGateOpen,

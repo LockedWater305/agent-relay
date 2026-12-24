@@ -740,6 +740,14 @@ export function goReminder(spoken = false, print = false): string {
   );
 }
 
+/** Said last on a turn where they asked for no file (intent.refusesFile). */
+export const NO_FILE_NOTE =
+  "THIS TURN STAYS IN THE CHAT: they asked for no file, or for this not to be saved, or just to talk. Answer here, in " +
+  "full: if they asked for writing, write it in the reply. Nothing goes to their Library this turn, so never say or " +
+  "offer that it is saved, attached or there. A picture, a track, a video or a 3D model is always kept in the Library: " +
+  "if they asked for one, say in one sentence that you left it unmade because of that, and that they can ask for it " +
+  "with saving. The conversation itself is still in their chat history: never say that it is not.";
+
 /** The heading BeeZilla ends a go turn with, and the parser below looks for. */
 export const ASSUMPTIONS_HEADING = "What I assumed for you:";
 

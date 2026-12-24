@@ -137,6 +137,8 @@ export interface ToolSelectFacts {
   hasTable?: boolean;
   /** The turn asks for a file to be made or saved. */
   wantsLibraryFile?: boolean;
+  /** They said no file, or only asked about saving one (intent.refusesFile): no words here order a document. */
+  noFile?: boolean;
   /** Names the registry offers on a turn that has a tool surface. */
   candidates?: string[];
   /** Names the registry offers on a turn that has none (the hive's asking tools). */
@@ -214,7 +216,7 @@ export function readAsks(turn: ToolSelectTurn): TurnAsks {
     // CR-46 slice 3: the chart ask is read the same way the diagram ask is — the
     // harness fact wins, the detector is the offline fallback (scripts/test-tool-select-chart.ts).
     chartData: facts.chartData ?? isChartRequest(message),
-    explicitDocument: isExplicitDocumentRequest(message),
+    explicitDocument: !facts.noFile && isExplicitDocumentRequest(message),
   };
 }
 

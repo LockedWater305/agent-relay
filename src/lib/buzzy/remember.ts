@@ -243,11 +243,23 @@ export function isRememberedKey(key: string): boolean {
   return /^remembered:[a-z0-9][a-z0-9-]{0,72}$/.test(String(key ?? ""));
 }
 
+/** "Don't save this", "never remember that": the opposite of a request to keep it. */
+const NEGATED_TRIGGER_RE = /\b(?:do\s+not|don(?:'|’)?t|never|not)\s+(?:ever\s+|please\s+)?$/i;
+/** "Save this as a PDF", "save this to a file": an order for a file (intent.ts), with no fact in it. */
+const SAVE_AS_FILE_RE =
+  /^[^.:;!?\n]{0,60}\b(?:files?|library|documents?|docs?|pdf|docx?|markdown|csv|xlsx?|spreadsheet|as\s+word)\b/i;
+
 function findTrigger(text: string): { index: number; end: number } | null {
   let best: { index: number; end: number } | null = null;
   for (const re of TRIGGER_RES) {
-    const m = re.exec(text);
-    if (m && (!best || m.index < best.index)) best = { index: m.index, end: m.index + m[0].length };
+    for (const m of text.matchAll(new RegExp(re.source, "gi"))) {
+      const index = m.index ?? 0;
+      const end = index + m[0].length;
+      if (NEGATED_TRIGGER_RE.test(text.slice(Math.max(0, index - 40), index))) continue;
+      if (/^save/i.test(m[0]) && SAVE_AS_FILE_RE.test(text.slice(end))) continue;
+      if (!best || index < best.index) best = { index, end };
+      break;
+    }
   }
   return best;
 }
@@ -272,6 +284,8 @@ const QUESTION_AFTER_TRIGGER_RE = /\bremember\b\s*[,–—-]?\s*([\s\S]{0,120})/
 function cleanValue(text: string): string {
   return text
     .replace(/^[\s:,.!?–—-]+/, "")
+    // "save this in your memory: …" names the place, not the fact.
+    .replace(/^(?:in|to|into)\s+(?:(?:your|my|our|the)\s+)?memory\b(?!\s+of\b)[\s:,.!–—-]*/i, "")
     // "remember this: …" reads the same as "save this: …".
     .replace(/^this\s*[:–—-]\s*/i, "")
     .replace(/[?!.]+$/, "")
