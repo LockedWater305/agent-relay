@@ -2287,7 +2287,7 @@ export default defineEventHandler(async (event) => {
       : [];
     // The expert they came from on the Experts page (a known id only).
     const expert = typeof body.expert === "string" && /^[a-z0-9]{2,20}$/.test(body.expert) ? body.expert : null;
-    // The Talk bar's privacy control. Unknown values mean the default (no change).
+    // The mode chosen in Settings. Unknown values mean the default (no change).
     let privacy: "advocate" | "lockdown" | "open" | undefined =
       body.privacy === "lockdown" || body.privacy === "advocate" || body.privacy === "open" ? body.privacy : undefined;
     // Voice lane: stream text + audio back over SSE so speech starts on the
@@ -5604,7 +5604,7 @@ export default defineEventHandler(async (event) => {
     const modes = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${user.id} LIMIT 1`;
     if (modes[0]?.mode === "lockdown") {
       setResponseStatus(event, 403);
-      return { code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch privacy modes on the Talk bar if you want to share this document." };
+      return { code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch privacy modes in Settings if you want to share this document." };
     }
     // Retry idempotent (QA-16): an active link for the same doc+version is
     // returned, never duplicated.

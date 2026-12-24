@@ -145,7 +145,7 @@ Covered panels and their exits, at `63a0278`:
 | page | panel | exit | mechanism |
 |---|---|---|---|
 | talk | settings `#bzSettings` | `.bzs-close` | stays in DOM, toggled `[hidden]` |
-| talk | privacy `#privacyPop` | `#privacyClose` | stays in DOM, toggled `.hidden` class |
+| talk | the mode in Settings (opened by `#privacyBtn`), its question `#privacyConfirm` | Esc (Not now), then `.bzs-close` | stays in DOM, toggled `[hidden]` |
 | talk | AI key dialog `.ob-dialog` | `.ob-x` | removed from DOM |
 | recipes | purchase dialog `.bz-modal` | `.cancel` ("Cancel") | removed from DOM |
 | recipes | "Use this recipe" `.bz-modal` | `.cancel` ("Close") | removed from DOM |

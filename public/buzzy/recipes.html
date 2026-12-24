@@ -139,10 +139,10 @@
        can always scroll clear of the fixed floats — the #bzDock gear pinned
        bottom-right (44x44, z:45) and .bz-totop where a page carries it
        (3.3rem round, z:40, up to 130.8px from the viewport bottom on desktop).
-       Same 148px reservation browse.css uses for --bz-float-clear; the floats
-       stay where they are. The footer alone already clears the gear, but this
+       Same reservation browse.css uses for --bz-float-clear (148px, more on a phone,
+       where the dock is taller); the floats stay where they are. The footer alone already clears the gear, but this
        makes the guarantee structural instead of accidental. */
-    #shelf { padding-bottom: 148px; }
+    #shelf { padding-bottom: calc(var(--bz-dock-h, 66px) + 82px); }
   </style>
   <link rel="stylesheet" href="/buzzy/nav.css" />
 </head>

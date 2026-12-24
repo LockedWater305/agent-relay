@@ -88,8 +88,9 @@
   .img-wrap .img-del:hover { background:var(--bz-yellow); color:var(--bz-accent-ink); border-color:var(--bz-yellow); }
   #layers.select-tool .img-wrap.selected .img-del { display:block; }
   /* The right padding keeps the bar's last words clear of the settings gear, which
-     nav.js pins to the bottom-right corner of every page (44px, 22px in). */
-  footer { border-top:1px solid var(--bz-line); padding:0.5rem 80px 0.5rem 1rem; display:flex; gap:0.6rem; align-items:center; }
+     nav.js pins to the bottom-right corner of every page with the mode's sign beside it
+     (--bz-dock-w, mode-setting.css; 66px is the gear alone). */
+  footer { border-top:1px solid var(--bz-line); padding:0.5rem calc(var(--bz-dock-w, 66px) + 14px) 0.5rem 1rem; display:flex; gap:0.6rem; align-items:center; }
   /* flex lives here, not inline on the input: an inline `style="flex:1"` (which is
      1 1 0%) silently beat the phone rule below. No min-width:0 here — the input's own
      197px min-content is what keeps it usable on a tablet, where the row still fits. */

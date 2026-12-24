@@ -675,7 +675,7 @@ const lockedOut = (): Delegation =>
   refused(
     "lockdown",
     "Lockdown is on, so the person's agents and BeeZilla do not ask each other and nothing goes to the Hive. " +
-      "Nobody has been asked. The privacy control on the Talk bar switches it back.",
+      "Nobody has been asked. The privacy mode in Settings switches it back.",
   );
 
 /** `names`, at most `max` of them, and "and 3 more" for the rest. */

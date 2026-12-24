@@ -34,7 +34,7 @@
  *  - The face top-left is the real brand art (revision6 expressions), switched by
  *    what BeeZilla is doing — content, listening, thinking, working, talking, done.
  *    Nothing is drawn over it, and it does not blink.
- *  - No More menu: the paper clip and privacy sit on the Talk bar, New conversation
+ *  - No More menu: the paper clip sits on the Talk bar, New conversation
  *    on the board and in History, and "Your AI key" (the person's own provider key,
  *    in the cloud version too) behind the settings gear.
  *  - Anything dragged anywhere on the site can go on the board: while a drag is on,
@@ -262,8 +262,7 @@
       nb.addEventListener("click", function () { fresh.click(); });
       tools.insertBefore(nb, tools.firstChild);
     }
-    // The real controls move with their listeners and privacy state intact.
-    // Keep the same tab order: message, paper, privacy, board actions.
+    // The real control moves with its listeners. The tab order stays: message, paper, board actions.
     var extras = composer.querySelector(".talk-extras");
     if (tools && extras) tools.insertBefore(extras, tools.firstChild);
   }

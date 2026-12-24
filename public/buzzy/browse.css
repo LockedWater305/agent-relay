@@ -138,8 +138,11 @@
    card area stays tappable, not just visible. The floats themselves stay
    where they are (17452: "Keep the floats where they are"); a card only
    passes under them transiently mid-scroll, the same accepted behaviour as
-   the sticky nav (17431 item 5). 148px = 130.8 + 17.2, rounded. */
-:root { --bz-float-clear: 148px; }
+   the sticky nav (17431 item 5). 148px = 130.8 + 17.2, rounded.
+   Since the mode's sign joined the gear, both numbers follow the dock's height
+   (--bz-dock-h, mode-setting.css): 66 on desktop, and 102 on a phone, where the
+   sign stands on top of the gear. */
+:root { --bz-float-clear: calc(var(--bz-dock-h, 66px) + 82px); }
 .bz-results-grid,
 .ob-mine,
 .ob-ready {
@@ -297,7 +300,7 @@
   .bz-results { padding: 1rem; }
   .bz-results-grid { grid-template-columns: 1fr; }
   .bz-tabs { gap: 0.6rem 1.1rem; }
-  .bz-totop { right: calc(38px - 1.65rem); bottom: 72px; }
+  .bz-totop { right: calc(38px - 1.65rem); bottom: calc(var(--bz-dock-h, 60px) + 12px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .bz-totop, .bz-search { transition: none; }

@@ -683,9 +683,9 @@ check("Show them puts every card in sight, in the middle of what can be seen",
   cb.x1 >= s.x1 - 2 && cb.x2 <= s.x2 + 2 && cb.y1 >= s.y1 - 2 && cb.y2 <= s.y2 + 2 && midOff.x <= (s.x2 - s.x1) * 0.12 && midOff.y <= (s.y2 - s.y1) * 0.12,
   JSON.stringify({ cards: cb, seen: s, midOff }));
 await shot("15-shown");
-// The board's foot near the window's (as here, at 1280×620): the page's gear is in that corner.
+// The board's foot near the window's (as here, at 1280×620): the page's gear and the mode's sign are in that corner.
 const gearClear = await page.evaluate(() => {
-  const g = document.getElementById("bzGear"), z = document.querySelector(".wb-zoom");
+  const g = document.getElementById("bzDock"), z = document.querySelector(".wb-zoom");
   if (!g || !z) return { missing: !g ? "gear" : "zoom" };
   const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   const a = g.getBoundingClientRect(), b = z.getBoundingClientRect();
