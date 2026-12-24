@@ -97,12 +97,12 @@ function open(o: { hash?: string; answer?: Record<string, unknown>; status?: num
     },
   };
   const win: any = {
-    innerHeight: 800, BeeZillaMode: mode, BeeZillaShell: { go: (p: string) => { went.push(p); } },
+    innerHeight: 800, BeeZillaMode: mode, BeeZillaShell: { go: () => { throw new Error("setup is a page of its own: Talk loads for real"); } },
     addEventListener: (t: string, f: any) => { (listeners[t] ??= []).push(f); },
     removeEventListener: (t: string, f: any) => { listeners[t] = (listeners[t] ?? []).filter((x) => x !== f); },
     dispatchEvent: (e: any) => { events.push([e.type, e.detail]); (listeners[e.type] ?? []).forEach((f) => f(e)); },
   };
-  const location = { hash: o.hash ?? "", pathname: "/buzzy/setup", search: "", href: "" };
+  const location = { hash: o.hash ?? "", pathname: "/buzzy/setup", search: "", get href() { return "/buzzy/setup"; }, set href(p: string) { went.push(p); } };
   const history = { state: null, replaceState: (_s: unknown, _t: string, u: string) => { location.hash = "#" + u.split("#")[1]; } };
   const fetch = (url: string, init: any) => {
     const sent = init.body ? JSON.parse(init.body) : undefined;

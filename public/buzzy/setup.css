@@ -12,6 +12,9 @@ body { font-family: var(--bz-font); color: #E8E8E8; background: var(--bz-black);
 }
 #setupPage [hidden] { display: none !important; }
 
+/* A calm page: no menu and no company to choose while someone is getting started. */
+body[data-bz-active="setup"] :is(#bzNav, .bz-navbar, #bzChrome .bz-co-wrap) { display: none !important; }
+
 /* ── The eight steps ─────────────────────────────────────────────────────────
    Where you are shows whole. What you've done shows less, with a tick. What is still to come
    shows least, and each one sits a shade further back. */
@@ -139,4 +142,9 @@ a.su-btn { display: inline-flex; align-items: center; text-decoration: none; }
   #setupPage #setupSteps > .fold-item.is-here { background: Highlight; color: HighlightText; }
   #setupPage #setupSteps > .fold-item.is-here::before { background: Highlight; }
   .su-choice.is-on { border-color: Highlight; }
+  /* Buttons the same way, or the outline's own fill hides their words. */
+  #setupPage button:not(.fold-item) { forced-color-adjust: none; position: relative; isolation: isolate; background: CanvasText !important; color: CanvasText !important; }
+  #setupPage button:not(.fold-item)::before { content: ""; position: absolute; inset: 2px; z-index: -1; background: Canvas !important; clip-path: inherit; }
+  #setupPage button:not(.fold-item):disabled { background: GrayText !important; color: GrayText !important; }
+  #setupPage button:not(.fold-item):focus-visible { background: Highlight !important; }
 }

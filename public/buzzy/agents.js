@@ -184,7 +184,7 @@
   function pathNow() { return location.pathname.replace(/\.html$/, "").replace(/\/+$/, ""); }
   function wantsRail() {
     var p = pathNow();
-    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join)$/.test(p);
+    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join|setup)$/.test(p);
   }
   function api(method, path, body) {
     var opts = { method: method, credentials: "same-origin", headers: {} };

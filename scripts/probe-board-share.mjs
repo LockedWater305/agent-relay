@@ -68,6 +68,8 @@ async function open(browser, width, height, mode) {
       if (path.endsWith("/page-shares/preview")) return json(200, { ok: true, canShare: true, includes, notIncluded: NEVER, stops: "Only this page is shared.", active: null });
       return json(200, { ok: true, board: "talk", mode, choices: choicesOf(mode, seen.shared), notIncluded: NEVER });
     }
+    // The board saves as it does with an account, so its "You're offline" note covers nothing here.
+    if (path.startsWith("/api/buzzy/whiteboards/")) return json(200, req.method() === "PUT" ? { ok: true, rev: 1 } : { ok: true, board: null });
     if (path.startsWith("/api/")) return json(404, { error: "no backend in this test" });
     if (path === "/buzzy/talk") return route.fulfill({ contentType: "text/html; charset=utf-8", body: servedTalk });
     const m = /^\/buzzy\/([\w./-]+\.(\w+))$/.exec(path);

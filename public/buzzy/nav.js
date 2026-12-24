@@ -2168,11 +2168,11 @@
     "A8 8 0 0 1 9.59 4.37ZM15.1 12A3.1 3.1 0 1 0 8.9 12A3.1 3.1 0 1 0 15.1 12Z" +
     '"/></svg>';
 
-  // The pages whose whole job is signing in. There is nothing personal to set
-  // there yet, so the gear stays out of the way (the mic pill still shows if the
+  // The pages whose whole job is signing in, and setup, which has the mode and the AI key on
+  // the page itself. The gear stays out of the way there (the mic pill still shows if the
   // microphone is somehow live).
   function onSignInPage() {
-    return /^\/buzzy\/(landing|login)(\.html)?\/?$/.test(location.pathname);
+    return /^\/buzzy\/(landing|login|setup)(\.html)?\/?$/.test(location.pathname);
   }
 
   function settingsDock() {
@@ -2609,10 +2609,12 @@
   // copy button, the row of places) is one element, #bzHead, that this shell keeps for
   // the life of the document above whichever page is showing. A page opened on its own
   // (a link, a reload) fetches Talk once, quietly, for its header; Talk's own page then
-  // waits in the cache, as if you had been there and left. The sign-in pages have none.
+  // waits in the cache, as if you had been there and left. The sign-in pages have none, and
+  // neither has setup: its steps are the biggest thing there, and on a phone this header alone
+  // is half the screen.
   function wantsHead(path) {
     var p = String(path || "").replace(/[?#].*$/, "").replace(/\.html$/, "").replace(/\/+$/, "");
-    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join)$/.test(p);
+    return /^\/buzzy(\/|$)/.test(p) && !/^\/buzzy\/(landing|login|shared|join|setup)$/.test(p);
   }
   function isTalk(key) {
     return /^\/buzzy(\/talk)?$/.test(String(key || "").replace(/[?#].*$/, "").replace(/\.html$/, "").replace(/\/+$/, ""));
@@ -2936,12 +2938,13 @@
   }
   // The sign-in pages are not part of the shell: they are loaded for real, so the
   // server can send a reader who is already signed in on to Talk. Fetched by the
-  // shell, that redirect would be followed and Talk painted under /buzzy/login.
+  // shell, that redirect would be followed and Talk painted under /buzzy/login. Setup has no
+  // header of the website's, so it is loaded for real too, which also keeps its #step.
   function isShellPath(u) {
     return (
       u.origin === location.origin &&
       /^\/buzzy(\/|$)/.test(u.pathname) &&
-      !/^\/buzzy\/(landing|login)(\.html)?\/?$/.test(u.pathname)
+      !/^\/buzzy\/(landing|login|setup)(\.html)?\/?$/.test(u.pathname)
     );
   }
   function keepAlive(key) {

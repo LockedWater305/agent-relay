@@ -190,7 +190,7 @@
   function leave(change, btn) {
     if (leaving) return;
     var toTalk = function () {
-      if (window.BeeZillaShell && window.BeeZillaShell.go) window.BeeZillaShell.go("/buzzy/talk"); else location.href = "/buzzy/talk";
+      location.href = "/buzzy/talk";   // a page of its own, so Talk loads for real
     };
     if (btn.hasAttribute("data-anyway")) { leaving = true; toTalk(); return; }
     leaving = true;

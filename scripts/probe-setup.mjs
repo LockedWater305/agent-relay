@@ -84,9 +84,7 @@ async function open(browser, width, height, who, address = "/buzzy/setup") {
   return page;
 }
 async function ready(page) {
-  await page.waitForFunction(() => window.BeeZillaSetup && window.BeeZillaSetup.data() && document.documentElement.classList.contains("bz-has-head"));
-  // The narrowest case a phone has: the lane the agents drawer keeps at the left edge.
-  await page.evaluate(() => { if (innerWidth <= 700) document.documentElement.classList.add("bz-has-agents"); });
+  await page.waitForFunction(() => window.BeeZillaSetup && window.BeeZillaSetup.data() && !!document.getElementById("bzChrome") && !!document.getElementById("bzDock"));
   await page.waitForFunction(() => [...document.styleSheets].some((s) => (s.href || "").endsWith("/buzzy/shapes.css")));
 }
 const at = (page, id) => page.waitForFunction((x) => window.BeeZillaSetup && window.BeeZillaSetup.at() === x, id);
@@ -172,7 +170,7 @@ try {
     check("Yes shares, with the yes sent along", who.mode === "open" && who.puts.at(-1)[1].confirm === true, who.puts.at(-1));
     await radios.nth(0).click();
     await says(page, /Your mode is Lockdown/);
-    check("the sign beside the gear shows the same mode", (await page.getAttribute("#privacyBtn", "data-mode")) === "lockdown", await page.getAttribute("#privacyBtn", "data-mode"));
+    check("the whole browser knows the new mode", (await page.evaluate(() => window.bzPrivacy())) === "lockdown", await page.evaluate(() => window.bzPrivacy()));
 
     await page.click("#setupNext");
     await at(page, "background");
@@ -198,18 +196,17 @@ try {
     const before = who.puts.filter((p) => p[1].level !== undefined).length;
     await page.evaluate(() => window.BeeZillaSetup.suggest({ level: 7 }));
     await page.waitForSelector(".su-choice.is-tipped");
-    check("a suggestion saves nothing until Use this", who.puts.filter((p) => p[1].level !== undefined).length === before && (await page.getByRole("button", { name: "Use this: 7 percent, A regular look" }).isVisible()), who.puts.at(-1));
+    check("a suggestion saves nothing until Use this", who.puts.filter((p) => p[1].level !== undefined).length === before && (await page.getByRole("button", { name: /^Use this ?: 7 percent, A regular look$/ }).isVisible()), who.puts.at(-1));
 
-    // Within the shell: away and back again, and the bar's own button still answers one press once.
-    await page.evaluate(() => window.BeeZillaShell.go("/buzzy/options"));
-    const gone = await page.waitForFunction(() => window.BeeZillaSetup === undefined && !!document.getElementById("aoQ")).then(() => true, () => false);
-    check("leaving lets go of the window", gone, "BeeZillaSetup is still there");
-    await page.evaluate(() => window.BeeZillaShell.go("/buzzy/setup"));
-    await at(page, "background");
-    const m = await look(page);
-    check("arriving by the shell draws the same page", m.row.length === 8 && m.pan <= 0 && m.row.every((b) => b.fits), m.row.map((b) => Math.round(b.w)));
-    await page.click("#privacyBtn");
-    check("the mode's sign opens Settings with one press", await page.locator('#bzSettings [data-bzs="mode"]').isVisible(), "closed again");
+    // A page of its own: no website header, agents or gear over the steps, and a link from
+    // another page loads it for real, on the step the link names.
+    check("nothing of the website's bar, agents or corner is over the steps", await page.evaluate(() => !document.getElementById("bzHead") && !document.querySelector("#bzAgents") && !["bzGear", "privacyBtn", "bzNav"].some((id) => { const n = document.getElementById(id); return n && n.getClientRects().length; })), "something is");
+    await page.goto(origin + "/buzzy/options", { waitUntil: "load" });
+    await page.waitForFunction(() => !!window.BeeZillaShell);
+    await page.evaluate(() => { const a = document.createElement("a"); a.href = "/buzzy/setup#mode"; a.id = "toSetup"; a.textContent = "What each mode does"; document.body.appendChild(a); a.click(); });
+    await page.waitForFunction(() => location.pathname === "/buzzy/setup");
+    await ready(page);
+    check("a link to a step opens that step", (await page.evaluate(() => window.BeeZillaSetup.at())) === "mode", await page.evaluate(() => window.BeeZillaSetup.at()));
     check("no script error", !page.bzErrors.length, page.bzErrors);
     await page.close();
   }

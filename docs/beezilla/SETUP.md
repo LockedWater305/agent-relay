@@ -48,3 +48,6 @@ it, and so do the words that say nothing spends it.
 - `scripts/test-sweep-setup-page.ts`: the page's script against a small stand-in page.
 - `scripts/test-sweep-setup-route.ts`: the real handlers on PGlite, the export and the deletion.
 - `scripts/probe-setup.mjs`: a real browser at 1280, 390 and 320 wide (`SHOTS=<folder>` keeps pictures).
+
+Setup is a page of its own, like sign-in: no website header, agents strip or settings corner over the
+steps, and links to it load it for real, so `#mode` and `#background` open that step.
