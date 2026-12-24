@@ -44,7 +44,7 @@ body[data-bz-active="setup"] :is(#bzNav, .bz-navbar, #bzChrome .bz-co-wrap) { di
 @container (max-width: 19.99rem) {
   /* A small phone: the row runs to the page's edges and the name is a little smaller, so every step stays wide enough to press. */
   #setupPage #setupSteps { margin-inline: -.6rem; }
-  #setupPage #setupSteps > .fold-item.is-here { font-size: .84rem; padding: 0 var(--fold-tip) !important; }
+  #setupPage #setupSteps > .fold-item.is-here { font-size: .8rem; letter-spacing: -.01em; padding: 0 var(--fold-tip) !important; }
 }
 /* These widths are in rem, so somebody with bigger text gets the layout that has room for it. */
 @container (min-width: 30rem) {
