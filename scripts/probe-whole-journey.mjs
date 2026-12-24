@@ -31,7 +31,7 @@ import { buysByKeyboard } from "./probes/journey/keyboard.mjs";
 import { locksDown } from "./probes/journey/lockdown.mjs";
 import { newAccount, personAt } from "./probes/journey/person.mjs";
 import { answersTheBar } from "./probes/journey/question.mjs";
-import { setsUp } from "./probes/journey/setup.mjs";
+import { hasSetUp, setsUp } from "./probes/journey/setup.mjs";
 import { buys, earns, offersSkills } from "./probes/journey/trade.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
@@ -46,8 +46,8 @@ const ORIGIN = (args.find((a) => /^https?:/.test(a)) || process.env.BZ_ORIGIN ||
 const LEGS = {
   // The skills are offered before the approvals and picked up after them: somebody has wanted one by then.
   main: { steps: [setsUp, buys, offersSkills, approvesAKind, earns, locksDown, sharesABoard, answersTheBar, deletesOne] },
-  phone: { size: [390, 844], steps: [buys, locksDown] },
-  keyboard: { steps: [buysByKeyboard] },
+  phone: { size: [390, 844], steps: [hasSetUp, buys, locksDown] },
+  keyboard: { steps: [hasSetUp, buysByKeyboard] },
 };
 const asked = args.filter((a) => Object.hasOwn(LEGS, a));
 

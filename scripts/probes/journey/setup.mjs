@@ -53,3 +53,12 @@ export async function setsUp({ me, check, log }) {
   const kept = await me.api("/api/buzzy/setup");
   check(say("finished: Talk opens, and setup doesn't come back"), new URL(page.url()).pathname === "/buzzy/talk" && kept.json?.finished === true && kept.json?.level === 7 && kept.json?.mode?.saved === true, { at: page.url(), finished: kept.json?.finished, level: kept.json?.level, mode: kept.json?.mode });
 }
+
+/** Somebody who did all that earlier: only what it leaves behind, so a first visit doesn't lead to setup. */
+export async function hasSetUp({ me }) {
+  await me.page.goto(`${me.origin}/buzzy/setup`, { waitUntil: "load" });
+  for (const [path, body] of [["privacy", { mode: "advocate" }], ["setup", { finished: true }]]) {
+    const r = await me.api(`/api/buzzy/${path}`, "PUT", body);
+    if (r.status !== 200) throw new Error(`${path}: ${r.status} ${JSON.stringify(r.json)}`);
+  }
+}
