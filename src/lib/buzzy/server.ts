@@ -627,6 +627,11 @@ export interface ChatRequest {
   /** The expert they came from (Experts page), e.g. "model3d": brings that know-how. */
   expert?: string | null;
   /**
+   * Something BeeZilla raised in the bar at the top (ask-bar.js), which this message answers. It is kept in
+   * the conversation as hers, just before the person's words, and read there by the AI that answers.
+   */
+  raised?: string | null;
+  /**
    * CR-65 (#743): the person's request. It fires when their browser closes or
    * cancels the request, and every model call and tool below stops on it — a
    * turn nobody is waiting for must not keep spending or writing.
@@ -1080,6 +1085,16 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
   // round trip on the critical path was adding ~0.3-1.5s to every turn for
   // data the reply does not read. Fire it and keep going.
   void ensurePeer(userId).catch(() => {});
+
+  // What BeeZilla raised first, and this message answers. Once: a second try of the same send finds it there.
+  if (req.raised && turnSessionId) {
+    await sql`
+      INSERT INTO buzzy_chat_messages (user_id, job_id, session_id, role, content, model)
+      SELECT ${userId}, ${jobId}, ${turnSessionId}, 'assistant', ${req.raised}, 'raised'
+       WHERE NOT EXISTS (SELECT 1 FROM buzzy_chat_messages
+         WHERE user_id = ${userId} AND session_id = ${turnSessionId} AND role = 'assistant' AND content = ${req.raised})
+    `;
+  }
 
   // ── Load recent chat history ───────────────────────────────────────
   // Session-scoped when this chat has one. A null job_id is shared by every

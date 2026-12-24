@@ -7,8 +7,9 @@
  *
  * What a press means:
  *   OK        only ever shows more. For something BeeZilla wants to do it sends nothing at all. For
- *             something she only wants to talk about it tells the server "ok", which there means no more
- *             than "go on, I'm listening": it agrees to nothing.
+ *             something she only wants to talk about it opens the chat with her, with the question there in
+ *             full (talk.html raise), and tells the server "ok", which there means no more than "go on, I'm
+ *             listening": it agrees to nothing, and no AI is asked before the person answers.
  *   Yes       in the detail, is the yes, and the only thing here that is one.
  *   No        is a no, and this is never asked again.
  *   Not today asks again another day.
@@ -40,6 +41,7 @@
   var THANKS = 2600;
   var GLIDE = 160;
   var SS_AWAY = "bz.ask.away";
+  var SS_RAISED = "bz.ask.raised";                          // on its way to a Talk that has to load first
 
   var root = document.documentElement;
   var q = null;           // the question, on screen or put away
@@ -263,7 +265,7 @@
       if (!r.ok) { mode = "up"; tell(r.error, true); return; }
       tell("");
       setAway(null);
-      if (what === "ok" && mine.kind === "talk") { mode = "told"; expand(true); return; }
+      if (what === "ok" && mine.kind === "talk") { toChat(mine); return; }
       if (r.back) { q = r.back; parts.line.textContent = q.line; mode = "told"; expand(true); announce(q.line); return; }
       if (r.open && window.BeeZillaHive) { done(); window.BeeZillaHive.open({ view: "offers", offer: r.open }); return; }
       mode = "thanks";
@@ -278,6 +280,39 @@
     });
   }
   function done() { leave(); q = null; unmark(); }
+
+  // ── something to talk about: into the chat with her ──────────────────────
+  function whenTalk() {
+    return new Promise(function (resolve) {
+      var tries = 0;
+      (function look() {
+        var t = window.BeeZillaTalk, sh = window.BeeZillaShell, at = String((sh && sh.currentKey) || location.pathname).replace(/[?#].*$/, "").replace(/\.html$/, "").replace(/\/+$/, "");
+        if (t && t.raise && /^\/buzzy(\/talk)?$/.test(at)) return resolve(t);
+        if (++tries > 80) return resolve(null);
+        setTimeout(look, 100);
+      })();
+    });
+  }
+  function toChat(t) {
+    var raised = { text: t.detail && t.detail !== t.line ? t.line + "\n\n" + t.detail : t.line, offerId: t.offerId || null };
+    var sh = window.BeeZillaShell;
+    cameFrom = null;
+    leave(true);                                            // the chat takes the focus, not where they were before
+    q = null;
+    unmark();
+    if (window.BeeZillaPanels) window.BeeZillaPanels.open("the chat");   // every side panel makes room
+    Promise.resolve(sh && sh.go ? sh.go("/buzzy/talk") : null).then(sh && sh.go ? whenTalk : function () { return null; }).then(function (talk) {
+      if (talk) return talk.raise(raised);
+      try { sessionStorage.setItem(SS_RAISED, JSON.stringify(raised)); } catch { /* private mode: Talk opens without it */ }
+      location.href = "/buzzy/talk";
+    });
+  }
+  /** Talk had to be loaded for real: her question was kept in this tab until now. */
+  function bringRaised() {
+    var kept = null;
+    try { kept = JSON.parse(sessionStorage.getItem(SS_RAISED) || "null"); sessionStorage.removeItem(SS_RAISED); } catch { return; }
+    if (kept && kept.text && !locked()) whenTalk().then(function (talk) { if (talk) talk.raise(kept); });
+  }
 
   function show(byHand) {
     if (mode || !q) return;
@@ -457,6 +492,7 @@
   });
 
   function start() {
+    bringRaised();
     soon(ARRIVE);
     setInterval(function () { if (!document.hidden) check(); }, EVERY);
     if (window.BeeZillaAgents && window.BeeZillaAgents.ready) window.BeeZillaAgents.ready.then(watchStrip);

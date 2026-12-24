@@ -2340,6 +2340,8 @@ export default defineEventHandler(async (event) => {
     // The mode chosen in Settings. Unknown values mean the default (no change).
     let privacy: "advocate" | "lockdown" | "open" | undefined =
       body.privacy === "lockdown" || body.privacy === "advocate" || body.privacy === "open" ? body.privacy : undefined;
+    // What BeeZilla raised in the bar at the top and this message answers (ask-bar.js, talk.html raise).
+    const raised = typeof body.raised === "string" ? body.raised.trim().slice(0, 1200) : "";
     // Voice lane: stream text + audio back over SSE so speech starts on the
     // first audio chunk instead of after the whole buffered reply.
     const voice = body.voice === true;
@@ -2562,6 +2564,8 @@ export default defineEventHandler(async (event) => {
         chatPictureIds,
         boardPictures,
         expert,
+        // It may be about the Hive, and in Lockdown nothing comes from there.
+        raised: privacy === "lockdown" ? null : raised || null,
         // CR-65 (#743): the request's own signal — the turn stops if they leave.
         signal,
         });

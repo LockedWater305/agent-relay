@@ -20,7 +20,10 @@ what other people's BeeZillas need or offer, or to say yes or no to it.
    do is listed with its risk, 1 the safest and 10 the riskiest, and can be taken back there. A risk that
    can't be read counts as 10. Which end is safe is one constant (`SAFEST_IS_ONE` in `hive-data.js`).
 6. **BeeZilla asks one thing at a time, in a bar at the top** that moves the page down and covers nothing.
-   OK only shows more; Yes is the yes. X or Esc puts it away as "1 question" beside her, and that isn't an
+   OK only shows more; Yes is the yes. When she only wants to talk about something, OK opens the chat with
+   her, from any page: her words stand there as the newest thing, with the box ready. No AI is asked before the
+   person answers; her words then go along with that answer and are kept in the conversation as hers
+   (`raise` in `talk.html`, `raised` in `server.ts`). X or Esc puts it away as "1 question" beside her, and that isn't an
    answer. The other look, a bubble beside her in the strip, is one constant away (`WHERE` in `ask-bar.js`).
    It comes on arrival and right after an answer, and never while BeeZilla is answering. What she noticed in
    the person's own work comes the same way ([she notices, and asks](she-notices-and-asks-once.md)).

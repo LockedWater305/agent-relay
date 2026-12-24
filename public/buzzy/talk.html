@@ -3686,7 +3686,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         var cur = null;
         for (var i = 0; i < msgs.length; i++) {
           var m = msgs[i];
-          if (m.role === "user" || !cur) { cur = [m]; turns.push(cur); }
+          // Something she raises herself (raise) is a turn of its own: at the top, not under an older reply.
+          if (m.role === "user" || !cur || m.raised) { cur = [m]; turns.push(cur); }
           else cur.push(m);
         }
         var out = [];
@@ -3759,6 +3760,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         if (m.planner) bubble += '<a class="bz-what" href="/buzzy/planner">Open your Planner</a>';
         // One mode (oneMode.ts): the quick choice, or a question's suggested answer.
         // Only under the newest reply: once they answer, the buttons have done their job.
+        if (m.raised && m.offerId && window.BeeZillaHive && m === chatState.messages[chatState.messages.length - 1]) bubble += '<div class="bz-choice"><button type="button" class="secondary" data-see-offer>See it in the Hive</button></div>';
         if (m.choice && m === chatState.messages[chatState.messages.length - 1]) bubble += renderChoice(m.choice);
         // What the bots said to each other on the way to this reply (or after this message,
         // when its reply never came): see talkCardHtml.
@@ -3788,8 +3790,11 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         }
       })();
       fillTalkFaces(container);
-      container.querySelectorAll(".bz-choice button").forEach(function (b) {
+      container.querySelectorAll(".bz-choice button[data-choice]").forEach(function (b) {
         b.addEventListener("click", function () { pressChoice(b); });
+      });
+      container.querySelectorAll("[data-see-offer]").forEach(function (b) {
+        b.addEventListener("click", function () { window.BeeZillaHive.open({ view: "offers", offerId: chatState.messages[chatState.messages.length - 1].offerId }); });
       });
       // BZ-F011: expert handoff suggestion (never an auto-switch). Re-appended
       // after every render because this container is rebuilt from state.
@@ -7095,6 +7100,34 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           showRecentWork();
           return true;
         },
+        // Something BeeZilla raised in the bar at the top, and the person said OK to talk about (ask-bar.js):
+        // her words as the newest thing in the conversation with her, and the box ready for an answer. Nothing
+        // is sent to an AI by this; the words go along with the answer (sendChatMessage). A conversation
+        // with another agent or in a job isn't the place for it, so there it starts a new one.
+        raise: function (r) {
+          return Promise.resolve(restoring).then(function () {
+            if (!r || !r.text || (window.bzPrivacy && window.bzPrivacy() === "lockdown")) return false;
+            if (bzAgent) window.BeeZillaTalk.talkAs(null);
+            if (chatState.jobId) newChatNow();
+            var hers = { role: "assistant", content: String(r.text).slice(0, 1200), raised: true, offerId: r.offerId || null };
+            // A greeting that nobody answered makes way for it.
+            if (!chatState.messages.some(function (m) { return m.role === "user"; })) chatState.messages = [];
+            chatState.messages.push(hers);
+            setBackVisible(true);
+            renderChatMessages();
+            showConversation();
+            announceChatReply("BeeZilla: " + hers.content);
+            var box = document.getElementById("chatInput");
+            if (box && !box.disabled) { try { box.focus({ preventScroll: true }); } catch (_) { box.focus(); } }
+            try { window.scrollTo(0, 0); } catch (_) { /* it stays where it is */ }
+            // On a small phone the header fills the screen: down to her words, as soon as the board has opened.
+            setTimeout(function () {
+              var b = document.querySelector("#chatMessages .bubble"), r = b && b.getBoundingClientRect();
+              if (r && r.bottom > window.innerHeight - 12) window.scrollBy(0, Math.min(r.bottom - window.innerHeight + 12, r.top - 60));
+            }, 350);
+            return true;
+          });
+        },
         // Talk as one of the person's Zilla agents (agents.js calls this when you press
         // one in the strip), or as BeeZilla again with null. A first visit to an agent
         // opens a new conversation with the Idea Board open and asks what role it should
@@ -8085,7 +8118,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       };
     }
 
-    async function restoreTranscript() {
+    let restoring = null;   // the conversation being read back, which would otherwise land on top of what is shown since
+    function restoreTranscript() { return (restoring = readTranscriptBack()); }
+    async function readTranscriptBack() {
       const askedSession = chatState.jobId ? null : chatState.sessionId;
       // CR-85: the card on screen belongs to the previous conversation until
       // this job's row says otherwise (the job GET below repaints it).
@@ -8976,6 +9011,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           "att_" + (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 20) : String(Date.now()));
         // The board opens the moment a turn starts, ready for its first step.
         if (window.__bzTurnStart) window.__bzTurnStart(text);
+        const hers = chatState.messages.filter(function (m) { return m.raised && !m.kept; }).pop() || null;
         const sendBody = {
           jobId: chatState.jobId,
           sessionId: chatState.sessionId || undefined,
@@ -9004,6 +9040,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           boardView: boardView,
           // Every picture on the board (Library files): "animate each of these" reaches them all.
           boardPictures: (function () { try { var p = window.bzBoardPictures && window.bzBoardPictures(); return p && p.length ? p : undefined; } catch (_) { return undefined; } })(),
+          // What BeeZilla raised and this answers: until now it was only on this screen.
+          raised: hers ? hers.content : undefined,
           // Pictures they added to the conversation since their last message.
           pictureIds: (chatState.pendingPictureIds && chatState.pendingPictureIds.length) ? chatState.pendingPictureIds.slice() : undefined,
           // …and every picture of this conversation, newest first ("make this photo 3D" later on),
@@ -9115,6 +9153,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           return;
         }
 
+        if (hers && data.ok) hers.kept = true;
         if (!data.ok) {
           if (window.__bzTurnDone) window.__bzTurnDone(null);
           setChatMascot("10-nervous");

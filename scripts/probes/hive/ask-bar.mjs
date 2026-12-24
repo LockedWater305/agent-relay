@@ -239,19 +239,45 @@ export async function run(browser, check) {
     check(during ? "then right after the answer" : "an ordinary answer brings it, without waiting for the next minute", came);
     await page.close();
   }
-  // Something she only wants to say: OK is "go on", and Close ends it.
-  {
-    const hive = hiveStandIn();
-    hive.question = { id: "a-talk", line: "May I show you something I learned?", kind: "talk", detail: "Your last three menus used the same words. I can keep them ready.", offerId: null };
+  // Something she only wants to talk about: OK opens the chat with her, her question there in full, ready to
+  // answer. (On a 320 by 640 phone the header and the board's own bar leave room for the question or the box, not
+  // both: the question comes first, and the box is where it was.) From any page, on a phone too, and no AI is asked before the person has said something.
+  for (const [width, height, from] of [[1280, 860, "/buzzy/talk"], [1280, 860, "/buzzy/library"], [390, 844, "/buzzy/talk"], [320, 640, "/buzzy/options"]]) {
+    const on = `a talk @${width} from ${from.split("/").pop()}`;
+    const hive = hiveStandIn(), sent = [];
+    hive.question = { id: "a-talk", line: "May I show you something I learned?", kind: "talk", detail: "Your last three menus used the same words. I can keep them ready.", offerId: "o-other" };
     hive.asks.push({ id: "a-talk", category: "talk", name: "Talk" });
-    const { page } = await openPage(browser, { width: 390, height: 844, hive });
+    const api = (method, path, body) => {
+      if (path === "/api/buzzy/sessions" && method === "POST") return { status: 200, json: { ok: true, session: { id: "s-new", title: "New session" } } };
+      if (path === "/api/buzzy/chat" && method === "POST") { sent.push(body); return { status: 200, json: { ok: true, reply: "Then I keep them.", sessionId: "s-new" } }; }
+      return null;
+    };
+    const { page } = await openPage(browser, { width, height, hive, path: from, api });
     await up(page);
     await press(page, "OK, tell me more");
-    await page.locator("#bzAskMore").waitFor({ state: "visible" });
-    check("a talk: OK is heard, there is nothing to say yes to", posts(hive).join() === "a-talk ok" && await focusIn(page, "#bzAskMore") && await page.locator(BAR).getByRole("button", { name: /^(Yes|No)$/ }).count() === 0, posts(hive));
-    await press(page, "Close");
-    await gone(page);
-    check("a talk: Close ends it", await page.locator(".bzask-one").count() === 0 && posts(hive).length === 1);
+    const hers = page.locator("#chatMessages .bubble:not(.me)", { hasText: "I can keep them ready." });
+    await page.addStyleTag({ content: ".wb-toast { display: none !important; }" });   // it says the board has no server, as is only so in this test
+    const came = await hers.first().waitFor({ state: "visible", timeout: 10000 }).then(() => true, () => false);
+    await page.waitForTimeout(700);
+    const now = await page.evaluate(() => {
+      const b = [...document.querySelectorAll("#chatMessages .bubble")], r = b[0] && b[0].getBoundingClientRect(), box = document.getElementById("chatInput"), i = box && box.getBoundingClientRect();
+      const mid = r && document.elementFromPoint(r.left + r.width / 2, r.top + 24);
+      return { path: location.pathname, bar: !!document.getElementById("bzAsk"), asking: document.documentElement.classList.contains("bz-asking"), n: b.length, first: b[0] && b[0].textContent, seen: !!r && r.top >= 0 && r.bottom <= innerHeight && !!mid && b[0].contains(mid), r: r && [r.top, r.bottom, innerHeight], over: mid && (mid.id || mid.className),
+        focus: document.activeElement === box, box: !!i && !!box.closest("form, div").contains(document.elementFromPoint(i.left + i.width / 2, i.top + i.height / 2)), told: (document.getElementById("chatAnnouncement") || {}).textContent || "" };
+    });
+    check(`${on}: OK lands in the chat with her whole question there, its first words on screen, and the bar is gone`, came && now.path === "/buzzy/talk" && !now.bar && !now.asking && now.seen && /May I show you.*I can keep them ready/s.test(now.first), now);
+    check(`${on}: the box is ready for an answer, and a screen reader hears the question`, now.focus && (now.box || height < 700) && /May I show you something/.test(now.told), now);
+    check(`${on}: she heard the OK once, and no AI was asked`, posts(hive).join() === "a-talk ok" && !sent.length, { posts: posts(hive), sent });
+    check(`${on}: no question is left waiting`, await page.locator(".bzask-one").count() === 0);
+    await shot(page, `ask-bar-${width}-chat`);
+    for (const words of ["Yes, keep them", "Thanks"]) {
+      const n = sent.length;
+      await page.locator("#chatInput").fill(words);
+      await page.keyboard.press("Enter");
+      for (let i = 0; i < 100 && (sent.length === n || !(await page.locator("#chatInput").isEnabled())); i++) await page.waitForTimeout(50);
+    }
+    check(`${on}: what she asked goes along with the first answer, and only with that`, sent.length === 2 && sent[0].message === "Yes, keep them" && /^May I show you something I learned\?\n\nYour last three menus/.test(sent[0].raised) && sent[1].raised === undefined, sent.map((x) => [x.message, x.raised]));
+    check(`${on}: no page errors`, !page.errors.length, page.errors);
     await page.close();
   }
   // No in the line, and "Not today" in the detail.
