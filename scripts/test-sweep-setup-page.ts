@@ -58,6 +58,8 @@ class Node_ {
   focus() { focusOn(this); }
   getBoundingClientRect() { return { top: 0 }; }
   scrollIntoView() {}
+  insertBefore(c: any, at: any) { this.appendChild(c); this.children.pop(); this.children.splice(this.children.indexOf(at), 0, c); return c; }
+  removeChild(c: any) { this.children = this.children.filter((x) => x !== c); c.parentNode = null; return c; }
   fire(type: string, more: Record<string, unknown> = {}) {
     if (this.disabled && type === "click") return;
     const e = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...more };
@@ -97,7 +99,7 @@ function open(o: { hash?: string; answer?: Record<string, unknown>; status?: num
     },
   };
   const win: any = {
-    innerHeight: 800, BeeZillaMode: mode, BeeZillaShell: { go: () => { throw new Error("setup is a page of its own: Talk loads for real"); } },
+    innerHeight: 800, scrollTo() {}, BeeZillaMode: mode, BeeZillaShell: { go: () => { throw new Error("setup is a page of its own: Talk loads for real"); } },
     addEventListener: (t: string, f: any) => { (listeners[t] ??= []).push(f); },
     removeEventListener: (t: string, f: any) => { listeners[t] = (listeners[t] ?? []).filter((x) => x !== f); },
     dispatchEvent: (e: any) => { events.push([e.type, e.detail]); (listeners[e.type] ?? []).forEach((f) => f(e)); },
@@ -271,10 +273,12 @@ async function main() {
     assert.equal(p.checked(), 0);
     assert.doesNotMatch(p.$("setupBody").textContent, /Recommended/);
     assert.match(p.$("setupNote").textContent, /nothing spends it yet/);
-    const warn = () => p.root.querySelector(".su-strong");
+    const warn = () => p.root.querySelectorAll(".su-strong").find((n: any) => !n.hidden);
     p.radios()[0].fire("click"); await settle();
-    assert.ok(!warn().hidden && /won't look out for you/.test(warn().textContent));
-    p.radios()[2].fire("click"); await settle(); assert.equal(warn().hidden, true);
+    assert.match(warn().textContent, /won't look out for you/);
+    assert.equal(warn().closest(".su-choice"), p.radios()[0].closest(".su-choice"), "in the card that was pressed");
+    assert.match(p.says(), /^Saved: 0%.*won't look out for you/, "and a screen reader hears it with the save");
+    p.radios()[2].fire("click"); await settle(); assert.equal(warn(), undefined);
     p.radios()[5].fire("click"); await settle(); assert.match(warn().textContent, /Thank you/);
     assert.deepEqual(p.puts(), [{ level: 0 }, { level: 7 }, { level: 20 }]);
     p.failing.add("PUT /api/buzzy/setup"); p.radios()[1].fire("click"); await settle();

@@ -106,20 +106,33 @@ const look = (page) => page.evaluate(() => {
   const small = [...document.querySelectorAll("#setupPage button, #setupPage [role=radio], #setupPage select, #setupPage input")]
     .filter((n) => n.offsetParent && (n.getBoundingClientRect().height < 36)).map((n) => n.outerHTML.slice(0, 90));
   const out = [...document.querySelectorAll("#setupPage *")].filter((n) => n.offsetParent && n.getBoundingClientRect().right > innerWidth + 1).map((n) => n.className || n.id || n.tagName);
-  return { vw: innerWidth, vh: innerHeight, pan: document.documentElement.scrollWidth - innerWidth, row, small, out, where: document.getElementById("setupWhere").textContent, focus: document.activeElement === h, title: { t: hr.top, b: hr.bottom, says: h.textContent } };
+  return { scroll: scrollY, vw: innerWidth, vh: innerHeight, pan: document.documentElement.scrollWidth - innerWidth, row, small, out, where: document.getElementById("setupWhere").textContent, focus: document.activeElement === h, title: { t: hr.top, b: hr.bottom, says: h.textContent } };
 });
+
+/** Words that answer a press: are they in the window (not below it), in which card, and in a status line? */
+const inView = (page, words) => page.evaluate((t) => {
+  const has = (n) => n.textContent.includes(t), leaf = (n) => has(n) && ![...n.children].some(has);
+  const all = [...document.querySelectorAll("#setupPage *")].filter(leaf).map((n) => ({ n, r: n.getBoundingClientRect() }));
+  const shown = all.filter((x) => x.r.width > 20 && x.r.height > 10 && getComputedStyle(x.n).visibility !== "hidden");
+  const seen = shown.find((x) => x.r.top >= 0 && x.r.bottom <= innerHeight);
+  const card = shown.length ? shown[0].n.closest(".su-choice") : null;
+  return { seen: !!seen, at: shown.map((x) => Math.round(x.r.top)), of: innerHeight, card: card ? [...document.querySelectorAll(".su-choice")].indexOf(card) : -1,
+    status: all.some((x) => x.n.closest('[role="status"], [aria-live="polite"]')) };
+}, words);
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, args: ["--no-sandbox"] });
 const IDS = words.STEP_IDS;
 try {
   // 1. Every step, at three widths.
-  for (const [w, h] of [[1280, 800], [390, 844], [320, 640]]) {
+  for (const [w, h] of [[1366, 860], [1280, 800], [390, 844], [320, 640]]) {
     const who = account();
     const page = await open(browser, w, h, who);
     for (let i = 0; i < IDS.length; i++) {
       const on = `[${w}] step ${i + 1}:`;
       await at(page, IDS[i]);
       const m = await look(page);
+      check(`${on} a new step starts at the top, with the whole header`, m.scroll <= 0.5, m.scroll);
+      check(`${on} each step is 36px wide or more, also on a small phone`, m.row.every((b) => b.w >= 36), m.row.map((b) => Math.round(b.w)));
       if (w === 1280 || [0, 6, 7].includes(i)) await shot(page, `${w}-step-${i + 1}-${IDS[i]}`);
       check(`${on} no sideways scroll, nothing past the edge`, m.pan <= 0 && !m.out.length, { pan: m.pan, out: m.out.slice(0, 5) });
       check(`${on} says where you are in words`, m.where === `Step ${i + 1} of 8`, m.where);
@@ -141,9 +154,21 @@ try {
         const now = await page.evaluate(() => ({ at: window.BeeZillaSetup.at(), on: document.querySelectorAll('#setupBody [aria-checked="true"]').length,
           focus: document.activeElement.closest(".su-choice")?.dataset.mode, off: document.getElementById("setupNext").getAttribute("aria-disabled"), pan: document.documentElement.scrollWidth - innerWidth }));
         check(`${on} Next waits for a pick, with focus on the recommended one and nothing chosen`, now.at === "mode" && now.on === 0 && now.focus === "advocate" && now.off === "true" && now.pan <= 0 && !who.saved, now);
+        const told = await inView(page, "Pick a mode first");
+        check(`${on} why Next waits is said where the page lands, and to a screen reader`, told.seen && told.status, told);
         await shot(page, `${w}-pick-first`);
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/${w}-pick-first-screen.png` });
         await page.locator('#setupBody [role="radio"]').nth(1).click();
         await says(page, /Your mode is Advocate/);
+      }
+      if (IDS[i] === "background") {
+        for (const [n, words] of [[0, "won't look out for you between conversations"], [5, "Thank you."]]) {
+          await page.locator('#setupBody [role="radio"]').nth(n).click();
+          await says(page, new RegExp(n ? "Saved: 20%" : "Saved: 0%"));
+          const told = await inView(page, words);
+          check(`${on} ${n ? "the thanks at 20" : "the warning at 0"} is on screen, in the card that was pressed, and said to a screen reader`, told.seen && told.card === n && told.status, told);
+          if (SHOTS) await page.screenshot({ path: `${SHOTS}/${w}-level-${n ? 20 : 0}-screen.png` });
+        }
       }
       if (i < 7) await page.click("#setupNext");
     }
@@ -192,11 +217,11 @@ try {
     check("in Lockdown it says the plan is for background work to stay off", await page.getByText("stay off in Lockdown").isVisible(), "not shown");
     await radios.nth(0).click();
     await says(page, /Saved: 0%/);
-    check("0 warns in words", await page.getByText("won't look out for you between conversations").isVisible(), "not shown");
+    check("0 warns in words", await page.locator("#setupBody").getByText("won't look out for you between conversations").isVisible(), "not shown");
     await shot(page, "1280-zero");
     await radios.nth(5).click();
     await says(page, /Saved: 20%/);
-    check("20 says thanks and the warning is gone", (await page.getByText("Thank you.").isVisible()) && !(await page.getByText("won't look out for you between conversations").count()), "words");
+    check("20 says thanks and the warning is gone", (await page.locator("#setupBody").getByText("Thank you.").isVisible()) && (await page.locator("#setupBody .su-strong:visible").count()) === 1, "words");
 
     await page.goto(origin + "/buzzy/options", { waitUntil: "load" });
     await page.goto(origin + "/buzzy/setup", { waitUntil: "load" });
@@ -264,6 +289,38 @@ try {
     const m = await look(page);
     await shot(page, "390-high-contrast");
     check("[high contrast] eight steps, the current one marked", m.row.length === 8 && m.row.filter((b) => b.here === "step").length === 1 && m.pan <= 0, m.row.length);
+    await page.close();
+  }
+  // The other colour scheme too, and from the last step, where seven of the eight are done.
+  for (const colorScheme of ["light", "dark"]) for (const from of ["#ai", "#background"]) {
+    const who = account(); who.saved = true;
+    const page = await open(browser, 1366, 860, who, "/buzzy/setup" + from);
+    await page.emulateMedia({ forcedColors: "active", colorScheme, reducedMotion: "reduce" });
+    const worst = await page.evaluate(() => {
+      const rgb = (c) => (c.match(/[\d.]+/g) || []).slice(0, 3).map((v) => v / 255);
+      const lum = (c) => { const [r, g, b] = rgb(c).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      return [...document.querySelectorAll("#setupSteps > .fold-item")].map((b) => {
+        const [a, z] = [lum(getComputedStyle(b).color), lum(getComputedStyle(b, "::before").backgroundColor)].sort((x, y) => y - x);
+        return [b.getAttribute("aria-label"), Math.round((a + 0.05) / (z + 0.05) * 10) / 10];
+      }).sort((x, y) => x[1] - y[1])[0];
+    });
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/forced-${colorScheme}-${from.slice(1)}.png` });
+    check(`[high contrast, ${colorScheme}] ${from}: every step can be read`, worst[1] >= 4.5, worst);
+    await page.close();
+  }
+
+  // 5. The browser's own text size at 200%: no step's name loses a letter.
+  for (const [w, h] of [[1366, 860], [390, 844]]) {
+    const who = account(); who.saved = true;
+    const page = await open(browser, w, h, who);
+    await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
+    for (const id of IDS) {
+      await page.evaluate((x) => window.BeeZillaSetup.go(x), id);
+      await at(page, id);
+      const m = await look(page);
+      check(`[${w}, text at 200%] ${id}: names whole, no sideways scroll`, m.row.every((b) => b.fits && b.r <= m.vw + 0.5) && m.pan <= 0, [m.pan, m.row.filter((b) => !b.fits).map((b) => b.label)]);
+      if (id === "background") await shot(page, `${w}-text200-background`);
+    }
     await page.close();
   }
 } finally {

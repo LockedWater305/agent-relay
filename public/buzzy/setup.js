@@ -50,7 +50,11 @@
     advocate: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>',
     open: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/></svg>',
   };
-  function say(text) { says.textContent = text || ""; }
+  /** `more` is for a screen reader only: it stands on the page already, somewhere else than here. */
+  function say(text, more) {
+    says.textContent = text || "";
+    if (more) says.appendChild(el("span", "su-hid", (text ? " " : "") + more));
+  }
   function button(label, cls, onClick) {
     var b = el("button", "su-btn" + (cls ? " " + cls : ""), label);
     b.type = "button";
@@ -147,6 +151,11 @@
       if (p.building) { h.appendChild(document.createTextNode(" ")); h.appendChild(el("span", "su-tag", data.building)); }
       li.appendChild(h);
       li.appendChild(el("p", "", p.text));
+      if (p.later) {
+        var later = el("p", "su-later", p.later + " ");
+        later.appendChild(el("span", "su-tag", data.building));
+        li.appendChild(later);
+      }
       ul.appendChild(li);
     });
     return ul;
@@ -163,8 +172,7 @@
     render();
     data.at = id;
     try { history.replaceState(history.state, "", location.pathname + location.search + "#" + id); } catch (e) { /* the address stays */ }
-    var top = nav.getBoundingClientRect().top;
-    if (top < 0 || top > window.innerHeight * 0.6) nav.scrollIntoView({ block: "start" });
+    window.scrollTo(0, 0);   // pressing Next may have scrolled down to it: a new step begins with the header whole
     title.focus({ preventScroll: true });
     put({ step: id }).then(function (r) {
       if (!r.ok && root.isConnected && at === id) say("BeeZilla couldn't save which step you're on. You can go on; if you come back later, you may start a little earlier.");
@@ -176,10 +184,21 @@
   // before the person has picked one. Which one is theirs; Advocate is only marked as recommended.
   // Later leaves without picking, and changes nothing.
   function needsMode(id) { return !!data && !data.mode.saved && indexOf(id) > indexOf("mode"); }
+  var PICK_FIRST = "Pick a mode first. It's your choice, and you can change it any time.";
   function pickFirst() {
     if (at !== "mode") go("mode");
-    say("Pick a mode first. It's your choice, and you can change it any time.");
-    if (!asking) focusChoice(modeCards, function (c) { return modeOf(c.mode).recommended; });
+    if (asking) { say(PICK_FIRST); return false; }
+    // Said where the focus lands: this step is long, and the line at its foot is out of sight there.
+    say("", PICK_FIRST);
+    var to = modeCards.filter(function (c) { return modeOf(c.mode).recommended; })[0] || modeCards[0];
+    if (!body.querySelector(".su-first")) {
+      var line = el("p", "su-first", PICK_FIRST);
+      line.setAttribute("aria-hidden", "true");
+      to.box.insertBefore(line, to.pick);
+    }
+    modeCards.forEach(function (c) { c.pick.tabIndex = c === to ? 0 : -1; });
+    to.pick.focus({ preventScroll: true });
+    to.box.scrollIntoView({ block: "start" });
     return false;
   }
   function next() {
@@ -329,6 +348,8 @@
   }
   function paintModes() {
     if (at !== "mode") return;
+    var first = body.querySelector(".su-first");
+    if (first && data.mode.saved) first.parentNode.removeChild(first);
     mark(modeCards, function (c) { return data.mode.saved && c.mode === data.mode.mode; }, function (c) { return !!tip && tip.mode === c.mode; });
     modeCards.forEach(function (c) {
       if (c.mode === "open" && asking) return askOpen(c);
@@ -413,18 +434,22 @@
   });
 
   // ── the background amount ─────────────────────────────────────────────────
-  var levelCards = [], levelAfter = null, levelLock = null;
+  var levelCards = [], levelLock = null;
   function levelStep() {
     levelCards = data.levels.map(function (l) {
       var c = card([el("span", "su-pct", l.level + "%"), el("span", "su-cname", l.name)], [el("p", "", l.text)], null, function () { chooseLevel(l.level); });
       c.level = l.level;
+      // What this choice means stands in its own card: under all six it is below a phone's screen.
+      var words = l.warning || l.thanks;
+      if (words) {
+        c.after = el("p", "su-strong", words);
+        c.after.hidden = true;
+        c.box.insertBefore(c.after, c.slot);
+      }
       return c;
     });
     body.appendChild(choices("su-levels", "setupTitle", levelCards));
-    levelAfter = el("p", "su-strong");
-    levelAfter.setAttribute("aria-live", "polite");
     levelLock = el("p", "su-after", "Your mode is Lockdown. The plan is for background work to stay off in Lockdown, whatever you choose here.");
-    body.appendChild(levelAfter);
     body.appendChild(levelLock);
     paintLevels();
   }
@@ -434,10 +459,8 @@
     levelCards.forEach(function (c) {
       if (tip && tip.level === c.level) useThis(c.slot, c.level + " percent, " + levelOf(c.level).name, function () { chooseLevel(c.level); });
       else c.slot.textContent = "";
+      if (c.after) c.after.hidden = c.level !== data.level;
     });
-    var l = levelOf(data.level), words = l ? l.warning || l.thanks || "" : "";
-    if (levelAfter.textContent !== words) levelAfter.textContent = words;
-    levelAfter.hidden = !words;
     levelLock.hidden = data.mode.mode !== "lockdown";
   }
   function chooseLevel(level) {
@@ -457,7 +480,9 @@
       tip = null;
       if (root.isConnected) {
         paintLevels();
-        say("Saved: " + level + "%, " + levelOf(level).name + ".");
+        var l = levelOf(level);
+        levelCards.forEach(function (c) { if (c.after && !c.after.hidden) c.after.scrollIntoView({ block: "nearest" }); });
+        say("Saved: " + level + "%, " + l.name + ".", l.warning || l.thanks);
         if (hadFocus && at === "background") focusChoice(levelCards, function (c) { return c.level === level; });
       }
       return { ok: true };
@@ -527,7 +552,7 @@
       window.dispatchEvent(new CustomEvent("bz:ai-key")); // what Lockdown does to voice may change (privacy.js)
       return call("GET", API).then(function (r) {
         if (!r.ok) return;
-        data.facts = r.body.facts; data.steps = r.body.steps; data.modes = r.body.modes;
+        data.facts = r.body.facts; data.steps = r.body.steps; data.modes = r.body.modes; data.answers = r.body.answers;
         if (at === "ai" && form.isConnected) lead.textContent = data.steps[indexOf("ai")].lead;
       });
     }

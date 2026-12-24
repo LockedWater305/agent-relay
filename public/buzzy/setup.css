@@ -41,14 +41,20 @@ body[data-bz-active="setup"] :is(#bzNav, .bz-navbar, #bzChrome .bz-co-wrap) { di
 #setupSteps .su-name { display: none; }
 #setupSteps .is-here .su-name { display: inline; }
 #setupSteps .is-here .su-num { display: none; }
-@container (min-width: 480px) {
+@container (max-width: 19.99rem) {
+  /* A small phone: the row runs to the page's edges and the name is a little smaller, so every step stays wide enough to press. */
+  #setupPage #setupSteps { margin-inline: -.6rem; }
+  #setupPage #setupSteps > .fold-item.is-here { font-size: .84rem; padding: 0 var(--fold-tip) !important; }
+}
+/* These widths are in rem, so somebody with bigger text gets the layout that has room for it. */
+@container (min-width: 30rem) {
   #setupPage #setupSteps { --fold-tip: 14px; --fold-gap: 3px; }
   #setupPage #setupSteps > .fold-item { min-height: 60px; }
   #setupPage #setupSteps > .fold-item.is-here { font-size: 1.2rem; padding: 0 calc(var(--fold-tip) + 14px) !important; }
   #setupSteps .is-here .su-num { display: inline; }
 }
 /* Wide enough for every name. */
-@container (min-width: 980px) {
+@container (min-width: 61.25rem) {
   #setupPage #setupSteps { --fold-tip: 18px; }
   #setupPage #setupSteps > .fold-item { min-height: 76px; flex-direction: column; gap: .1rem; font-size: .78rem; }
   #setupPage #setupSteps > .fold-item.is-done { flex-grow: 1.12; }
@@ -69,6 +75,7 @@ body[data-bz-active="setup"] :is(#bzNav, .bz-navbar, #bzChrome .bz-co-wrap) { di
 .su-points li { border-top: 2px solid #3A3A3A; padding: .75rem 0 0; min-width: 0; }
 .su-points h2 { margin: 0 0 .25rem; font-size: 1.05rem; color: #fff; }
 .su-points p { margin: 0; color: #D2D2D2; }
+.su-points .su-later { margin-top: .4rem; color: #B8B8B8; }
 .su-tag { display: inline-block; border: 1px solid #6A6A6A; color: #DDD; background: #191919; font-size: .76rem; font-weight: 600; line-height: 1.4; padding: .05rem .45rem; vertical-align: .08em; white-space: nowrap; }
 
 /* ── Choices: the three modes and the six amounts ──────────────────────────── */
@@ -106,7 +113,9 @@ body[data-bz-active="setup"] :is(#bzNav, .bz-navbar, #bzChrome .bz-co-wrap) { di
 .su-ask p { margin: 0 0 .7rem; }
 .su-acts { display: flex; flex-wrap: wrap; gap: .6rem; }
 .su-after { margin: 1rem 0 0; max-width: 68ch; }
-.su-strong { margin: 1rem 0 0; padding: .8rem 1rem; max-width: 68ch; border: 1px solid #6A6A6A; background: #191919; color: #F4F4F4; font-size: 1.05rem; }
+/* What a chosen amount means, and why Next waits: inside the card, where the person is looking. */
+.su-strong { margin: 0 1rem 1rem; padding: .6rem .7rem; border-inline-start: 3px solid var(--su-c, #6A6A6A); background: #1D1D1D; color: #F4F4F4; }
+.su-first { margin: 0; padding: .6rem 1rem; background: var(--su-c); color: #141414; font-weight: 700; scroll-margin-top: 1rem; }
 
 /* ── Connect an AI ─────────────────────────────────────────────────────────── */
 .su-key { margin: 1.5rem 0 0; padding: 1rem; background: #141414; border: 1px solid var(--su-line, #333); max-width: 640px; display: grid; gap: .9rem; }
@@ -143,6 +152,7 @@ a.su-btn { display: inline-flex; align-items: center; text-decoration: none; }
   #setupPage #setupSteps > .fold-item::before { content: ""; position: absolute; inset: 2px; z-index: -1; background: Canvas; clip-path: inherit; }
   #setupPage #setupSteps > .fold-item.is-here { background: Highlight; color: HighlightText; }
   #setupPage #setupSteps > .fold-item.is-here::before { background: Highlight; }
+  #setupPage #setupSteps > .fold-item:is(.is-ahead, .is-done) { background: CanvasText; color: CanvasText; }
   .su-choice.is-on { border-color: Highlight; }
   /* Buttons the same way, or the outline's own fill hides their words. */
   #setupPage button:not(.fold-item) { forced-color-adjust: none; position: relative; isolation: isolate; background: CanvasText !important; color: CanvasText !important; }
