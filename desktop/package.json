@@ -28,6 +28,7 @@
       "settings.mjs",
       "preload.cjs",
       "connect.mjs",
+      "links.mjs",
       "paths.mjs",
       "logger.mjs"
     ],

@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { RuntimeSupervisor } from "./supervisor.mjs";
 import { ROOT } from "./paths.mjs";
 import { installLogging, logLine, logPaths } from "./logger.mjs";
+import { whereLinkOpens } from "./links.mjs";
 import { browserSignIn, cloudBaseUrl, connectAccount, DEFAULT_CLOUD_URL } from "./connect.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
@@ -561,6 +562,43 @@ function waitForSettledDocument(win, timeoutMs) {
   });
 }
 
+/**
+ * The web opens in the person's real browser — a desktop app that traps it in an unstyled frame
+ * is worse than no window. BeeZilla's own pages and files (a video book, a picture, a finished
+ * document) open in the app, because only its windows carry the launch token: sent to the
+ * browser they answered 401.
+ */
+function openLinksWhereTheyBelong(win) {
+  const outside = (url) => void shell.openExternal(url).catch((err) => console.warn("[desktop] could not open a link:", err?.message ?? err));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    const place = whereLinkOpens(url, runtimeBase);
+    if (place === "settings") void openSettings();
+    if (place === "browser") outside(url);
+    if (place !== "app") return { action: "deny" };
+    return {
+      action: "allow",
+      overrideBrowserWindowOptions: { width: 1100, height: 800, minWidth: 560, title: "BeeZilla", autoHideMenuBar: true, backgroundColor: "#0a0a0a" },
+    };
+  });
+  // A plain link to the web would replace BeeZilla in its own window, with no way back.
+  win.webContents.on("will-navigate", (event, url) => {
+    const place = whereLinkOpens(url, runtimeBase);
+    if (place === "app") return;
+    event.preventDefault();
+    if (place === "settings") void openSettings();
+    if (place === "browser") outside(url);
+  });
+  win.webContents.on("did-create-window", (child) => {
+    openLinksWhereTheyBelong(child);
+    // A file that downloads instead of showing leaves its new window empty: close that one after.
+    child.webContents.session.on("will-download", function saved(_event, item, contents) {
+      if (child.isDestroyed()) return void this.removeListener("will-download", saved);
+      if (contents !== child.webContents || /^https?:/.test(contents.getURL())) return;
+      item.once("done", () => { if (!child.isDestroyed()) child.close(); });
+    });
+  });
+}
+
 async function createWindow() {
   console.log("[desktop] createWindow: starting runtime");
   const rt = await supervisor.start();
@@ -603,12 +641,7 @@ async function createWindow() {
     mainWindow = null;
   });
 
-  // Links open in the user's real browser — a desktop app that traps the web in
-  // an unstyled frame is worse than no window.
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
-    return { action: "deny" };
-  });
+  openLinksWhereTheyBelong(mainWindow);
 
   mainWindow.webContents.on("did-fail-load", (_e, code, desc, url) =>
     console.log(`[desktop] load failed ${code} ${desc} ${url}`),
@@ -783,8 +816,13 @@ async function createWindow() {
  */
 function installMediaPermissions() {
   const ses = session.defaultSession;
+  // The page's Copy buttons and Sketch's full screen, for BeeZilla's own pages only. Refused, a
+  // copy says it worked and puts nothing on the clipboard.
+  const ownPages = (permission, from) =>
+    (permission === "clipboard-sanitized-write" || permission === "fullscreen") &&
+    ["app", "settings"].includes(whereLinkOpens(from ?? "", runtimeBase));
   ses.setPermissionRequestHandler((wc, permission, callback) => {
-    const allowed = permission === "media" || permission === "audioCapture";
+    const allowed = permission === "media" || permission === "audioCapture" || ownPages(permission, wc?.getURL?.());
     logLine("log", [`[perm] request ${permission} ← ${wc?.getURL?.() ?? "?"} → ${allowed ? "allow" : "deny"}`]);
     callback(allowed);
   });
@@ -807,7 +845,7 @@ function installMediaPermissions() {
   }, 1500);
 
   ses.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
-    const allowed = permission === "media" || permission === "audioCapture";
+    const allowed = permission === "media" || permission === "audioCapture" || ownPages(permission, requestingOrigin);
     logLine("log", [
       `[perm] check ${permission}${details?.mediaType ? `(${details.mediaType})` : ""} ← ${requestingOrigin} → ${allowed ? "allow" : "deny"}`,
     ]);
