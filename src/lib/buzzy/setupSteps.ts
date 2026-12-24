@@ -7,6 +7,7 @@
  *   - it says what BeeZilla does today, or it says plainly that something is still being built;
  *   - it promises nothing a lawyer would have to check. "We aim to" is fine, "always" isn't.
  */
+import type { AppAi } from "./appMode";
 import type { PrivacyMode } from "./openBoards";
 
 export const STEP_IDS = ["what", "privacy", "control", "first", "pillars", "ai", "mode", "background"] as const;
@@ -22,6 +23,8 @@ export interface SetupFacts {
   local: boolean;
   /** They saved an AI key of their own. */
   ownKey: boolean;
+  /** In the app: what it answers with, from its own Settings window (appMode.ts). */
+  ai?: AppAi;
 }
 
 export interface SetupPoint { name: string; text: string; /** Not there yet: shown with the words "Being built". */ building?: boolean }
@@ -55,6 +58,16 @@ export interface LevelChoice { level: Level; name: string; text: string; warning
 /** Shown wherever a part is described that isn't there yet. */
 export const BEING_BUILT = "Being built";
 
+/** The AI step's opening line in the app, for what its Settings window holds now. */
+function appAiLead(facts: SetupFacts): string {
+  const thinks = "BeeZilla thinks with an AI model";
+  if (facts.ownKey) return `${thinks}, and yours is connected. You can change it here or later in Settings.`;
+  if (facts.ai === "beezilla") return `${thinks}. This app is connected to your BeeZilla account, so it's ready. You can change that in the app's Settings window.`;
+  if (facts.ai === "own") return `${thinks}. This app uses your own AI key, so it's ready. You can change that in the app's Settings window.`;
+  if (facts.ai === "expired") return `${thinks}. Your account's sign-in on this computer has run out, so connect it again in the app's Settings window.`;
+  return `${thinks}, and this app has none yet, so it can't answer. Connect one in the app's Settings window, or go on and do it later.`;
+}
+
 export function setupSteps(facts: SetupFacts): SetupStep[] {
   return [
     {
@@ -71,8 +84,11 @@ export function setupSteps(facts: SetupFacts): SetupStep[] {
       id: "privacy", short: "Privacy", title: "Privacy comes first",
       lead: "We design BeeZilla as if somebody were looking for a way to use your information against you. So the first question is what it doesn't need to know.",
       points: [
-        { name: "Yours until you share it", text: "Your boards and conversations stay in your account unless you share them or choose Open." },
-        { name: "None of its business", text: "Health, faith, family, politics and where you live: BeeZilla is meant to leave these alone unless you bring them up. It already skips conversations that look private when it looks for shared work that fits yours. The rest of that sorting is on its way.", building: true },
+        facts.local
+          ? { name: "On this computer", text: "What you make in this app stays on this computer. It goes to your BeeZilla account in the cloud when you choose Push to the cloud." }
+          : { name: "Yours until you share it", text: "Your boards and conversations stay in your account unless you share them or choose Open." },
+        { name: "None of its business", text: "Health, faith, family, politics and where you live: BeeZilla is meant to leave these alone unless you bring them up. " +
+          (facts.local ? "The sorting that helps it do that is on its way." : "It already skips conversations that look private when it looks for shared work that fits yours. The rest of that sorting is on its way."), building: true },
         { name: "What does go out", text: "Whatever you write goes to the AI that answers you. You choose which AI that is in step 6." },
       ],
     },
@@ -81,7 +97,7 @@ export function setupSteps(facts: SetupFacts): SetupStep[] {
       lead: "It's your work and your life. When you ask for something, BeeZilla gets on with it, also when the subject is private.",
       points: [
         { name: "Notes, not roadblocks", text: "Where we see a privacy risk, we leave a note beside your work on the board. It won't stop you, and it won't catch everything." },
-        { name: "Your yes first", text: "Sharing a board, or switching to Open, waits for your yes." },
+        { name: "Your yes first", text: facts.local ? "Pushing anything to the cloud waits for your yes." : "Sharing a board, or switching to Open, waits for your yes." },
         { name: "The one limit", text: "BeeZilla isn't there to help anyone hurt somebody else." },
       ],
     },
@@ -105,13 +121,14 @@ export function setupSteps(facts: SetupFacts): SetupStep[] {
     },
     {
       id: "ai", short: "Your AI", title: "Connect an AI",
-      lead: facts.ownKey
+      lead: facts.local ? appAiLead(facts) : facts.ownKey
         ? "BeeZilla thinks with an AI model, and yours is connected. You can change it here or later in Settings."
         : "BeeZilla thinks with an AI model. Bring your own, or start with what's here and connect one later.",
       points: facts.local
         ? [
-            { name: "Your own key", text: "Paste a key from an AI company. What you write then goes to that company, under its rules." },
-            { name: "A model on this computer", text: "If you run one yourself, choose \"Another provider\" and give its address." },
+            { name: "BeeZilla's AI", text: "Connect your BeeZilla account, and the app answers on our account, within your plan. What you write goes to the AI company we use." },
+            { name: "Your own key", text: "Or use a key from an AI company. It's kept locked on this computer, and what you write goes to that company, under its rules." },
+            { name: "A model on this computer", text: "If you run one yourself, choose \"My own key\" in the app's Settings window and give its address under Advanced." },
           ]
         : [
             { name: "Your own key", text: "Paste a key from an AI company. What you write then goes to that company, under its rules." },
@@ -121,14 +138,17 @@ export function setupSteps(facts: SetupFacts): SetupStep[] {
     },
     {
       id: "mode", short: "Mode", title: "Choose a mode",
-      lead: "This is one setting for everything you do here. You can change it in Settings.",
+      lead: facts.local
+        ? "This is one setting for everything you do in this app. You can change it in Settings."
+        : "This is one setting for everything you do here. You can change it in Settings.",
       points: [],
     },
     {
       id: "background", short: "Background", title: "How much may BeeZilla do between conversations?",
       lead: "Choose the most it may spend of the AI use you pay for each month.",
       points: [],
-      note: "BeeZilla keeps your choice, and nothing spends it yet: working between conversations is still being built. You can change it in Settings.",
+      note: "BeeZilla keeps your choice, and nothing spends it yet: working between conversations is still being built. You can change it in Settings." +
+        (facts.local ? " This app works only while it's open: it doesn't start with your computer, and nothing goes on after you close it." : ""),
     },
   ];
 }
@@ -150,16 +170,21 @@ export function modeChoices(facts: SetupFacts): ModeChoice[] {
       aware: "An outside AI you plug in still receives what you write, because that's how it answers you. " +
         (facts.ownKey
           ? "What you say out loud goes to that AI company too if BeeZilla can use it for voice, or voice is off. "
-          : "What you say out loud goes to BeeZilla's speech AI, to be written down. ") +
+          : facts.ai === "own"
+            ? "What you say out loud goes to that same AI, to be written down and read back. "
+            : "What you say out loud goes to BeeZilla's speech AI, to be written down. ") +
         "BeeZilla can also do much less for you in this mode.",
     },
     {
       mode: "advocate", name: "Advocate", recommended: true,
       line: "For most people. Your work stays yours, and BeeZilla looks out for you.",
       does: [
-        "Web lookups and the makers are on, as far as your plan goes.",
-        "It looks through boards other people chose to share, for work that could help you.",
-        "Nobody sees a board of yours unless you share that board.",
+        facts.local ? "Web lookups and the makers are on, where they're set up." : "Web lookups and the makers are on, as far as your plan goes.",
+        ...(facts.local
+          ? ["Your work stays on this computer unless you push it to the cloud.",
+            "Looking through boards other people share, and sharing yours, happen on the website."]
+          : ["It looks through boards other people chose to share, for work that could help you.",
+            "Nobody sees a board of yours unless you share that board."]),
       ],
       building: [
         "Finding better ways to do what you already do.",
@@ -177,7 +202,7 @@ export function modeChoices(facts: SetupFacts): ModeChoice[] {
       ],
       building: [],
       aware: facts.local
-        ? "The app on your computer has no one to share with, so Open works on the website only."
+        ? "The app on your computer has no one to share with, so Open works on the website only. Push what you want to share to the cloud, then choose Open there."
         : "Keep client work and private matters out of it. A second account is a good place for it.",
     },
   ];

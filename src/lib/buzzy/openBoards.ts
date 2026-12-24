@@ -63,9 +63,12 @@ import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type 
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 import { leaveHive } from "./hive/move";
 import { pauseShares } from "./boardShareRules";
+import { APP_MODE_WORDS, modeWhere } from "./appMode";
 
 export type PrivacyMode = "advocate" | "lockdown" | "open";
 export const MODES: readonly PrivacyMode[] = ["advocate", "lockdown", "open"];
+/** What each is called on screen. */
+export const MODE_NAMES: Record<PrivacyMode, string> = { advocate: "Advocate", lockdown: "Lockdown", open: "Open" };
 /** Every deployment starts on Advocate: nobody shares until they say yes. */
 export const DEFAULT_MODE: PrivacyMode = "advocate";
 
@@ -130,11 +133,11 @@ export const CONFIRM_OPEN =
  *  app.beezilla.net would keep saying the new host after a rollback, so the words
  *  follow the same knob the links do. */
 export const CONSUMER_HOST_LABEL = new URL(CONSUMER_ORIGIN).host;
-export const OPEN_NOT_HERE = `Open shares boards on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with, so it stays private here.`;
+export const OPEN_NOT_HERE = `Open shares boards on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with, so it stays private here. To use it, push what you want to share to the cloud, then choose Open on the website.`;
 const BUSY_COPY = "Your copy of this board is being made right now. It will be in your conversations in a moment.";
 const SAYS = {
   lockdown: "Lockdown is on, so this is off. The privacy mode in Settings switches it back.",
-  local: `Sharing boards works on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with.`,
+  local: `Sharing boards works on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with. Look for shared boards on the website, or push yours to the cloud and share it there.`,
   notShared: "That board isn't shared. Its owner may have left Open.",
   confirm: "Open shares your boards with everyone. Nothing is shared until you say yes.",
 };
@@ -209,9 +212,12 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
 export async function getModeReply(sql: Sql, userId: string, env: Record<string, string | undefined> = process.env): Promise<Reply> {
   const m = await readMode(sql, userId);
   const openAvailable = !isLocal(env);
+  const where = await modeWhere(sql, userId, env);
   return reply(200, {
     ok: true, owner: userId, mode: m.mode, saved: m.saved, defaultMode: DEFAULT_MODE, sharing: m.sharing, openSince: m.openSince,
-    words: MODE_WORDS, confirm: CONFIRM_OPEN, openAvailable, ...(openAvailable ? {} : { openSays: OPEN_NOT_HERE }),
+    words: openAvailable ? MODE_WORDS : APP_MODE_WORDS, confirm: CONFIRM_OPEN, openAvailable, ...(openAvailable ? {} : { openSays: OPEN_NOT_HERE }),
+    // The app and the website each keep a mode of their own: which one this is, when there are two.
+    ...(where ? { where } : {}),
   });
 }
 

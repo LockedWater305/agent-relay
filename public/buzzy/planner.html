@@ -165,7 +165,7 @@
   var busy = false;
   // In the app the list is this computer's own, and nothing runs while BeeZilla isn't running here.
   var inApp = !!window.beezilla;
-  if (inApp) $("plannerLede").textContent = "Manage the scheduled jobs on this device. A job needs a running local scheduler. Each run creates a draft for you to approve; nothing is sent for you.";
+  if (inApp) $("plannerLede").textContent = "Manage the scheduled jobs on this device. Jobs run only while BeeZilla is open. Each run creates a draft for you to approve; nothing is sent for you.";
   // Soft navigation replaces this card. Never write a late reply into its replacement.
   var card = $("jobsCard");
   function current() { return $("jobsCard") === card; }
@@ -376,7 +376,7 @@
       } else if (!change.confirmed || latest.enabled !== change.enabled) {
         say("BeeZilla couldn't confirm the change. Check the current status above.", "bad");
       } else {
-        say(change.enabled ? (inApp ? "It's back on. It needs the local scheduler running at the next scheduled time." : "It's back on — it runs at its next scheduled time.") : "Paused. It is still here whenever you want it back.", "good");
+        say(change.enabled ? (inApp ? "It's back on. It runs at its next scheduled time if BeeZilla is open." : "It's back on — it runs at its next scheduled time.") : "Paused. It is still here whenever you want it back.", "good");
       }
     });
   }

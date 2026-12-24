@@ -68,7 +68,7 @@ class Node_ {
 class Text_ extends Node_ { constructor(t: string) { super("#text"); this.own = t; } matches() { return false; } }
 const body = new Node_("body");
 
-function open(o: { hash?: string; answer?: Record<string, unknown>; status?: number; local?: boolean; modeSaved?: boolean; mode?: string } = {}) {
+function open(o: { app?: () => Promise<unknown>; hash?: string; answer?: Record<string, unknown>; status?: number; local?: boolean; modeSaved?: boolean; mode?: string } = {}) {
   body.children = [];
   const root = new Node_("main"); root.id = "setupPage"; body.appendChild(root);
   for (const id of ["setupSteps", "setupWhere", "setupTitle", "setupLead", "setupBody", "setupNote", "setupSays", "setupFoot", "setupBack", "setupNext", "setupLater", "setupTalkSlot"]) {
@@ -77,7 +77,7 @@ function open(o: { hash?: string; answer?: Record<string, unknown>; status?: num
     const tag = new RegExp(`<[^>]*id="${id}"[^>]*>([^<]*)`).exec(page)!;
     n.own = tag[1]!; n.hidden = / hidden[ >]/.test(tag[0]);
   }
-  const facts = { local: !!o.local, ownKey: false };
+  const facts: { local: boolean; ownKey: boolean; ai?: "beezilla" | "own" | "none" | "expired" } = { local: !!o.local, ownKey: false, ...(o.local ? { ai: "none" } : {}) };
   const calls: { method: string; url: string; body: any }[] = [];
   const events: [string, any][] = [];
   const went: string[] = [];
@@ -97,7 +97,7 @@ function open(o: { hash?: string; answer?: Record<string, unknown>; status?: num
     },
   };
   const win: any = {
-    innerHeight: 800, BeeZillaMode: mode, BeeZillaShell: { go: () => { throw new Error("setup is a page of its own: Talk loads for real"); } },
+    innerHeight: 800, ...(o.app ? { beezilla: { app: { openSettings: o.app } } } : {}), BeeZillaMode: mode, BeeZillaShell: { go: () => { throw new Error("setup is a page of its own: Talk loads for real"); } },
     addEventListener: (t: string, f: any) => { (listeners[t] ??= []).push(f); },
     removeEventListener: (t: string, f: any) => { listeners[t] = (listeners[t] ?? []).filter((x) => x !== f); },
     dispatchEvent: (e: any) => { events.push([e.type, e.detail]); (listeners[e.type] ?? []).forEach((f) => f(e)); },
@@ -137,7 +137,7 @@ function open(o: { hash?: string; answer?: Record<string, unknown>; status?: num
   };
   const radios = () => root.querySelectorAll('[role="radio"]');
   const checked = () => radios().filter((r) => r.getAttribute("aria-checked") === "true").length;
-  return { root, win, $, calls, events, went, failing, mode, puts, press, radios, checked, location, listeners, key, says: () => $("setupSays").textContent, api: () => win.BeeZillaSetup };
+  return { root, win, facts, $, calls, events, went, failing, mode, puts, press, radios, checked, location, listeners, key, says: () => $("setupSays").textContent, api: () => win.BeeZillaSetup };
 }
 
 async function main() {
@@ -263,6 +263,37 @@ async function main() {
     card.fire("click"); await settle();
     assert.deepEqual(p.mode.chose, []);
     assert.equal(p.api().suggest({ mode: "open" }), false);
+  });
+
+  await ok("in the app's window the AI step opens the app's Settings, asks for no key here, and looks again on the way back", async () => {
+    let opened = 0;
+    const p = open({ hash: "#ai", local: true, app: () => { opened++; return Promise.resolve({ ok: true }); } }); await settle();
+    assert.equal(p.root.querySelectorAll("form").length, 0, "no key is typed on this page");
+    assert.match(p.$("setupBody").textContent, /Nothing is connected yet\./);
+    assert.match(p.$("setupLead").textContent, /this app has none yet, so it can't answer/);
+    p.press("Open the app's Settings"); await settle();
+    assert.equal(opened, 1);
+    p.facts.ai = "own";
+    p.win.dispatchEvent({ type: "focus" }); await settle();
+    assert.match(p.$("setupBody").textContent, /Connected: your own AI key\./);
+    assert.match(p.$("setupLead").textContent, /uses your own AI key/);
+    assert.deepEqual(p.puts(), [], "coming back saves nothing");
+  });
+  await ok("Settings that doesn't open says where else it is; outside the app's window the key box stays", async () => {
+    const p = open({ hash: "#ai", local: true, app: () => Promise.reject(new Error("no")) }); await settle();
+    p.press("Open the app's Settings"); await settle();
+    assert.match(p.$("setupBody").textContent, /also in the BeeZilla menu/);
+    const cli = open({ hash: "#ai", local: true }); await settle();
+    assert.equal(cli.root.querySelectorAll("form").length, 1);
+    const web = open({ hash: "#ai", app: () => Promise.resolve({ ok: true }) }); await settle();
+    assert.equal(web.root.querySelectorAll("form").length, 1, "the website never offers the app's window");
+  });
+  await ok("the mode step says which of two modes it changes, and nothing when there is one", async () => {
+    const where = { here: "app", says: "This is the app's.", link: { label: "Change the website's mode", url: "https://beezilla.example/buzzy/setup#mode" } };
+    const p = open({ hash: "#mode", local: true, answer: { where } }); await settle();
+    assert.match(p.$("setupBody").textContent, /This is the app's\. Change the website's mode/);
+    const web = open({ hash: "#mode" }); await settle();
+    assert.equal(web.root.querySelector(".su-where-mode"), null);
   });
 
   await ok("six amounts, none chosen; 0 warns, 20 says thanks, and the note says nothing spends it", async () => {

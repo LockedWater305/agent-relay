@@ -7,6 +7,9 @@
  */
 import { isLocalRuntime } from "./cloudSync";
 
+/** A model running on this computer (Ollama and the like) needs no key. */
+export const MODEL_ON_THIS_COMPUTER = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i;
+
 export interface NoAi { code: "managed_expired" | "no_ai"; says: string }
 
 const env = (key: string) => (process.env[key] ?? "").trim();
@@ -19,9 +22,7 @@ export function noLocalAi(): NoAi | null {
       says: "Your BeeZilla sign-in on this computer has expired, so nothing was sent. Open Settings and reconnect, then send it again.",
     };
   }
-  // A model running on this computer (Ollama and the like) needs no key.
-  const here = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(env("BZ_CHAT_BASE_URL"));
-  if (env("BZ_CHAT_KEY") || here) return null;
+  if (env("BZ_CHAT_KEY") || MODEL_ON_THIS_COMPUTER.test(env("BZ_CHAT_BASE_URL"))) return null;
   return {
     code: "no_ai",
     says: "No AI is connected to BeeZilla on this computer yet, so nothing was sent. Open Settings and connect your BeeZilla account or add your own AI key, then send it again.",

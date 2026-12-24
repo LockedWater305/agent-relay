@@ -108,7 +108,7 @@
     return call("GET", HIVE + "market").then(function (r) {
       if (!r.ok) return r;
       if (r.locked || locked()) return empty(text(r.say));
-      return { ok: true, locked: false, trial: r.realTrading !== true, honey: amount(r.honey), held: amount(r.held) || 0, needs: list(r.needs).map(fromNeed), skills: list(r.skills).map(fromSkill),
+      return { ok: true, locked: false, trial: r.realTrading !== true, place: text(r.place, 120), honey: amount(r.honey), held: amount(r.held) || 0, needs: list(r.needs).map(fromNeed), skills: list(r.skills).map(fromSkill),
         offers: list(r.offers).map(fromOffer).filter(function (o) { return o.honey !== null; }), ideas: list(r.ideas).map(fromIdea), asks: list(r.asks).map(fromAsk), trades: list(r.trades).map(fromTrade), notes: list(r.notes).map(fromNote) };
     });
   }

@@ -241,7 +241,11 @@ async function main() {
   if ((options.trustProxy || tls.trustProxy) && !options.proxySecret) {
     log("Trusted proxy mode has no BZ_PROXY_SECRET. Local users can spoof client addresses.", true);
   }
-  const supervisor = new RuntimeSupervisor({ root: ROOT, dataDir });
+  // This install has first steps of its own (/_bz/setup), so Talk opens as Talk; BeeZilla's setup
+  // is in Settings. The launcher would otherwise send a first visit there.
+  const supervisor = new RuntimeSupervisor({
+    root: ROOT, dataDir, runtimeEnv: () => ({ BZ_SETUP_FIRST_VISIT: process.env.BZ_SETUP_FIRST_VISIT || "0" }),
+  });
   const version = appVersion();
   let upstream = null;
   let launcherExit = null;

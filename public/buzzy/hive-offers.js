@@ -403,7 +403,7 @@
     if (startOpen === null) startOpen = !ideas.length && !asks.length && !later;
 
     var line = [];
-    if (m.trial !== false) line.push(T.words("p", "", "Trial: the people and the honey here are made up."));
+    if (m.trial !== false) line.push(T.words("p", "", "Trial: the people and the honey here are made up." + (typeof m.place === "string" && m.place ? " " + m.place : "")));
     if (m.honey !== null) {
       var has = T.el("p");
       put(has, T.words("b", "bzx-honey", "\u25c8 " + m.honey.toLocaleString()), document.createTextNode(" " + trialHoney()));

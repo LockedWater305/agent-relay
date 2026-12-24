@@ -152,16 +152,20 @@ async function main() {
     await sql`UPDATE buzzy_user_ai_keys SET key_sealed = 'v1.a.b.c' WHERE user_id = 'ed'`;
     assert.deepEqual(await noteKinds(sql, "ed"), []);
   });
-  await ok("the app on a computer: Google's address in its own settings counts too, on the website it is nobody's", async () => {
-    const was = process.env.BZ_CHAT_BASE_URL;
+  await ok("the app on a computer: a key in its own settings counts too, on the website it is nobody's", async () => {
+    const was = process.env.BZ_CHAT_BASE_URL, wasKey = process.env.BZ_CHAT_KEY;
     process.env.BZ_CHAT_BASE_URL = GEMINI;
+    process.env.BZ_CHAT_KEY = "a-key-of-theirs";
     assert.deepEqual(await noteKinds(sql, "fay"), []);
     process.env.BZ_RUNTIME = "local";
     assert.deepEqual(await noteKinds(sql, "fay"), ["google-key"]);
     process.env.BZ_CHAT_BASE_URL = "https://gateway.example.com/v1";
-    assert.deepEqual(await noteKinds(sql, "fay"), []);
+    assert.deepEqual(await noteKinds(sql, "fay"), ["other-ai"], "a key of theirs, at another company");
+    process.env.BZ_CHAT_KEY = "bz1.claims.signature";
+    assert.deepEqual(await noteKinds(sql, "fay"), [], "the pass of their BeeZilla account is no key of theirs");
     delete process.env.BZ_RUNTIME;
     if (was === undefined) delete process.env.BZ_CHAT_BASE_URL; else process.env.BZ_CHAT_BASE_URL = was;
+    if (wasKey === undefined) delete process.env.BZ_CHAT_KEY; else process.env.BZ_CHAT_KEY = wasKey;
   });
   await ok("signed out, and other methods, are refused", async () => {
     assert.deepEqual([(await privacyNotesRoute(sql, "", "POST")).status, (await privacyNotesRoute(sql, "ann", "DELETE")).status], [401, 405]);

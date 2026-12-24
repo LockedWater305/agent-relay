@@ -64,6 +64,7 @@ import { jobAccess } from "./jobAccess";
 import { cleanBoardView } from "./boardView";
 import { withLlmOverride, withSameModelOnly } from "./llm";
 import { LOCKDOWN_CODE, LOCKDOWN_WHERE, lockdownNow } from "./lockdown";
+import { APP_PLAN_SAYS, APP_SCHEDULE_SAYS } from "./appMode";
 import { OWN_KEY_UNUSABLE_CODE, OWN_KEY_UNUSABLE_SAYS, OwnKeyUnusable, onTheirAi, theirAiRunner, type AiRunner } from "./theirAi";
 import { overrideFor, ownKeyFor, keySummary, saveKey, deleteKey, KEY_PROVIDERS } from "./userKeys";
 import { isLocalRuntime } from "./cloudSync";
@@ -2844,8 +2845,8 @@ export default defineEventHandler(async (event) => {
       setResponseStatus(event, 401);
       return { ok: false, error: "Sign in required", code: "signed_out" };
     }
-    // The app has no plan of its own: what the account has left is the website's to say.
-    if (isLocalRuntime()) return { ok: true, plan: null, onThisComputer: true };
+    // Plans are the website's: in the app the gateway counts for the account, or the person's own provider does.
+    if (isLocalRuntime()) return { ok: true, local: true, says: APP_PLAN_SAYS };
     return { ok: true, ...(await describeEntitlement(user.id)) };
   }
 
@@ -3220,7 +3221,7 @@ export default defineEventHandler(async (event) => {
     }
     const sql = await getSql();
     const rows = await listScheduledJobs(sql, user.id);
-    return { ok: true, scheduled: rows };
+    return { ok: true, scheduled: rows, ...(isLocalRuntime() ? { says: APP_SCHEDULE_SAYS } : {}) };
   }
   // ── PATCH /api/buzzy/scheduled/:id — turn one job on or off ─────────
   // CR-48 slice 1: the Planner's pause/resume switch. The same store function

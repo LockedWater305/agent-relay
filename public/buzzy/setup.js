@@ -130,7 +130,10 @@
     note.hidden = !step.note;
     body.textContent = "";
     if (step.points.length) body.appendChild(points(step.points));
-    if (at === "ai") body.appendChild(keyForm());
+    if (at === "ai") {
+      if (inApp()) body.appendChild(appAi());
+      if (!inApp() || data.facts.ownKey) body.appendChild(keyForm()); // a key saved here before can still be removed
+    }
     if (at === "mode") modeStep();
     if (at === "background") levelStep();
     backBtn.disabled = i === 0;
@@ -325,7 +328,19 @@
     body.appendChild(choices("su-modes", "setupTitle", modeCards));
     modeAfter = el("p", "su-after");
     body.appendChild(modeAfter);
+    if (data.where) body.appendChild(whereLine(data.where));
     paintModes();
+  }
+  // The app and the website each keep a mode: which one this is, and where the other is changed.
+  function whereLine(w) {
+    var p = el("p", "su-after su-where-mode", w.says);
+    if (w.link && /^https?:\/\//.test(w.link.url)) {
+      var a = el("a", "", w.link.label);
+      a.href = w.link.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      p.appendChild(document.createTextNode(" "));
+      p.appendChild(a);
+    }
+    return p;
   }
   function paintModes() {
     if (at !== "mode") return;
@@ -461,6 +476,42 @@
         if (hadFocus && at === "background") focusChoice(levelCards, function (c) { return c.level === level; });
       }
       return { ok: true };
+    });
+  }
+
+  // ── connecting an AI in the app: its own Settings window has the account and the key ─────
+  // No key is typed on this page there. The window is the app's (desktop/preload.cjs); when the
+  // person comes back from it, the step looks again at what is connected.
+  function inApp() { return !!(data.facts.local && window.beezilla && window.beezilla.app && window.beezilla.app.openSettings); }
+  var AI_NOW = {
+    beezilla: "Connected: your BeeZilla account.", own: "Connected: your own AI key.",
+    expired: "Your account's sign-in has run out.", none: "Nothing is connected yet.",
+  };
+  function appAi() {
+    var box = el("div", "su-key"), now = el("p", "su-key-now"), acts = el("div", "su-acts"), msg = el("p", "su-key-msg");
+    now.id = "setupAiNow";
+    now.setAttribute("aria-live", "polite");
+    now.textContent = AI_NOW[data.facts.ai] || AI_NOW.none;
+    msg.setAttribute("role", "status");
+    acts.appendChild(button("Open the app's Settings", "su-main", function () {
+      msg.textContent = "";
+      Promise.resolve(window.beezilla.app.openSettings()).then(function (r) { return !!(r && r.ok); }, function () { return false; }).then(function (ok) {
+        msg.textContent = ok ? "Come back here when you're done." : "Settings didn't open. It's also in the BeeZilla menu.";
+      });
+    }));
+    box.appendChild(now); box.appendChild(acts); box.appendChild(msg);
+    return box;
+  }
+  // Saving there starts BeeZilla's engine again, so the first answers may fail: a few tries.
+  function lookAtAi(left) {
+    if (!data || at !== "ai" || !inApp() || !root.isConnected) return;
+    call("GET", API).then(function (r) {
+      if (at !== "ai" || !root.isConnected) return;
+      if (!r.ok) { if (left > 0) setTimeout(function () { lookAtAi(left - 1); }, 2000); return; }
+      data.facts = r.body.facts; data.steps = r.body.steps; data.modes = r.body.modes;
+      lead.textContent = data.steps[indexOf("ai")].lead;
+      var now = $("setupAiNow");
+      if (now) now.textContent = AI_NOW[data.facts.ai] || AI_NOW.none;
     });
   }
 
@@ -654,6 +705,7 @@
   window.BeeZillaSetup = api;
   listen("bz:privacy", function (e) { if (e.detail) followMode(e.detail.mode); });
   listen("hashchange", function () { if (root.isConnected) go(location.hash.replace(/^#/, "")); });
+  listen("focus", function () { lookAtAi(10); });
   listen("bz:page", function () {
     if (root.isConnected) return;
     on.forEach(function (x) { window.removeEventListener(x[0], x[1]); });

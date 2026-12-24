@@ -30,7 +30,8 @@
       "connect.mjs",
       "links.mjs",
       "paths.mjs",
-      "logger.mjs"
+      "logger.mjs",
+      "window-rules.mjs"
     ],
     "extraResources": [
       {

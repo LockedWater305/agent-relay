@@ -90,6 +90,12 @@
 
 /* What the chosen mode does: big enough to read without leaning in. */
 #bzSettings .bzm-desc { margin: 10px 0 0; color: #E0E0E0; font-size: 0.95rem; line-height: 1.5; }
+/* Which mode this is, when the app and the website each have one. */
+#bzSettings .bzm-where { margin-top: 10px; padding-left: 10px; border-left: 2px solid #4A4A4A; color: #C8C8C8; font-size: 0.88rem; line-height: 1.45; }
+#bzSettings .bzm-where p { margin: 0; }
+#bzSettings .bzm-where p + p, #bzSettings .bzm-where a + p { margin-top: 6px; }
+#bzSettings .bzm-where a.bzs-link { display: inline-flex; align-items: center; min-height: 36px; }
+#bzSettings .bzm-row > .fold-item[aria-disabled="true"] { opacity: .55; }
 #bzSettings .bzm-said { color: #FFB4AB; font-size: 0.95rem; font-weight: 600; line-height: 1.45; }
 #bzSettings .bzm-said:not(:empty) { margin-top: 8px; }
 

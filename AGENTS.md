@@ -85,6 +85,7 @@ stand-in model, the windowless browser and every known trap: `docs/beezilla/LOCA
 | Screen rules and the design philosophy | `docs/BEEZILLA-SCREEN-RULES.md` |
 | Life first, the friction rule, owner's harness decisions | `docs/beezilla/PRINCIPLES.md` |
 | This computer and the cloud (what comes down, what is pushed) | `docs/beezilla/CLOUD-SYNC.md` |
+| Inside the app on a computer: what each feature does there and why | `docs/beezilla/DESKTOP-APP.md` |
 | Code Monkey's workshop (coding projects) | `docs/beezilla/CODE-MONKEY.md` |
 | BeeZilla animates pictures into GIFs and image sequences | `docs/beezilla/ANIMATE.md` |
 | Video books: an idea in, a narrated video of moving pictures out | `docs/beezilla/VIDEO-BOOK.md` |

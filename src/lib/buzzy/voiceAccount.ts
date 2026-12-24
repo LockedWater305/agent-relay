@@ -7,10 +7,15 @@
  * can hear and speak the way ours does, and is off otherwise. Without an own key BeeZilla's
  * account is the one that answers, so it hears and speaks too; outside Lockdown nothing changes.
  *
+ * In the app on a computer the key in its own Settings window is the main one, and it may be the
+ * person's own (appMode.ts). Then the same account answers, hears and speaks in every mode, and
+ * BeeZilla's account is not there to fall back on.
+ *
  * Asked before every request and remembered nowhere: Lockdown switched on in the middle of a Live
  * conversation counts from the next request on.
  */
 import type { Sql } from "@/lib/db";
+import { appOwnAccount } from "./appMode";
 import { noLocalAi } from "./localAi";
 import { LOCKDOWN_CODE, lockdownNow } from "./lockdown";
 import { OWN_KEY_UNUSABLE_CODE, OWN_KEY_UNUSABLE_SAYS } from "./theirAi";
@@ -47,7 +52,10 @@ export type VoiceAccount =
 /** Who hears and speaks for this person when Lockdown is on, whatever the mode is now. */
 export async function voiceInLockdown(sql: Sql, userId: string): Promise<VoiceAccount> {
   const own = await ownKeyFor(sql, userId);
-  if (own.kind === "none") return { kind: "beezilla" };
+  if (own.kind === "none") {
+    const theirs = appOwnAccount();
+    return theirs ? { kind: "own", account: theirs } : { kind: "beezilla" };
+  }
   if (own.kind === "unusable") return { kind: "off", code: OWN_KEY_UNUSABLE_CODE, says: OWN_KEY_UNUSABLE_SAYS };
   const can = voiceOnOwnKey(own.override.baseUrl);
   if (!can.hears || !can.speaks) return { kind: "off", code: LOCKDOWN_VOICE_CODE, says: LOCKDOWN_VOICE_SAYS };

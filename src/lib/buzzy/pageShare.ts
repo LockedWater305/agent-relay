@@ -195,7 +195,7 @@ type Gate = { ok: true; mode: YesMode } | { ok: false; code: string; error: stri
 /** Open and Advocate share; Lockdown refuses; the desktop app has no public address. */
 export async function mayShare(sql: Sql, userId: string, env: Record<string, string | undefined> = process.env): Promise<Gate> {
   if (isLocal(env)) {
-    return { ok: false, code: "not_available_here", error: `Sharing a page works on ${CONSUMER_HOST_LABEL}. The desktop app has no public address to share from.` };
+    return { ok: false, code: "not_available_here", error: `Sharing a page works on ${CONSUMER_HOST_LABEL}. The desktop app has no public address to share from. Push this conversation to the cloud (Settings, then Cloud), and share it on the website.` };
   }
   const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
   const mode = modeOf(rows[0]?.mode);

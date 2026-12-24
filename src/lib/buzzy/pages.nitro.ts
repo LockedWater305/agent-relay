@@ -160,6 +160,9 @@ async function signedIn(event: H3Event): Promise<boolean> {
   }
 }
 
+/** The app's very first page also waits for its database to be made, which takes a computer some seconds. */
+const FIRST_START_MS = 20_000;
+
 /** Where someone new starts, on a copy of BeeZilla that sets BZ_SETUP_FIRST_VISIT=1. */
 const SETUP_PAGE = "/buzzy/setup";
 
@@ -174,7 +177,8 @@ async function startsWithSetup(event: H3Event, page: string, query: URLSearchPar
     const setup = await import("./setup");
     if (!setup.mayBeFirstVisit({
       env: process.env, page, query: query.keys(),
-      shell: Boolean(getHeader(event, "x-bz-shell")), cookie: Boolean(getHeader(event, "cookie")),
+      // The app's window has no cookie: it says who it is with a header on every request.
+      shell: Boolean(getHeader(event, "x-bz-shell")), cookie: isLocalApp() || Boolean(getHeader(event, "cookie")),
     })) return false;
     const facts = (async () => {
       const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
@@ -183,7 +187,7 @@ async function startsWithSetup(event: H3Event, page: string, query: URLSearchPar
       const { getSql } = await import("@/lib/db");
       return setup.firstVisitFacts(await getSql(), user.id);
     })();
-    return setup.goesToSetup(await answerWithin(facts, SESSION_CHECK_MS));
+    return setup.goesToSetup(await answerWithin(facts, isLocalApp() ? FIRST_START_MS : SESSION_CHECK_MS));
   } catch {
     return false;
   }

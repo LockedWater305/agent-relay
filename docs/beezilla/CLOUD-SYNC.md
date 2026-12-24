@@ -119,6 +119,9 @@ A Cloud page that was already open shows its buttons until it asks again; pressi
 all the same. What else Lockdown stops, and what it does not:
 `docs/decisions/lockdown-reaches-only-the-ai-that-answers.md`.
 
+The two modes are never copied into each other. Everywhere one is shown it says which one it is, and
+where the other is changed (`appMode.ts`, `DESKTOP-APP.md`).
+
 ## What the agents are told
 
 `whereThingsLiveNote(isLocalRuntime())` follows the persona at the start of every turn's system prompt (`server.ts`), so
@@ -134,7 +137,6 @@ BeeZilla and every Zilla agent know it. Questions about it get the verified answ
 
 ## Not yet
 
-- One mode for the app and the website: turning Lockdown on in one does not turn it on in the other.
 - The desktop line (`feat/local-runtime`, the Electron shell) gets this with its next merge of
   main; its Connect window can open the website's `/buzzy/cloud?code=…` link.
 - Pushing what BeeZilla remembers, the business profile, templates, contacts and the brain (they

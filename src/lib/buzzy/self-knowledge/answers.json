@@ -490,6 +490,7 @@
     "id": "sk-023",
     "q": "Who can see my work?",
     "a": "Only you and the teammates you invite. A document becomes visible to anyone else only if you make a public link for it, and you can turn that off.",
+    "app": "Only you: what you make in this app stays on this computer. It goes to your BeeZilla account in the cloud only when you push it, and sharing with other people happens on the website. What you write does go to the AI that answers you.",
     "sources": [
       {
         "file": "src/lib/buzzy/chat.nitro.ts",
@@ -509,6 +510,7 @@
     "id": "sk-024",
     "q": "What are the privacy modes?",
     "a": "Advocate (where everyone starts): BeeZilla looks through boards people share openly for work that could help you, and shows it on the Inspiration wall as \"Opportunities for you\". It compares them only with conversations it can tell are work, and leaves private ones out first. Your own work stays private unless you share one board yourself, with Share on the Idea Board. Lockdown: no web lookups, no music, picture or 3D makers, no Inspiration wall, nothing to the Hive, nothing can be shared (what you shared stops; afterwards document links work again by themselves, boards and page links need a new yes), and the app pushes none of your work to the cloud; your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's speech AI; with your own AI key, yours, or it is off. Open: your boards, and the pictures, music and 3D models on them, are shared with everyone signed in to BeeZilla, so they can build on your work and send you back positive changes. Switching to Open asks you first.",
+    "app": "In this app there are two. Advocate (where everyone starts): your work stays on this computer unless you push it to the cloud, and web lookups and the makers are on where they're set up. Lockdown: no web lookups, no music, picture or 3D makers, no Inspiration wall, nothing to the Hive, and nothing is pushed to the cloud; your messages, and what you say out loud, still reach the AI that answers you. The third, Open, shares your boards with everyone signed in to BeeZilla, so it works on the website only. This app's mode and the website's are two settings: changing one never changes the other.",
     "sources": [
       {
         "file": "public/buzzy/privacy.js",
@@ -537,6 +539,10 @@
       {
         "file": "src/lib/buzzy/boardShareRules.ts",
         "symbol": "Lockdown stopped it, and it stays off until you say yes again."
+      },
+      {
+        "file": "src/lib/buzzy/appMode.ts",
+        "symbol": "APP_MODE_WORDS"
       }
     ],
     "surfaces": [
@@ -548,6 +554,7 @@
     "id": "sk-025",
     "q": "What exactly does Lockdown turn off?",
     "a": "Web lookups and the music, picture, video and 3D makers. It hides the Inspiration wall, nothing goes to the Hive, nothing can be shared and what you shared stops, and the BeeZilla app pushes none of your work to the cloud (what you make on the website is already in your account there). Your messages still go to the AI provider that answers you, because that is how BeeZilla replies, and to no other model: if that one is down, it is not replaced. Anything spoken goes through BeeZilla's speech AI, which only writes down and reads aloud: the AI that answers typed messages answers spoken ones too. With your own AI key saved, voice uses your own account if it is an OpenRouter key; with any other key voice is off, and typing works. After Lockdown, document links work again by themselves until they run out or you turn them off; boards and page links need a new yes.",
+    "app": "In this app: web lookups and the music, picture, video and 3D makers. It hides the Inspiration wall, nothing goes to the Hive, and nothing is pushed to your cloud account; what you made on the website still comes down. Your messages still go to the AI that answers you, and to no other model: if that one is down, it is not replaced. What you say out loud goes to that same AI account, to be written down and read back, or voice is off and typing works. The app also still looks for its own updates and renews a connected account's sign-in; neither carries anything you wrote. The website keeps its own mode.",
     "sources": [
       {
         "file": "src/lib/buzzy/cloudSync.ts",
@@ -606,8 +613,7 @@
       }
     ],
     "surfaces": [
-      "website",
-      "desktop"
+      "website"
     ],
     "limits": "Open shares boards with people signed in to BeeZilla, not with the whole public web."
   },
@@ -615,6 +621,7 @@
     "id": "sk-027",
     "q": "Which privacy mode do I start in?",
     "a": "Everyone starts on Advocate, on the website and in the desktop app. Switching to Open asks you first and nothing is shared until you say yes. On the website your choice holds wherever you sign in. The website and the BeeZilla app on a computer each keep their own mode, so switching one doesn't switch the other. It is the first thing in Settings, and the button beside the gear shows which one you are on.",
+    "app": "Advocate, in this app and on the website. The two are separate settings: this app keeps the mode for this computer, the website keeps its own, and switching one doesn't switch the other. The app's is the first thing in Settings, and the button beside the gear shows which one you are on. If you're connected to a BeeZilla account, a link there opens the website's.",
     "sources": [
       {
         "file": "src/lib/buzzy/openBoards.ts",
@@ -635,6 +642,10 @@
       {
         "file": "src/lib/buzzy/cloudSync.ts",
         "symbol": "The privacy mode in the website's Settings switches it back."
+      },
+      {
+        "file": "src/lib/buzzy/appMode.ts",
+        "symbol": "CHANGE_THE_WEBSITES"
       }
     ],
     "surfaces": [
@@ -681,7 +692,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -723,7 +735,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -749,7 +762,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -799,13 +813,15 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
     "id": "sk-034",
     "q": "Is my Idea Board (formerly the Whiteboard) saved to my account?",
     "a": "Yes. Each conversation's Idea Board is saved to your account a moment after every change, so it follows you to any computer you sign in on. This browser keeps a copy too, so nothing is lost if the connection drops: it catches up when you're back online. History, the clock by the zoom buttons, keeps earlier versions (the last 30, for up to 90 days), and Go back to this brings one back. Recipes you make from it are saved to your account as well.",
+    "app": "It is saved on this computer, a moment after every change. It goes to your BeeZilla account only when you push the conversation to the cloud. History, the clock by the zoom buttons, keeps earlier versions (the last 30, for up to 90 days), and Go back to this brings one back.",
     "sources": [
       {
         "file": "public/buzzy/whiteboard.js",
@@ -833,7 +849,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ],
     "limits": "Going back to an earlier version needs a connection. A board saved to your account is up to 1 MB."
   },
@@ -963,7 +980,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -999,7 +1017,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -1172,7 +1191,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -1198,7 +1218,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -1224,7 +1245,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -1274,7 +1296,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -1292,7 +1315,8 @@
       }
     ],
     "surfaces": [
-      "website"
+      "website",
+      "desktop"
     ]
   },
   {
@@ -1424,6 +1448,48 @@
       }
     ],
     "surfaces": [
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-062",
+    "q": "Does the BeeZilla app keep working when I close it?",
+    "a": "No. The app on your computer works only while it is open: it doesn't start with the computer, and nothing goes on in the background after you close it. Repeating work you set up in the app runs only while the app is open; on the website it runs on time.",
+    "sources": [
+      {
+        "file": "desktop/main.mjs",
+        "symbol": "app.on(\"window-all-closed\""
+      },
+      {
+        "file": "src/lib/buzzy/appMode.ts",
+        "symbol": "APP_SCHEDULE_SAYS"
+      }
+    ],
+    "surfaces": [
+      "website",
+      "desktop"
+    ]
+  },
+  {
+    "id": "sk-063",
+    "q": "Where do I connect an AI or enter my own key in the BeeZilla app?",
+    "a": "In the app's own Settings window: the BeeZilla menu, then Settings. Connect your BeeZilla account there, or choose My own key and paste a key from any OpenAI-compatible provider. A model that runs on your own computer works too: give its address under Advanced. The key is stored encrypted on that computer. Setup's AI step opens the same window.",
+    "sources": [
+      {
+        "file": "desktop/main.mjs",
+        "symbol": "label: \"Settings…\""
+      },
+      {
+        "file": "public/buzzy/settings.html",
+        "symbol": "My own key"
+      },
+      {
+        "file": "public/buzzy/setup.js",
+        "symbol": "Open the app's Settings"
+      }
+    ],
+    "surfaces": [
+      "website",
       "desktop"
     ]
   }

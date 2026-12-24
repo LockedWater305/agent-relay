@@ -177,16 +177,9 @@ try {
       assert.equal((await capability("search"))!.provider, "brave");
     });
     await ok("the app shows no plan of its own", async () => {
-      assert.deepEqual((await call("GET", "/api/buzzy/entitlement")).json, { ok: true, plan: null, onThisComputer: true });
-      const nav = readFileSync(new URL("../public/buzzy/nav.js", import.meta.url), "utf8");
-      const at = nav.indexOf("    function planUnavailable(app) {");
-      const note = { textContent: "", hidden: false };
-      const paint = new Function("q", "sec", nav.slice(at, nav.indexOf("\n    }\n", at) + 6) + "\nreturn planUnavailable;")(() => note, () => note) as (app: boolean) => void;
-      paint(true);
-      assert.match(note.textContent, /on this computer uses the AI connected in its Settings/);
-      paint(false);
-      assert.match(note.textContent, /couldn\u2019t be loaded/);
-      assert.match(nav, /planUnavailable\(!!\(d && d\.ok && d\.onThisComputer\)\)/);
+      const { json } = await call("GET", "/api/buzzy/entitlement");
+      const { APP_PLAN_SAYS } = await import("../src/lib/buzzy/appMode");
+      assert.deepEqual(json, { ok: true, local: true, says: APP_PLAN_SAYS });
     });
   }
 

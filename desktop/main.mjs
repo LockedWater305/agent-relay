@@ -16,8 +16,9 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { RuntimeSupervisor } from "./supervisor.mjs";
 import { ROOT } from "./paths.mjs";
-import { installLogging, logLine, logPaths } from "./logger.mjs";
+import { installLogging, logLine, logPaths, withoutTheirWords } from "./logger.mjs";
 import { whereLinkOpens } from "./links.mjs";
+import { offersSettings } from "./window-rules.mjs";
 import { browserSignIn, cloudBaseUrl, connectAccount, DEFAULT_CLOUD_URL } from "./connect.mjs";
 
 // FIRST, before anything that can throw. 0.2.0 died at module-link time and left
@@ -46,7 +47,7 @@ const supervisor = new RuntimeSupervisor({
   root: ROOT,
   // Read the current stores on each start, never from a previous engine's mirror.
   runtimeEnv: () => settingsHandlers.runtimeEnv(),
-  onLog: (line) => console.log(line),
+  onLog: (line) => console.log(withoutTheirWords(line)),
 });
 
 /**
@@ -65,6 +66,8 @@ process.on("exit", (code) => console.log(`[desktop] exiting code=${code}`));
 let mainWindow = null;
 let settingsWindow = null;
 let runtimeBase = null;
+/** Settings has opened by itself, or been opened from setup, since this start. */
+let settingsOffered = false;
 
 /**
  * Identity for the local runtime.
@@ -168,6 +171,12 @@ function registerSettingsIpc() {
     ipcMain.handle("beezilla:account:refresh", wrap(() => refreshManagedAccount({ interactive: false })));
     ipcMain.handle("beezilla:account:signin", wrap(() => refreshManagedAccount({ interactive: true })));
     ipcMain.handle("beezilla:account:signout", wrap(() => signOutManagedAccount()));
+    // Setup's AI step opens the window that holds the account and the key.
+    ipcMain.handle("beezilla:app:openSettings", wrap(async () => {
+      settingsOffered = true;
+      await openSettings();
+      return { ok: true };
+    }));
     // Diagnostics from the UI: one click to the folder that holds main.log.
     ipcMain.handle("beezilla:app:openLogs", wrap(async () => {
       const { dir } = logPaths();
@@ -771,10 +780,19 @@ async function createWindow() {
 
   // First run with nothing configured: chat can only refuse, so open the thing
   // that makes it usable instead of handing a new user a dead window.
-  const inference = settingsHandlers.status().inference;
-  if (!quiet && (!inference || (inference.provider === "beezilla" && inference.expired))) {
+  // Someone new is in setup now, whose AI step opens Settings; if they leave setup without an AI,
+  // Settings opens when Talk does (window-rules.mjs).
+  const offerSettings = (url) => {
+    if (!offersSettings({ url, inference: settingsHandlers.status().inference, offered: settingsOffered })) return;
+    settingsOffered = true;
     console.log("[desktop] onboarding: no inference configured — opening Settings");
     void openSettings();
+  };
+  if (!quiet && mainWindow) {
+    const url = mainWindow.webContents.getURL();
+    if (new URL(url || "about:blank").pathname === "/buzzy/setup") console.log("[desktop] onboarding: setup first");
+    mainWindow.webContents.on("did-navigate", (_e, to) => offerSettings(to));
+    offerSettings(url);
   }
   if (!quiet && process.env.BZ_FIRSTRUN_TEST) {
     // Bounded test launch: a configured install has nothing to prove and no other

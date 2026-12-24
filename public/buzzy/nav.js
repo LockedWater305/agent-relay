@@ -2478,15 +2478,17 @@
       sec("music").hidden = false;
       q(".bzs-note").textContent = "Counted over the last 24 hours.";
     }
-    // `app`: the BeeZilla app on a computer has no plan of its own to show (GET /api/buzzy/entitlement).
-    function planUnavailable(app) {
+    function planUnavailable() {
       q(".bzs-plan").hidden = true;
       q(".bzs-renew").textContent = "";
       sec("chats").hidden = true;
       sec("music").hidden = true;
-      q(".bzs-note").textContent = app
-        ? "BeeZilla on this computer uses the AI connected in its Settings. A BeeZilla account\u2019s plan and usage are on the website."
-        : "Your usage couldn\u2019t be loaded just now. Open this again in a moment.";
+      q(".bzs-note").textContent = "Your usage couldn\u2019t be loaded just now. Open this again in a moment.";
+    }
+    // The app on a computer has no plan of its own (appMode.ts): it says where plans are.
+    function planElsewhere(says) {
+      planUnavailable();
+      q(".bzs-note").textContent = says;
     }
     function planLoading() {
       var badge = q(".bzs-plan");
@@ -2531,7 +2533,8 @@
           if (mine !== seq) return;
           if (d && d.signedOut) { showSignedIn(false); return; }
           if (d && d.ok && d.plan) paintPlan(d);
-          else planUnavailable(!!(d && d.ok && d.onThisComputer));
+          else if (d && d.ok && d.local) planElsewhere(String(d.says || ""));
+          else planUnavailable();
         });
         getJSON("/api/wallet").then(function (d) {
           if (mine !== seq) return;

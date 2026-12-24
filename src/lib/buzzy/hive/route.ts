@@ -5,6 +5,8 @@
  * isn't called Lockdown, and what the person has up stays up.
  */
 import type { Sql } from "@/lib/db";
+import { APP_HIVE_SAYS } from "../appMode";
+import { isLocalRuntime } from "../cloudSync";
 import { lockdownState } from "../lockdown";
 import { CATALOGUE } from "./catalogue";
 import { accept, deliver, giveItBack } from "./deals";
@@ -69,7 +71,7 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
   if (read) {
     if (id) throw refuse.notFound();
     switch (what) {
-      case "market": await move(sql, me, o); return reply(200, { ...(await marketView(sql, me, o)) });
+      case "market": await move(sql, me, o); return reply(200, { ...(await marketView(sql, me, o)), ...(isLocalRuntime() ? { place: APP_HIVE_SAYS } : {}) });
       case "honey": { const p = await purseOf(sql, me.id); return reply(200, { ok: true, trial: true, ...p, lines: await honeyLines(sql, me) }); }
       case "question": return reply(200, { ok: true, question: await questionFor(sql, me, o) });
       default: throw refuse.notFound();
