@@ -513,6 +513,16 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/search-gateway.nitro.ts",
               },
               {
+                // The app's own recipe shelf on this computer; 404 on the website. Before the
+                // registry's catch-all below.
+                route: "/api/recipes/local",
+                handler: "./src/lib/recipe-seal/local-shelf.nitro.ts",
+              },
+              {
+                route: "/api/recipes/local/**",
+                handler: "./src/lib/recipe-seal/local-shelf.nitro.ts",
+              },
+              {
                 route: "/api/recipes",
                 handler: "./src/lib/private/recipes.nitro.ts",
               },
