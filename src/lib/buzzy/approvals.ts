@@ -61,6 +61,8 @@ export const CATEGORIES: readonly Category[] = [
     does: "BeeZilla says in the Hive what you're good at, and makes offers with it." },
   { id: "hive_work", name: "Do work for others", risk: 8, here: true, canBeGeneral: true, limited: "count",
     does: "BeeZilla does the work once somebody in the Hive has said yes to your offer." },
+  { id: "hive_swap", name: "Swap work for work", risk: 8, here: true, canBeGeneral: true, limited: "count",
+    does: "BeeZilla agrees to a swap in the Hive: you do one piece of work and get another one for it." },
   { id: "security_fix", name: "Fix weak spots", risk: 8, here: false, canBeGeneral: false, limited: null,
     does: "BeeZilla changes your work to close a weak spot it found." },
   { id: "cloud_push", name: "Send work to the cloud", risk: 9, here: false, canBeGeneral: false, limited: null,

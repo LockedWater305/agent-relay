@@ -9,6 +9,8 @@
  *     order of a list say what came first;
  *   - a detective who sees every offer to everybody, and is told who made last month's, can't pair up
  *     this month's; the same for needs. Given exact terms or one number that stays the same, it can;
+ *   - a swap has to tell one maker which skill is given in return; that maker, with every public
+ *     offer in hand, can't tell whose it is any better than by picking between look-alikes;
  *   - Lockdown shows the other side of an agreed trade "paused" and nothing else;
  *   - in a practice Hive of made-up installs the person's own offers are blended too.
  *
@@ -38,6 +40,7 @@ import { CATALOGUE } from "../src/lib/buzzy/hive/catalogue";
 import { madeUpCrowd } from "../src/lib/buzzy/hive/madeUp";
 import { freshId, oneTimeNumber } from "../src/lib/buzzy/hive/numbers";
 import { hiveRoute } from "../src/lib/buzzy/hive/route";
+import { swapFor } from "../src/lib/buzzy/hive/swap";
 import { ALIKE_MIN, AMOUNTS, CROWD_MIN, DAYS, HONEY_STEPS, SAME_KIND_A_MONTH, hiveOf } from "../src/lib/buzzy/hive/settings";
 import type { HiveOptions } from "../src/lib/buzzy/hive/store";
 import type { Market, NeedView, OfferView, TradeView } from "../src/lib/buzzy/hive/types";
@@ -181,12 +184,15 @@ const THEIRS: Record<"need" | "offer" | "trade", Record<string, (v: any) => bool
   need: {
     id: (v) => /^nd_/.test(v), who: (v) => NUMBER.test(v), install: (v) => NUMBER.test(v), mine: (v) => v === false, skill: (v) => KINDS.includes(v),
     skillName: (v) => typeof v === "string", words: (v) => typeof v === "string", amount: (v) => (AMOUNTS as readonly number[]).includes(v),
-    days: (v) => (DAYS as readonly number[]).includes(v), pay: (v) => ["either", "free", "honey"].includes(v), maxHoney: (v) => v === null,
+    days: (v) => (DAYS as readonly number[]).includes(v), pay: (v) => ["either", "free", "honey", "swap"].includes(v), swap: (v) => [null, "only", "also"].includes(v), maxHoney: (v) => v === null,
     until: (v) => /^\d{4}-\d\d-\d\d$/.test(v), state: (v) => v === "open",
   },
   offer: {
     id: (v) => /^of_/.test(v), needId: (v) => v === null || /^nd_/.test(v), who: (v) => NUMBER.test(v), install: (v) => NUMBER.test(v), mine: (v) => v === false,
-    category: (v) => v === "hive_buy" || v === "hive_take_free", skill: (v) => KINDS.includes(v), title: (v) => typeof v === "string", does: (v) => typeof v === "string",
+    category: (v) => ["hive_buy", "hive_take_free", "hive_swap"].includes(v), pay: (v) => ["free", "honey", "swap"].includes(v),
+    // To the one the offer is for: their own work, and what they may ask for instead.
+    swap: (v) => v === null || (Object.keys(v).sort().join() === "days,skill,skillName,title,worth" && KINDS.includes(v.skill)),
+    counter: (v) => Object.keys(v).sort().join() === "asked,choices,state", skill: (v) => KINDS.includes(v), title: (v) => typeof v === "string", does: (v) => typeof v === "string",
     honey: (v) => AMOUNTS.some((a) => (HONEY_STEPS as readonly number[]).includes(v / a)), split: (v) => v === null || Object.keys(v).sort().join() === "maker,platform",
     record: (v) => v === null || (Object.keys(v).sort().join() === "delivered,rating" && RECORDS.includes(v.delivered) && RATINGS.includes(v.rating)),
     days: (v) => (DAYS as readonly number[]).includes(v), state: (v) => ["waiting", "yes", "no", "gone"].includes(v), tradeId: (v) => v === null || /^tr_/.test(v), auto: (v) => v === false,
@@ -196,7 +202,9 @@ const THEIRS: Record<"need" | "offer" | "trade", Record<string, (v: any) => bool
     title: (v) => typeof v === "string", honey: (v) => Number.isInteger(v), split: (v) => v === null || Object.keys(v).sort().join() === "maker,platform",
     state: (v) => ["agreeing", "making", "delivered", "done", "returned", "called_off"].includes(v), paused: (v) => typeof v === "boolean", turn: (v) => [null, "you", "them"].includes(v),
     days: (v) => (DAYS as readonly number[]).includes(v), delivery: (v) => v === null || Object.keys(v).sort().join() === "note,pieces,title",
-    why: (v) => v === null || Object.values(TRADE_WHY).includes(v), stars: (v) => v === null || (v >= 1 && v <= 5),
+    why: (v) => v === null || Object.values(TRADE_WHY).includes(v), canStop: (v) => typeof v === "boolean",
+    swap: (v) => v === null || (Object.keys(v).sort().join() === "get,make" && [v.get, v.make].every((p) => Object.keys(p).sort().join() === "days,delivery,record,skill,stars,state,title"
+      && (p.record === null || (RECORDS.includes(p.record.delivered) && RATINGS.includes(p.record.rating))) && (DAYS as readonly number[]).includes(p.days)) && v.make.record === null), stars: (v) => v === null || (v >= 1 && v <= 5),
   },
 };
 /** Their own questions, notes and purse say when, to the moment. That is about their own things. */
@@ -485,6 +493,7 @@ const SUREST = 200, LUCK = 0.1;
 const CITY = real("city"), INSTALLS = 300;
 interface Offered extends Clued { shown: OfferView; exact: Array<string | number> }
 const months: Offered[][] = [];
+let townspeople: Array<{ p: Person; skills: Skill[] }> = [];
 
 await ok(`two months of ${INSTALLS} installs with habits, every offer to every buyer noted`, async () => {
   const full = new Map(KINDS.map((k) => [k, 0]));
@@ -502,6 +511,7 @@ await ok(`two months of ${INSTALLS} installs with habits, every offer to every b
       }),
     };
   });
+  townspeople = people;
   await moveIn(people);
   for (let month = 0; month < 2; month++) {
     if (month) { await run("UPDATE buzzy_hive_posts SET state = 'ended' WHERE hive = $1", [CITY.hive]); await daysPass(CITY.hive!, 31); await putUp(CITY.hive!, people); }
@@ -575,6 +585,65 @@ await ok("the detective is no fool: with exact terms, or one number that stays t
   console.log(`         exact terms: ${percent(raw.surest)} and ${percent(raw.partner)}; one fixed install number: ${percent(leak.surest)} and ${percent(leak.partner)}`);
   assert.ok(raw.surest > 0.7 && raw.partner > 0.6, "exact terms");
   assert.ok(leak.surest > 0.95 && leak.partner > 0.9, "a fixed number");
+});
+
+await ok("a swap ties a need to the skill named in return no better than picking between look-alikes", async () => {
+  // A new month in the same city. Everybody in it may be on the other side: one buyer for each kind notes
+  // every offer for honey there is, and every maker notes what they are told about the swap they are in.
+  await run("UPDATE buzzy_hive_posts SET state = 'ended' WHERE hive = $1", [CITY.hive]);
+  await daysPass(CITY.hive!, 31);
+  await putUp(CITY.hive!, townspeople);
+  await run("UPDATE buzzy_hive_posts SET swap_ok = (abs(hashtext(id)) % 10 < 8) WHERE hive = $1 AND kind = 'skill' AND state = 'open' AND honey > 0", [CITY.hive]);
+  const o: HiveOptions = { ...CITY, sameKind: undefined }, byAccount = new Map(townspeople.map((x) => [x.p.id, x]));
+  const post = new Map((await run("SELECT * FROM buzzy_hive_posts WHERE hive = $1 AND kind = 'skill' AND state = 'open'", [CITY.hive])).map((x) => [x.id, x]));
+  const listed = new Map<string, OfferView[]>();
+  for (const skill of KINDS) {
+    const buyer = new Person(o), need = await buyer.need({ skill, amount: 1, days: 30 });
+    listed.set(skill, await buyer.offersFor(need));
+    await run("UPDATE buzzy_hive_posts SET state = 'closed' WHERE id = $1", [need.id]);
+  }
+  const madeBy = new Map((await run("SELECT id, skill_id FROM buzzy_hive_offers WHERE hive = $1", [CITY.hive])).map((f) => [f.id, f.skill_id]));
+  const guesses: number[] = [], poor: number[] = [], exact: number[] = [];
+  let held = 0, smallest = Infinity;
+  for (const { p, skills } of townspeople.filter((_, i) => i % 3 === 0)) {
+    const give = skills.find((s) => s.honey > 0), want = KINDS[(KINDS.indexOf(give?.skill ?? "") + 1 + upTo(11)) % 12]!;
+    if (!give) continue;
+    const asker = new Person(o), amount = pick([1, 2, 3]);
+    (asker as { id: string }).id = p.id;
+    const asked = await asker.call("POST", "needs", { skill: want, amount, days: 30, pay: "swap", give: give.skill });
+    // Terms that stand out are held back, here as everywhere.
+    if (asked.body.code === "stands_out") { held++; continue; }
+    const { need } = await asker.post(`asks/${asked.body.ask.id}`, { answer: "yes" }) as { need: NeedView };
+    const offers = await asker.offersFor(need);
+    const alike = new Map<string, number>();
+    for (const f of offers) if (f.record?.rating !== POOR) { const k = JSON.stringify([f.swap!.title, f.days, f.record]); alike.set(k, (alike.get(k) ?? 0) + 1); }
+    // Too few of them could be in the same range of a fair swap, so some lists are empty. None shows one alone.
+    for (const [k, many] of alike) { smallest = Math.min(smallest, many); assert.ok(many >= ALIKE_MIN, `only ${many} who take work in return look like ${k}`); }
+    if (offers.length) {
+      const f = pick(offers), t = (await asker.post(`offers/${f.id}/answer`, { answer: "yes" })).trade as TradeView;
+      const [row] = await run("SELECT from_user_id, skill_id, give_skill_id, amount FROM buzzy_hive_trades WHERE id = $1", [t.id]);
+      const maker = new Person(o);
+      (maker as { id: string }).id = byAccount.get(row!.from_user_id)!.p.id;
+      const m = await maker.market(), told = m.trades.find((x) => x.id === t.id)!.swap!.get;
+      assert.equal(told.skill, give.skill);
+      assert.ok(m.offers.filter((x) => x.mine && x.pay === "swap").every((x) => x.swap === null), "a maker reads what is given in return before being picked");
+      // Which offers for honey could be the same person's? The same days, the same record, and a price that makes the swap fair.
+      const mine = post.get(row!.skill_id)!, pieces = Number(/^\d+/.exec(told.title)![0]);
+      const could = listed.get(give.skill)!.filter((x) => x.days === told.days && JSON.stringify(x.record) === JSON.stringify(told.record)
+        && swapFor({ honey: Number(mine.honey), amount: Number(row!.amount) }, x.honey)?.amount === pieces);
+      const right = could.some((x) => madeBy.get(x.id) === row!.give_skill_id);
+      assert.ok(right, "what the maker is told isn't what the same person shows in an offer, so it could be laid beside it");
+      (told.record?.rating === POOR ? poor : guesses).push(1 / could.length);
+      const real = post.get(row!.give_skill_id)!;
+      exact.push(1 / [...post.values()].filter((x) => x.skill === real.skill && ["honey", "days", "delivered", "stars_sum", "stars_count"].every((k) => x[k] === real[k])).length);
+    }
+    await run("UPDATE buzzy_hive_posts SET state = 'closed' WHERE id = $1", [need.id]);
+  }
+  console.log(`         ${guesses.length} swaps: the maker names the right public offer ${percent(mean(guesses))} of the time, ${percent(Math.max(...guesses))} at best (at most ${percent(1 / ALIKE_MIN)} by picking); with exact terms it would be ${percent(mean(exact))}`);
+  console.log(`         ${poor.length} by somebody with a poor rating, who is shown on purpose${poor.length ? `: ${percent(mean(poor))}` : ""}; ${held} held back because they'd stand out; the smallest group of swap offers has ${smallest}`);
+  assert.ok(guesses.length > 25, `only ${guesses.length} swaps`);
+  assert.ok(Math.max(...guesses) <= 1 / ALIKE_MIN + 1e-9, `one swap leaves ${percent(Math.max(...guesses))}`);
+  assert.ok(mean(exact) > 0.7, "the detective would find nobody with exact terms either, so this showed nothing");
 });
 
 await ok("two needs of one person are tied by what they ask for, and by nothing else", async () => {

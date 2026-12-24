@@ -9,6 +9,7 @@ import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { hiveRoute } from "./hive/route";
+import { PRACTICE_COUNTERS } from "./hive/settings";
 import { refuseOtherSite } from "./sameOrigin";
 
 const json = (status: number, body: unknown) =>
@@ -46,6 +47,6 @@ export default defineEventHandler(async (event) => {
   if (method === "PUT" || method === "POST") {
     try { body = await event.req.json(); } catch { /* no answer in it, and that is what it says */ }
   }
-  const out = await hiveRoute(await getSql(), user.id, method, which, body);
+  const out = await hiveRoute(await getSql(), user.id, method, which, body, { counters: PRACTICE_COUNTERS });
   return json(out.status, out.body);
 });

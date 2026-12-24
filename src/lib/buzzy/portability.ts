@@ -166,17 +166,19 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     (m) => ({ time: m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at, conversation: m.session_id ?? "", from: m.from_name, to: m.to_name, kind: m.kind, text: m.body }), true);
     // The practice Hive (0104): the person's own needs, skills and trades, and what they let BeeZilla
     // do without asking. Only what is theirs: the made-up installs around them stay out.
-    yield* csv("hive_needs_and_skills.csv", rows(`SELECT p.id, p.kind, p.skill, p.amount, p.days, p.pay, p.max_honey, p.honey, p.state, p.created_at
+    yield* csv("hive_needs_and_skills.csv", rows(`SELECT p.id, p.kind, p.skill, p.amount, p.days, p.pay, p.max_honey, p.honey, p.state, p.swap, p.give_skill, p.swap_ok, p.created_at
       FROM buzzy_hive_posts p JOIN buzzy_hive_installs i ON i.id = p.install_id AND i.kind = 'person'
       WHERE p.user_id = $1 AND p.id > $2 ORDER BY p.id LIMIT $3`, [""], ["id"], PAGE_ROWS, true),
     (p) => ({ kind: p.kind, work: p.skill, pieces: p.kind === "need" ? p.amount : "", days: p.days, pay: p.kind === "need" ? p.pay : "",
-      most_honey: p.max_honey ?? "", honey_for_each: p.kind === "skill" ? p.honey : "", state: p.state, created_at: p.created_at }), true);
+      most_honey: p.max_honey ?? "", honey_for_each: p.kind === "skill" ? p.honey : "", state: p.state, created_at: p.created_at,
+      swap: p.kind === "skill" ? (p.swap_ok ? "yes" : "") : p.swap ?? "", work_in_return: p.give_skill ?? "" }), true);
     yield* csv("hive_practice_trades.csv", rows(`SELECT t.id, CASE WHEN s.kind = 'person' AND t.from_user_id = $1 THEN 'selling' ELSE 'buying' END AS side,
-      t.skill, t.amount, t.honey, t.maker_honey, t.bee_honey, t.state, t.stars, t.created_at
+      t.skill, t.amount, t.honey, t.maker_honey, t.bee_honey, t.state, t.stars, t.give_skill, t.give_amount, t.give_stars, t.created_at
       FROM buzzy_hive_trades t JOIN buzzy_hive_installs s ON s.id = t.seller_install JOIN buzzy_hive_installs b ON b.id = t.buyer_install
       WHERE ((t.from_user_id = $1 AND s.kind = 'person') OR (t.to_user_id = $1 AND b.kind = 'person')) AND t.id > $2 ORDER BY t.id LIMIT $3`, [""], ["id"], PAGE_ROWS, true),
     (t) => ({ side: t.side, work: t.skill, pieces: t.amount, made_up_honey: t.honey, to_the_maker: t.maker_honey, to_beezilla: t.bee_honey,
-      state: t.state, stars: t.stars ?? "", created_at: t.created_at }), true);
+      state: t.state, stars: t.stars ?? "", created_at: t.created_at,
+      swapped_for: t.give_skill ?? "", swapped_pieces: t.give_amount ?? "", stars_in_return: t.give_stars ?? "" }), true);
     yield* csv("approvals.csv", rows(`SELECT category, answer, limit_honey, limit_count, decided_at FROM buzzy_approvals
       WHERE user_id = $1 AND category > $2 ORDER BY category LIMIT $3`, [""], ["category"], PAGE_ROWS, true),
     (a) => ({ what: a.category, answer: a.answer, honey_a_month: a.limit_honey ?? "", times_a_month: a.limit_count ?? "", decided_at: a.decided_at }), true);

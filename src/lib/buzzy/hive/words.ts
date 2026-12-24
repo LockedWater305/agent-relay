@@ -10,13 +10,16 @@ const oneOrMore = (n: number, one: string): string => (n === 1 ? `1 ${one}` : `$
 const inDays = (d: number): string => (d === 1 ? "within a day" : `within ${d} days`);
 
 /** What others read. Not in it: the most this person would pay, or what matters to them. Makers aren't told either. */
-export function needWords(s: SkillKind, n: { amount: number; days: number; pay: Pay }): string {
-  const price = n.pay === "free" ? "Free only." : n.pay === "honey" ? "For honey." : "Free or for honey.";
+export function needWords(s: SkillKind, n: { amount: number; days: number; pay: Pay; swap?: "only" | "also" | null }): string {
+  // Which work somebody would give in return is not in here: only the maker they pick is told.
+  const price = n.swap === "only" || n.pay === "swap" ? "For work in return."
+    : n.swap ? (n.pay === "free" ? "Free or for work in return." : "Free, for honey or for work in return.")
+    : n.pay === "free" ? "Free only." : n.pay === "honey" ? "For honey." : "Free or for honey.";
   return `Looking for ${s.name}: ${oneOrMore(n.amount, s.piece)}, ${inDays(n.days)}. ${price}`;
 }
 
-export function skillWords(s: SkillKind, t: { honey: number; days: number; record: TrackRecord | null }): string {
-  const price = t.honey === 0 ? "free" : `${t.honey} honey for each ${s.piece}`;
+export function skillWords(s: SkillKind, t: { honey: number; days: number; record: TrackRecord | null; swaps?: boolean }): string {
+  const price = t.honey === 0 ? "free" : `${t.honey} honey for each ${s.piece}${t.swaps ? ", or about as much work in return" : ""}`;
   return `Offers ${s.name}: ${price}, ${inDays(t.days)}.${recordWords(t.record)}`;
 }
 
@@ -27,8 +30,11 @@ export function recordWords(r: TrackRecord | null): string {
 
 export const offerTitle = (s: SkillKind, amount: number): string => oneOrMore(amount, s.piece);
 
+/** The kind somebody makes themselves in a swap: "Swap your logos for infographics". */
+type Mine = SkillKind | null | undefined;
+
 /** What the yes is for, in one line, for each category. Each says by itself that it is practice: the line is also read outside the Hive's window. */
-export function askLine(category: string, s: SkillKind | null, honey: number): string {
+export function askLine(category: string, s: SkillKind | null, honey: number, mine?: Mine): string {
   const what = s?.name ?? "work";
   switch (category) {
     case "hive_seek": return `Can I ask the practice Hive for ${what}?`;
@@ -37,6 +43,7 @@ export function askLine(category: string, s: SkillKind | null, honey: number): s
     case "hive_take_free": return `Take free ${what} from a made-up maker?`;
     case "hive_buy": return `Buy ${what} from a made-up maker for ${honey} trial honey?`;
     case "hive_work": return honey > 0 ? `A made-up buyer wants your ${what} for ${honey} trial honey. Do it?` : `A made-up buyer wants your ${what}, for free. Do it?`;
+    case "hive_swap": return `Swap your ${mine?.name ?? "work"} for ${what} with a made-up maker?`;
     default: return "Is this all right?";
   }
 }
@@ -44,7 +51,7 @@ export function askLine(category: string, s: SkillKind | null, honey: number): s
 export const lookWords = (s: SkillKind): string => `Who offers ${s.name}? Asked once, and nothing stays behind.`;
 
 /** Told afterwards, when an approval covered it. */
-export function doneLine(category: string, s: SkillKind | null, honey: number): string {
+export function doneLine(category: string, s: SkillKind | null, honey: number, mine?: Mine): string {
   const what = s?.name ?? "work";
   switch (category) {
     case "hive_seek": return `Asked the practice Hive for ${what}.`;
@@ -53,9 +60,23 @@ export function doneLine(category: string, s: SkillKind | null, honey: number): 
     case "hive_take_free": return `Took free ${what} from a made-up maker.`;
     case "hive_buy": return `Agreed to buy ${what} from a made-up maker for ${honey} trial honey.`;
     case "hive_work": return honey > 0 ? `Said yes to making ${what} for a made-up buyer, for ${honey} trial honey.` : `Said yes to making ${what} for a made-up buyer, for free.`;
+    case "hive_swap": return `Agreed to swap your ${mine?.name ?? "work"} for ${what} with a made-up maker.`;
     default: return "Did something you approved.";
   }
 }
+
+/** The rules of a swap in two sentences, wherever somebody says yes to one. */
+export const SWAP_KEPT = "BeeZilla keeps both parts until you've both looked and said it's good. If anything goes wrong before that, each keeps their own.";
+/** "within 7 days" and who does it, for one part of a swap. */
+export const partWords = (who: "You make" | "You get", title: string, days: number, record?: TrackRecord | null): string =>
+  `${who} ${title}, ${inDays(days)}.${recordWords(record ?? null)}`;
+
+/** Asking for less, once. `was` and `now` read as "50 trial honey" or "2 logos". */
+export const counterLine = (s: SkillKind | null, was: string, now: string): string =>
+  `Somebody made up offers ${now}, not ${was}, for your ${s?.name ?? "work"}. All right?`;
+export const counterAnswer = (yes: boolean, title: string, was: string, now: string): string => (yes
+  ? `They said yes to ${now} for ${title}.` : `They said no to ${now} for ${title}. Their offer of ${was} still stands, yes or no.`);
+export const trialHoney = (n: number): string => `${n} trial honey`;
 
 export const PRACTICE_NOTE = "This is practice, so there is no file.";
 /** After words that would go out, where a question shows them outside the Hive's window. */
@@ -74,6 +95,10 @@ export const TRADE_WHY: Record<string, string> = {
   not_looked_at: "Nobody looked at it in time.",
   not_enough_honey: "There wasn't enough honey.",
   stopped: "It ended before anything moved.",
+  // The same for whoever let it run out, and for Lockdown that lasted longer than the time there was.
+  swap_late: "Both parts weren't in, in time.",
+  swap_unseen: "Not both of you looked in time.",
+  swap_stopped: "It was stopped before both parts were in.",
 };
 export const RETURN_REASONS = ["not_what_was_asked", "not_good_enough", "too_late"] as const;
 
@@ -91,6 +116,11 @@ export const SAYS = {
   honey: "You don't have enough honey for that.",
   never: "You chose \"never\" for this in Approvals. Change it there first.",
   always: "BeeZilla asks about this one each time.",
+  counterOnce: "You can ask for less once. Now it's yes or no.",
+  noSwapSkill: "First offer that on the Hive yourself, for honey. Then you can swap it.",
+  sameSwap: "Pick something else to give than what you're looking for.",
+  freeSwap: "Put in a price if you want work in return. It says how much work is fair.",
+  swapCrowd: "Too few others take work in return for this, so an offer would stand out. Nothing went out.",
   crowd: "Too few others offer this kind of work, so an offer would stand out. Nothing went out.",
   price: (prices: readonly number[]) => (prices.length
     ? `Few others ask that price, so someone could tell your offers belong together. These don't stand out: ${prices.join(", ")}.`

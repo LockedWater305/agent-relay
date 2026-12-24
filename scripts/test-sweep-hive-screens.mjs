@@ -81,7 +81,7 @@ for (const f of ["hive.js", "hive-offers.js", "hive-trades.js", "ask-bar.js", "a
   for (const f of ["agents.js", "hive.js", "hive-offers.js", "hive-trades.js", "ask-bar.js", "approvals.html"]) assert.doesNotMatch(read(f), /safety check|trades with other people/, f);
   const words = readFileSync(new URL("../src/lib/buzzy/hive/words.ts", import.meta.url), "utf8");
   const lines = words.slice(words.indexOf("export function askLine"), words.indexOf("export const lookWords")).match(/case "hive_[^\n]+/g);
-  assert.equal(lines.length, 6);
+  assert.equal(lines.length, 7);
   for (const l of lines) {
     assert.match(l, /practice Hive|made-up (?:maker|buyer)/, l);
     assert.doesNotMatch(l, /\} honey\b/, l);

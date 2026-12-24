@@ -10,6 +10,8 @@
  *   - a poorly rated one is never suggested while anything else fits;
  *   - every reason is checked against the offers by a second reading of the sentence, written here
  *     from the words alone and sharing no code with the file it checks;
+ *   - work in return counts as what the person asks for it in honey: a swap, a price and "free" are
+ *     compared by the same line, and turning a price into a swap worth as much changes no place;
  *   - the file can't know what a sale brings BeeZilla: no such import, no such word in its code.
  *
  * Run: npx tsx scripts/test-sweep-hive-compare.ts
@@ -51,18 +53,27 @@ const offer = (honey: number, days: number, record: TrackRecord | null = null, i
 const rec = (rating: string | null, delivered = "20 or more"): TrackRecord => ({ delivered, rating });
 const want = (w: Partial<Wanted> = {}): Wanted => ({ days: 30, pay: "either", maxHoney: null, matters: "best", ...w });
 
+/** A swap: work in return that this person asks this much honey for. */
+const swap = (work: number, days: number, record: TrackRecord | null = null, id?: string): Candidate => ({ ...offer(0, days, record, id), work });
+/** What an offer asks of the person, in honey or in work. */
+const asks = (o: Candidate): number => o.honey + (o.work ?? 0);
+const isSwap = (o: Candidate): boolean => o.work !== undefined;
+
 /** A random need with random offers. Some sets are nearly all alike, so ties and near-ties come up too. */
 function randomSet(r: () => number): { offers: Candidate[]; w: Wanted } {
   const honeys = r() < 0.3 ? [0] : r() < 0.4 ? [oneOf(r, [5, 20, 40])] : r() < 0.5 ? [0, 20] : [0, 5, 10, 20, 40, 80, 500];
   const days = r() < 0.3 ? [7] : r() < 0.5 ? [3, 7] : [1, 3, 7, 14, 30];
   const ratings = r() < 0.25 ? [null] : r() < 0.25 ? [POOR, null] : r() < 0.2 ? [POOR] : r() < 0.5 ? ["above 4.5", "above 4"] : RATINGS;
+  // In some sets swaps are welcome, in some nothing else is, and now and then one comes that nobody asked for.
+  const swaps = oneOf(r, [null, null, "also", "also", "only"] as const), share = swaps === "only" ? 0.9 : swaps ? 0.4 : r() < 0.03 ? 0.5 : 0;
   const offers = Array.from({ length: Math.floor(r() * 8) }, () => {
     const rating = oneOf(r, ratings);
+    if (r() < share) return swap(oneOf(r, [5, 10, 20, 40, 80, 200]), oneOf(r, days), rating === null && r() < 0.5 ? null : rec(rating, oneOf(r, DELIVERED)), `of_${Math.floor(r() * 1e12).toString(16)}`);
     return offer(oneOf(r, honeys), oneOf(r, days), rating === null && r() < 0.5 ? null : rec(rating, oneOf(r, DELIVERED)), `of_${Math.floor(r() * 1e12).toString(16)}`);
   });
   const w = want({
     days: oneOf(r, [1, 3, 7, 14, 30, 30, 30]), matters: oneOf(r, ["best", "time", "honey"] as const),
-    pay: oneOf(r, ["either", "either", "either", "free", "honey"] as const), maxHoney: oneOf(r, [null, null, 0, 10, 40, 500]),
+    pay: oneOf(r, ["either", "either", "either", "free", "honey"] as const), maxHoney: oneOf(r, [null, null, 0, 10, 40, 500]), swap: swaps,
   });
   return { offers, w };
 }
@@ -74,9 +85,9 @@ type Claim = [RegExp, (f: Facts, m: RegExpMatchArray) => boolean];
 const NUMBERS = ["none", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const has = (o: Candidate): boolean => !!o.record?.rating;
 const better = (a: Candidate, b: Candidate): boolean => place(a) > place(b) && has(a);
-const free = (f: Facts): Candidate[] => f.rest.filter((o) => o.honey === 0);
-const costs = (f: Facts): Candidate[] => f.rest.filter((o) => o.honey > 0);
-const cheaper = (f: Facts): Candidate[] => f.rest.filter((o) => o.honey < f.p.honey);
+const free = (f: Facts): Candidate[] => f.rest.filter((o) => asks(o) === 0);
+const costs = (f: Facts): Candidate[] => f.rest.filter((o) => asks(o) > 0);
+const cheaper = (f: Facts): Candidate[] => f.rest.filter((o) => asks(o) < asks(f.p));
 /** "the free one", "the cheaper ones": who that is, and whether one or more is right. */
 function named(f: Facts, words: string): Candidate[] {
   const list = /free/.test(words) ? free(f) : /cheaper/.test(words) ? cheaper(f) : costs(f);
@@ -91,27 +102,27 @@ const CLAIMS: Claim[] = [
   [/^The only one so far$/, (f) => !f.rest.length && place(f.p) > place(offer(0, 1, rec(POOR)))],
   [/^The only one so far, and it's rated 3 or below$/, (f) => !f.rest.length && f.p.record?.rating === POOR],
   [/^Every one of these is rated 3 or below, so look closely before you say yes$/, (f) => f.rest.length > 0 && f.all.every((o) => o.record?.rating === POOR)],
-  [/^Costs (\d+) honey, but it's rated higher than (the (?:free|cheaper) ones?)$/, (f, m) => Number(m[1]) === f.p.honey && has(f.p) && named(f, m[2]!).every((o) => has(o) && better(f.p, o)) && cheaper(f).length > 0],
-  [/^Costs (\d+) honey, but no (free|cheaper) offer shows a rating as good$/, (f, m) => Number(m[1]) === f.p.honey && has(f.p) && named(f, m[2]!).every((o) => better(f.p, o))],
-  [/^Costs (\d+) honey, but every (free|cheaper) offer is rated 3 or below$/, (f, m) => Number(m[1]) === f.p.honey && named(f, m[2]!).every((o) => o.record?.rating === POOR)],
-  [/^Costs (\d+) honey, but it shows more finished work than (the (?:free|cheaper) ones?)$/, (f, m) => Number(m[1]) === f.p.honey && named(f, m[2]!).every((o) => work(f.p) > work(o))],
-  [/^Costs (\d+) honey, but it's faster than (the (?:free|cheaper) ones?)$/, (f, m) => Number(m[1]) === f.p.honey && named(f, m[2]!).every((o) => f.p.days < o.days)],
-  [/^Costs (\d+) honey, but every (free|cheaper) one is slower, shows no rating as good or shows less finished work$/, (f, m) => Number(m[1]) === f.p.honey && has(f.p) && named(f, m[2]!).every((o) => o.days > f.p.days || better(f.p, o) || work(o) < work(f.p))],
-  [/^Costs (\d+) honey, but every (free|cheaper) one is slower, is rated 3 or below or shows less finished work$/, (f, m) => Number(m[1]) === f.p.honey && named(f, m[2]!).every((o) => o.days > f.p.days || o.record?.rating === POOR || work(o) < work(f.p))],
-  [/^Free, though an offer that costs honey shows a better rating$/, (f) => f.p.honey === 0 && costs(f).some((o) => better(o, f.p))],
-  [/^Free, and rated as well as (the ones? that costs? honey)$/, (f, m) => f.p.honey === 0 && has(f.p) && named(f, m[1]!).every((o) => o.record?.rating === f.p.record?.rating)],
-  [/^Free, and rated higher than (the ones? that costs? honey)$/, (f, m) => f.p.honey === 0 && named(f, m[1]!).every((o) => has(o) && better(f.p, o))],
-  [/^Free, and no offer that costs honey shows a better rating$/, (f) => f.p.honey === 0 && has(f.p) && costs(f).length > 0 && !costs(f).some((o) => better(o, f.p))],
-  [/^Free, and faster than (the ones? that costs? honey)$/, (f, m) => f.p.honey === 0 && named(f, m[1]!).every((o) => f.p.days < o.days)],
-  [/^Free, and no offer that costs honey is faster$/, (f) => f.p.honey === 0 && costs(f).length > 0 && !costs(f).some((o) => o.days < f.p.days)],
-  [/^Free, though an offer that costs honey is faster$/, (f) => f.p.honey === 0 && costs(f).some((o) => o.days < f.p.days)],
+  [/^Costs (\d+) honey, but it's rated higher than (the (?:free|cheaper) ones?)$/, (f, m) => Number(m[1]) === asks(f.p) && has(f.p) && named(f, m[2]!).every((o) => has(o) && better(f.p, o)) && cheaper(f).length > 0],
+  [/^Costs (\d+) honey, but no (free|cheaper) offer shows a rating as good$/, (f, m) => Number(m[1]) === asks(f.p) && has(f.p) && named(f, m[2]!).every((o) => better(f.p, o))],
+  [/^Costs (\d+) honey, but every (free|cheaper) offer is rated 3 or below$/, (f, m) => Number(m[1]) === asks(f.p) && named(f, m[2]!).every((o) => o.record?.rating === POOR)],
+  [/^Costs (\d+) honey, but it shows more finished work than (the (?:free|cheaper) ones?)$/, (f, m) => Number(m[1]) === asks(f.p) && named(f, m[2]!).every((o) => work(f.p) > work(o))],
+  [/^Costs (\d+) honey, but it's faster than (the (?:free|cheaper) ones?)$/, (f, m) => Number(m[1]) === asks(f.p) && named(f, m[2]!).every((o) => f.p.days < o.days)],
+  [/^Costs (\d+) honey, but every (free|cheaper) one is slower, shows no rating as good or shows less finished work$/, (f, m) => Number(m[1]) === asks(f.p) && has(f.p) && named(f, m[2]!).every((o) => o.days > f.p.days || better(f.p, o) || work(o) < work(f.p))],
+  [/^Costs (\d+) honey, but every (free|cheaper) one is slower, is rated 3 or below or shows less finished work$/, (f, m) => Number(m[1]) === asks(f.p) && named(f, m[2]!).every((o) => o.days > f.p.days || o.record?.rating === POOR || work(o) < work(f.p))],
+  [/^Free, though an offer that costs honey shows a better rating$/, (f) => asks(f.p) === 0 && costs(f).some((o) => better(o, f.p))],
+  [/^Free, and rated as well as (the ones? that costs? honey)$/, (f, m) => asks(f.p) === 0 && has(f.p) && named(f, m[1]!).every((o) => o.record?.rating === f.p.record?.rating)],
+  [/^Free, and rated higher than (the ones? that costs? honey)$/, (f, m) => asks(f.p) === 0 && named(f, m[1]!).every((o) => has(o) && better(f.p, o))],
+  [/^Free, and no offer that costs honey shows a better rating$/, (f) => asks(f.p) === 0 && has(f.p) && costs(f).length > 0 && !costs(f).some((o) => better(o, f.p))],
+  [/^Free, and faster than (the ones? that costs? honey)$/, (f, m) => asks(f.p) === 0 && named(f, m[1]!).every((o) => f.p.days < o.days)],
+  [/^Free, and no offer that costs honey is faster$/, (f) => asks(f.p) === 0 && costs(f).length > 0 && !costs(f).some((o) => o.days < f.p.days)],
+  [/^Free, though an offer that costs honey is faster$/, (f) => asks(f.p) === 0 && costs(f).some((o) => o.days < f.p.days)],
   [/^Shows the (better|best) rating of the (\w+)$/, (f, m) => sized(f, m[2]!) && (m[1] === "better") === (f.all.length === 2) && has(f.p) && f.rest.every((o) => better(f.p, o))],
   [/^The (faster|fastest) of the (\w+)$/, (f, m) => sized(f, m[2]!) && (m[1] === "faster") === (f.all.length === 2) && f.rest.every((o) => o.days > f.p.days)],
-  [/^The (cheaper|cheapest) of the (\w+)$/, (f, m) => sized(f, m[2]!) && (m[1] === "cheaper") === (f.all.length === 2) && f.rest.every((o) => o.honey > f.p.honey)],
+  [/^The (cheaper|cheapest) of the (\w+)$/, (f, m) => sized(f, m[2]!) && (m[1] === "cheaper") === (f.all.length === 2) && f.rest.every((o) => asks(o) > asks(f.p))],
   [/^No other offer is faster or shows a better rating$/, (f) => has(f.p) && !f.rest.some((o) => o.days < f.p.days || better(o, f.p))],
-  [/^No other offer is faster, costs less or shows a better rating$/, (f) => has(f.p) && !f.rest.some((o) => o.days < f.p.days || o.honey < f.p.honey || better(o, f.p))],
+  [/^No other offer is faster, costs less or shows a better rating$/, (f) => has(f.p) && !f.rest.some((o) => o.days < f.p.days || asks(o) < asks(f.p) || better(o, f.p))],
   [/^No other offer is faster$/, (f) => !f.rest.some((o) => o.days < f.p.days)],
-  [/^No other offer is faster or costs less$/, (f) => !f.rest.some((o) => o.days < f.p.days || o.honey < f.p.honey)],
+  [/^No other offer is faster or costs less$/, (f) => !f.rest.some((o) => o.days < f.p.days || asks(o) < asks(f.p))],
   [/^No other offer costs less, but this one is neither the fastest nor the best rated$/, (f) => !cheaper(f).length && f.rest.some((o) => o.days < f.p.days) && f.rest.some((o) => better(o, f.p))],
   [/^No other offer costs less, but this one isn't the fastest$/, (f) => !cheaper(f).length && f.rest.some((o) => o.days < f.p.days)],
   [/^Neither the fastest nor the best rated, but no other offer is both faster and better rated$/, (f) => f.rest.some((o) => o.days < f.p.days) && f.rest.some((o) => better(o, f.p)) && !f.rest.some((o) => o.days < f.p.days && better(o, f.p))],
@@ -129,7 +140,9 @@ const NONE: Array<[string, (offers: readonly Candidate[], w: Wanted) => boolean]
   ["Every offer so far costs more than you want to spend.", (o, w) => o.length > 0 && o.every((x) => w.maxHoney !== null && x.honey > w.maxHoney)],
   ["Every offer so far takes longer than you asked for.", (o, w) => o.length > 0 && o.every((x) => x.days > w.days)],
   ["Every offer so far costs honey, and you asked for free.", (o, w) => o.length > 0 && w.pay === "free" && o.every((x) => x.honey > 0)],
-  ["Every offer so far is free, and you asked for one that costs honey.", (o, w) => o.length > 0 && w.pay === "honey" && o.every((x) => x.honey === 0)],
+  ["Every offer so far is free, and you asked for one that costs honey.", (o, w) => o.length > 0 && w.pay === "honey" && o.every((x) => asks(x) === 0)],
+  ["No offer so far is a swap, and you asked for one.", (o, w) => o.length > 0 && w.swap === "only" && !o.some(isSwap)],
+  ["Every offer so far is a swap, and you didn't ask for one.", (o, w) => o.length > 0 && !w.swap && o.every(isSwap)],
 ];
 const heard = new Set<string>();
 
@@ -147,6 +160,19 @@ function checkWhy(offers: readonly Candidate[], w: Wanted, got: Ranked): void {
   const p = offers.find((o) => o.id === got.pick)!;
   const f: Facts = { p, all, rest: all.filter((o) => o !== p) };
   let line = got.why.slice(0, -1);
+  // Work is counted in what offers cost, and where that decides a sentence, the sentence says so.
+  const counted = line.replace(/^Counting your work: (.)/, (_, c: string) => c.toUpperCase()).replace(/^(Among the offers that fit), counting your work:/, "$1:");
+  assert.equal(counted !== line, all.some(isSwap) && /cheap|costs less/i.test(line), `says "counting your work" where it shouldn't, or doesn't where it should: ${about}`);
+  line = counted;
+  const own = line.match(/asks for work you'd take (\d+) honey for/i);
+  assert.equal(!!own, isSwap(p) && f.rest.some((o) => asks(o) < asks(p)) && p.record?.rating !== POOR, `a swap reads as a price, or a price as a swap: ${about}`);
+  if (own) { assert.equal(Number(own[1]), p.work, about); line = line.replace(own[0], `${own[0][0] === "A" ? "C" : "c"}osts ${own[1]} honey`); }
+  const what = line.match(/(?:ones that cost|one that costs|offer that costs) (honey or work|honey|work)/);
+  if (what) {
+    const paid = costs(f);
+    assert.equal(what[1], paid.every(isSwap) ? "work" : paid.some(isSwap) ? "honey or work" : "honey", about);
+    line = line.replace(/(costs?) (?:honey or work|work)/, "$1 honey");
+  }
   if (got.left.length) {
     // Some offers don't fit, so a claim about "the four" has to say which four.
     if (f.rest.length) { const s = line.replace(/^Among the offers that fit: /, ""); assert.notEqual(s, line, `doesn't say which offers it means: ${about}`); line = s[0]!.toUpperCase() + s.slice(1); }
@@ -180,7 +206,7 @@ ok(`${SETS.toLocaleString("en")} sets: as good on every point and better on one 
       if (!at.has(a.id) || !at.has(b.id)) continue;
       // Quality: the rating first, finished work between equal ratings.
       const q = place(a) - place(b) || work(a) - work(b);
-      if (!(q >= 0 && a.days <= b.days && a.honey <= b.honey && (q > 0 || a.days < b.days || a.honey < b.honey))) continue;
+      if (!(q >= 0 && a.days <= b.days && asks(a) <= asks(b) && (q > 0 || a.days < b.days || asks(a) < asks(b)))) continue;
       pairs++;
       assert.ok(at.get(a.id)! < at.get(b.id)!, `${JSON.stringify(a)} is behind ${JSON.stringify(b)} (${w.matters})`);
     }
@@ -205,17 +231,18 @@ ok("everything that fits is ranked, everything else is left out with a true reas
     const { offers, w } = randomSet(r);
     const got = rankOffers(offers, w);
     const fits = offers.filter((o) => o.days <= w.days && (w.maxHoney === null || o.honey <= w.maxHoney)
-      && (w.pay !== "free" || o.honey === 0) && (w.pay !== "honey" || o.honey > 0));
+      && (isSwap(o) ? !!w.swap : w.swap !== "only" && (w.pay !== "free" || o.honey === 0) && (w.pay !== "honey" || o.honey > 0)));
     assert.deepEqual([...got.ids].sort(), fits.map((o) => o.id).sort());
     assert.equal(got.pick, got.ids[0] ?? null);
     assert.equal(got.ids.length + got.left.length, offers.length);
     for (const { id, because } of got.left) {
       const o = offers.find((x) => x.id === id)!;
       seen.add(because);
-      assert.ok({ over_budget: w.maxHoney !== null && o.honey > w.maxHoney, too_slow: o.days > w.days, not_free: w.pay === "free" && o.honey > 0, not_honey: w.pay === "honey" && o.honey === 0 }[because], `${because} for ${JSON.stringify(o)}`);
+      assert.ok({ over_budget: w.maxHoney !== null && o.honey > w.maxHoney, too_slow: o.days > w.days, not_free: w.pay === "free" && o.honey > 0, not_honey: w.pay === "honey" && o.honey === 0,
+        not_swap: w.swap === "only" && !isSwap(o), no_swap: !w.swap && isSwap(o) }[because], `${because} for ${JSON.stringify(o)}`);
     }
   }
-  assert.equal(seen.size, 4, `only ${[...seen].join(", ")} came up`);
+  assert.equal(seen.size, 6, `only ${[...seen].join(", ")} came up`);
 });
 ok("never a poorly rated one while anything else fits", () => {
   const r = seeded(4);
@@ -273,6 +300,34 @@ ok("one offer, none, and none that fits", () => {
 });
 ok("equal on every point: by id, and only then", () => {
   assert.deepEqual(rankOffers([offer(0, 3, null, "of_b"), offer(0, 3, null, "of_a"), offer(0, 1, null, "of_c")], want()).ids, ["of_c", "of_a", "of_b"]);
+});
+
+console.log("work in return");
+ok("a price turned into a swap worth as much keeps its place, and so does everything else", () => {
+  const r = seeded(6);
+  let turned = 0;
+  for (let i = 0; i < SETS; i++) {
+    const { offers, w } = randomSet(r);
+    // Everything fits, whether or not a limit on honey was named: a limit is on honey alone, and must not tell the two apart.
+    const open: Wanted = { ...w, pay: "either", maxHoney: r() < 0.5 ? null : Math.max(20, ...offers.map(asks)), swap: "also" };
+    const some = offers.map((o): Candidate => (o.honey > 0 && r() < 0.5 ? { ...o, honey: 0, work: o.honey } : o));
+    turned += some.filter((o, k) => o !== offers[k]).length;
+    assert.deepEqual(rankOffers(some, open).ids, rankOffers(offers, open).ids, JSON.stringify([offers, open]));
+  }
+  assert.ok(turned > SETS / 2, `too few to mean anything: ${turned}`);
+});
+ok("free beats a swap and a swap beats a dearer price, when the rest is the same", () => {
+  const good = rec("above 4.5"), w = want({ swap: "also" });
+  const [p, why] = pickOf([offer(0, 7, good, "of_c"), swap(20, 7, good, "of_a"), offer(40, 7, good, "of_b")], w);
+  assert.deepEqual([p.id, why], ["of_c", "Free, and rated as well as the ones that cost honey or work."]);
+  const [q, because] = pickOf([swap(20, 7, good, "of_a"), offer(40, 7, good, "of_b")], w);
+  assert.deepEqual([q.id, because], ["of_a", "Counting your work: the cheaper of the two."]);
+  const [d, dear] = pickOf([swap(40, 7, good, "of_a"), offer(0, 7, rec("above 3"), "of_b")], w);
+  assert.deepEqual([d.id, dear], ["of_a", "Asks for work you'd take 40 honey for, but it's rated higher than the free one."]);
+});
+ok("only swaps, when only a swap was asked for, however little honey there is", () => {
+  const w = want({ swap: "only", maxHoney: 0 });
+  assert.deepEqual(rankOffers([offer(0, 1, null, "of_a"), swap(80, 7, null, "of_b")], w).ids, ["of_b"]);
 });
 
 console.log("what the file can know");
