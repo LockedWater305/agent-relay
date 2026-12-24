@@ -456,10 +456,6 @@
   // ── connecting an AI: the same calls as "Your AI key" on the Talk bar ─────
   // The key is typed into a password box, sent once, and the box is emptied when it is saved. It is
   // never kept in this page, its address, the browser's storage or a log.
-  var GOOGLE = "Google's terms (effective March 23, 2026) say that without billing it uses what you send to improve its products and people may read it. With billing turned on, it doesn't use it that way.";
-  function isGoogle(address) {
-    try { return /(^|\.)googleapis\.com$/i.test(new URL(address).hostname); } catch (e) { return false; }
-  }
   function keyForm() {
     var form = el("form", "su-key");
     form.noValidate = true;
@@ -479,9 +475,9 @@
     form.appendChild(now);
     form.appendChild(field("Provider", sel, { name: "provider" }));
     form.appendChild(custom);
-    form.appendChild(google);
     var secret = field("API key", key, { name: "apiKey", type: "password", autocomplete: "off", spellcheck: "false", placeholder: "Paste your key" });
     form.appendChild(secret);
+    form.appendChild(google);
     var which = field("Model (optional)", model, { name: "model", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "The model name your provider uses" });
     form.appendChild(which);
     var acts = el("div", "su-acts"), save = el("button", "su-btn su-main", "Test and save"), forget = button("Remove my key", "", remove), skip = button("Skip for now", "su-quiet", next);
@@ -496,7 +492,7 @@
     function isCustom() { return !data.keysOff && sel.value === "custom"; }
     function look() {
       custom.hidden = !isCustom();
-      var words = isCustom() && isGoogle(address.value.trim()) ? GOOGLE : "";
+      var K = window.BeeZillaKeyCheck, words = K && !data.keysOff ? K.googleLine(isCustom() ? address.value : "", key.value) : "";
       if (google.textContent !== words) google.textContent = words;
       google.hidden = !words;
     }
@@ -526,6 +522,7 @@
     }
     sel.addEventListener("change", look);
     address.addEventListener("input", look);
+    key.addEventListener("input", look);
     function options(list) {
       sel.textContent = "";
       list.concat([{ id: "custom", label: "Another provider (OpenAI-compatible)" }]).forEach(function (p) {

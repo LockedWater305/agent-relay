@@ -55,6 +55,7 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **this computer** | The BeeZilla app on the person's computer (`BZ_RUNTIME=local`) and what it keeps | "local version", "client", "device" in UI copy |
 | **Chat card** | The card on the Idea Board that holds the chat with BeeZilla (id `chat`) | "conversation card", "Conversation" in UI copy |
 | **How it works box** | The small card outside the bounding box, joined to the Chat card by a yellow line, that draws each command's real steps and model calls (`boardTrace.ts`, `board-trace.js`) | "trace", "orchestration view" in UI copy |
+| **privacy note** | The small card titled "Privacy considerations" outside the bounding box, joined to the Chat card by a red line that carries the word "Privacy": what the risk is and how to be more private (`privacy-note.js`, `docs/decisions/a-privacy-note-beside-the-work.md`) | "warning", "alert" |
 | **inference** | One call to an AI model: drawn as a blue striped line from the model into the step it answered | "LLM call", "completion" in UI copy |
 | **the BeeZilla folder** | Documents › BeeZilla in the BeeZilla app on a computer: everything BeeZilla keeps, as files laid out like Memory (`localFolder.ts`) | "export", "mirror", "cache" in UI copy |
 | **comes down** | What happens by itself to everything in the cloud: it arrives on every linked computer (`docs/beezilla/CLOUD-SYNC.md`) | "sync" alone, "download" |

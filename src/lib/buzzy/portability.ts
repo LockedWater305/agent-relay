@@ -121,6 +121,10 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     yield* csv("setup.csv", rows(`SELECT user_id, step, level, level_at, finished_at, later_at, created_at FROM buzzy_setup
       WHERE user_id = $1 AND user_id > $2 ORDER BY user_id LIMIT $3`, [""], ["user_id"], 1, true),
     (s) => ({ step: s.step, background_percent: s.level ?? "", background_chosen_at: s.level_at ?? "", finished_at: s.finished_at ?? "", put_off_at: s.later_at ?? "", started_at: s.created_at }), true);
+    // The privacy notes they were shown (0112): the kind and the moment, which is all that is kept.
+    yield* csv("privacy_notes.csv", rows(`SELECT kind, shown_at FROM buzzy_privacy_notes_seen
+      WHERE user_id = $1 AND kind > $2 ORDER BY kind LIMIT $3`, [""], ["kind"], PAGE_ROWS, true),
+    (n) => ({ kind: n.kind, shown_at: n.shown_at }), true);
     yield* csv("templates.csv", rows(`SELECT id, name, kind, structure FROM buzzy_templates
       WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1),
     (t) => ({ id: t.id, name: t.name, kind: t.kind, headings: (t.structure?.headings ?? []).join(" | ") }));
@@ -344,6 +348,8 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_privacy_mode: "DELETE FROM buzzy_privacy_mode WHERE user_id = $1 RETURNING 1",
   // Setting up BeeZilla (0110): the step they were on and the background amount they chose.
   buzzy_setup: "DELETE FROM buzzy_setup WHERE user_id = $1 RETURNING 1",
+  // Which privacy notes they were shown (0112).
+  buzzy_privacy_notes_seen: "DELETE FROM buzzy_privacy_notes_seen WHERE user_id = $1 RETURNING 1",
   buzzy_outbound_actions: "DELETE FROM buzzy_outbound_actions WHERE user_id = $1 RETURNING 1",
   buzzy_telemetry: "DELETE FROM buzzy_telemetry WHERE user_id = $1 RETURNING 1",
   buzzy_documents: "DELETE FROM buzzy_documents WHERE user_id = $1 RETURNING 1",

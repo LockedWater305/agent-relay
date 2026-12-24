@@ -671,6 +671,12 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/setup.nitro.ts",
               },
               {
+                // The privacy note beside the work: which kind to show, once (privacyNotes.ts).
+                // Before the wildcard.
+                route: "/api/buzzy/privacy-notes",
+                handler: "./src/lib/buzzy/privacyNotes.nitro.ts",
+              },
+              {
                 route: "/api/buzzy/**",
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },

@@ -1,0 +1,56 @@
+/* A privacy note (privacy-note.js): a small card outside the bounding box, its red line, and the word
+   on it. Red here always comes with the word "Privacy", because red alone means that something failed.
+   Every rule names its own box; the board's colours are whiteboard.css's. */
+.bzpn-line { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+.bzpn-line path { fill: none; stroke: var(--ob-red, #e07a7a); stroke-width: 2.5; }
+.bzpn-line > rect { fill: var(--ob-red, #e07a7a); }
+.bzpn-line g rect { fill: #0d1016; stroke: var(--ob-red, #e07a7a); }
+.bzpn-line text { fill: #f0a3a3; font-family: inherit; font-size: 13px; font-weight: 700; }
+
+.bzpn {
+  position: absolute; box-sizing: border-box; width: 280px; padding: 0 14px 14px;
+  overflow: hidden auto; overscroll-behavior: contain; touch-action: pan-y;
+  background: #15171b; border: 1px solid var(--ob-red, #e07a7a); color: #e8ebef;
+  font-size: 0.88rem; line-height: 1.45; text-align: left; cursor: default; user-select: text;
+}
+.bzpn:focus { outline: none; }
+.bzpn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.bzpn-top { position: sticky; top: 0; padding: 8px 0 2px; background: #15171b; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bzpn-title { font-size: 1rem; font-weight: 700; line-height: 1.3; color: #fff; }
+.bzpn-x {
+  flex: 0 0 auto; box-sizing: border-box; width: 36px; height: 36px; min-width: 0; min-height: 0; margin: 0; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; box-shadow: none; background: transparent; color: #e8ebef; cursor: pointer;
+}
+.bzpn-x svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
+.bzpn-x:hover { background: #2a2f37; }
+.bzpn-x:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+
+/* The same words on the board and in Settings. */
+.bzpn p, #bzNotes p { margin: 8px 0 0; color: inherit; font-size: inherit; line-height: inherit; }
+.bzpn .bzpn-sub, #bzNotes .bzpn-sub { margin-top: 10px; font-weight: 700; color: #fff; }
+.bzpn ul, #bzNotes ul { margin: 4px 0 0; padding: 0 0 0 1.1em; list-style: square; }
+.bzpn li, #bzNotes li { margin: 4px 0 0; padding: 0; }
+.bzpn .bzpn-link, #bzNotes .bzpn-link { display: inline-flex; align-items: center; min-height: 36px; margin-top: 4px; color: #9fd0ff; text-decoration: underline; }
+.bzpn .bzpn-link:focus-visible, #bzNotes .bzpn-link:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.bzpn .bzpn-foot { color: #a9b0b9; font-size: 0.82rem; }
+#bzNotes { margin-top: 8px; color: #e0e0e0; font-size: 0.92rem; line-height: 1.5; }
+
+/* On the line, where it leaves what is seen: goes to the note, and back to the chat. */
+.bzpn-tag {
+  position: absolute; z-index: 4; box-sizing: border-box; width: auto; min-width: 0; min-height: 32px; margin: 0; padding: 0.3rem 0.8rem;
+  border: 0; box-shadow: none; background: #0d1016; color: #f0a3a3;
+  font: inherit; font-size: 0.85rem; font-weight: 700; line-height: 1.3; letter-spacing: normal; text-transform: none; white-space: nowrap; cursor: pointer;
+}
+.bzpn-tag[hidden] { display: none; }
+.bzpn-tag:hover { background: #2a1a1c; }
+.bzpn-tag:focus-visible { background: #f0a3a3; color: #141414; outline: 2px solid #fff; outline-offset: -4px; }
+.bzpn-tag.bzpn-up {
+  writing-mode: vertical-rl; transform: rotate(180deg); width: 24px; min-width: 24px; min-height: 0; padding-block: 0;
+  --bz-tip: 0px;                 /* square ends (shapes.css): the points would cut the word */
+  --bz-control-padding: 6px;
+  font-size: 0.78rem; line-height: 24px;
+}
+@media (forced-colors: active) {
+  .bzpn, .bzpn-tag { border: 1px solid ButtonText; }
+}

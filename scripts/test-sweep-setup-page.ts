@@ -127,6 +127,7 @@ function open(o: { hash?: string; answer?: Record<string, unknown>; status?: num
   };
   class CustomEvent { detail: any; constructor(public type: string, init: any) { this.detail = init?.detail; } }
   active = null;
+  vm.runInNewContext(read("key-check.js"), { window: win, URL, String });
   vm.runInNewContext(js, { window: win, document, location, history, fetch, CustomEvent, Promise, URL, JSON, String, Array, Math, Object, console });
   const $ = (id: string) => document.getElementById(id)!;
   const puts = () => calls.filter((c) => c.method === "PUT" && c.url === "/api/buzzy/setup").map((c) => c.body);
@@ -152,7 +153,10 @@ async function main() {
     assert.equal(active, null);
     assert.deepEqual(p.puts(), []);
     assert.equal(JSON.stringify(p.events), '[["bz:setup-ready",{}],["bz:setup-step",{"id":"control"}]]');
-    assert.ok(p.$("setupBody").textContent.includes("Being built"));
+    assert.match(p.$("setupBody").textContent, /Where we see a privacy risk, we leave a note/);
+    assert.ok(!p.$("setupBody").textContent.includes("Being built"), "the notes are there");
+    p.api().go("pillars");
+    assert.ok(p.$("setupBody").textContent.includes("Being built"), "what isn't there says so");
   });
 
   await ok("Next, Back and a step's own button move, save the step and put focus on the title", async () => {
@@ -307,9 +311,14 @@ async function main() {
     named("provider").value = "custom"; named("provider").fire("change");
     for (const [address, google] of [["https://generativelanguage.googleapis.com/v1beta/openai", true], ["https://googleapis.com.example.com/v1", false], ["https://notgoogleapis.com/v1", false]] as const) {
       named("baseUrl").value = address; named("baseUrl").fire("input");
-      assert.equal(/Google's terms \(effective March 23, 2026\)/.test(form.textContent), google, address);
+      assert.equal(/Google's terms for its Gemini API \(effective March 23, 2026\)/.test(form.textContent), google, address);
     }
-    key.value = " sk-test-abcdefwxyz ";
+    named("provider").value = "openrouter"; named("provider").fire("change");
+    key.value = "AIza" + "x".repeat(35); key.fire("input");
+    assert.match(form.textContent, /Google's terms/, "the shape of the key says it too, before anything is sent");
+    named("provider").value = "custom"; named("provider").fire("change");
+    key.value = " sk-test-abcdefwxyz "; key.fire("input");
+    assert.doesNotMatch(form.textContent, /Google's terms/);
     form.fire("submit"); await settle();
     const sent = p.calls.filter((c) => c.method === "PUT" && c.url === "/api/buzzy/ai-key");
     assert.deepEqual([sent.length, sent[0]!.body.apiKey, sent[0]!.body.test], [1, "sk-test-abcdefwxyz", true]);

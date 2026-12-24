@@ -3454,8 +3454,10 @@
       lostAsk = requestAnimationFrame(function () {
         lostAsk = 0;
         placeHowTag();
+        // A privacy note stands beside the cards and is none of them (privacy-note.js): in sight, it is what they look at.
+        var note = !!window.BeeZillaPrivacyNote && window.BeeZillaPrivacyNote.draw(api);
         var n = state.cards.length;
-        var out = n > 0 && !anyInView();
+        var out = n > 0 && !anyInView() && !note;
         lost.hidden = !out;
         if (!out) return;
         lost.textContent = n === 1 ? "Your card is out of sight. Show it" : "Your " + n + " cards are out of sight. Show them";
@@ -3522,11 +3524,11 @@
     function cardBoxes(skipId) {
       return state.cards.filter(function (c) { return c.id !== skipId; }).map(function (c) { var s = sizeOfCard(c); return { x: c.x, y: c.y, w: s.w, h: s.h }; });
     }
-    // The person went to look at "How it works": nothing BeeZilla draws meanwhile pulls the view
-    // back, or the Chat card over to it.
+    // The person went to look at "How it works", or at a privacy note: nothing BeeZilla draws
+    // meanwhile pulls the view back, or the Chat card over to it.
     function watchingHow() {
-      var c = cardById(TRACE_ID);
-      return !!c && cardInSight(c) && !cardInSight(cardById(CHAT_ID));
+      var c = cardById(TRACE_ID), note = window.BeeZillaPrivacyNote;
+      return (!!c && cardInSight(c) && !cardInSight(cardById(CHAT_ID))) || (!!note && note.reading());
     }
     // The button where the yellow line leaves what is seen.
     var howPath = null;          // the line itself, as last drawn
@@ -11726,6 +11728,32 @@
       say: say,
       clear: function () { snapshot(); state.cards = []; state.links = []; rebuild(); persist(); },
       isOpen: function () { return !!root.isConnected; },
+      /** For what is drawn beside the cards and is never one of them, so it is in nothing the board
+       *  saves, shares or tells an AI (privacy-note.js): where things are, and a look at one place. */
+      beside: {
+        world: world, canvas: canvas, tools: body,
+        redraw: checkLost,
+        where: function () {
+          var c = cardById(CHAT_ID), box = c && boundingBox(), room = box && chatRoom(), seen = box && seenCanvas(), s = box && sizeOfCard(c), a = box && openArea();
+          return box ? {
+            box: box, view: { x: view.x, y: view.y, z: view.z }, chat: { x: c.x, y: c.y, w: s.w, h: s.h }, cards: cardBoxes(), tall: a.h - 8,
+            seen: { l: room.l - room.pad - (HOW_SIDE === "right" ? 0 : LINE_ROOM), t: Math.max(seen.top, room.t - room.pad), r: canvas.clientWidth, b: seen.bottom },
+          } : null;
+        },
+        /** Only on the person's own press: that place in the middle, or null for the bounding box. */
+        show: function (b) {
+          world.classList.add("wb-glide");
+          setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
+          if (!b) { goToBoundingBox(); return; }
+          stopGlide();
+          var a = openArea();
+          view.z = clamp(Math.min((a.w - 8) / b.w, (a.h - 8) / b.h), ZMIN, 1);
+          view.x = a.x + (a.w - b.w * view.z) / 2 - b.x * view.z;
+          view.y = a.y + (a.h - b.h * view.z) / 2 - b.y * view.z;
+          applyView();
+          persist();
+        },
+      },
       count: function () { return state.cards.length; },
       destroy: function () {
         closeNodes();

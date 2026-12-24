@@ -80,7 +80,7 @@ export function setupSteps(facts: SetupFacts): SetupStep[] {
       id: "control", short: "Control", title: "You're in control",
       lead: "It's your work and your life. When you ask for something, BeeZilla gets on with it, also when the subject is private.",
       points: [
-        { name: "Notes, not roadblocks", text: "Where we can see a risk to your privacy, a quiet note will sit beside your work on the board. It won't stop you, and it won't catch everything.", building: true },
+        { name: "Notes, not roadblocks", text: "Where we see a privacy risk, we leave a note beside your work on the board. It won't stop you, and it won't catch everything." },
         { name: "Your yes first", text: "Sharing a board, or switching to Open, waits for your yes." },
         { name: "The one limit", text: "BeeZilla isn't there to help anyone hurt somebody else." },
       ],

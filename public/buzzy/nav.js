@@ -2250,6 +2250,13 @@
       '<div class="bzs-row"><span class="bzs-muted">Your own AI account for BeeZilla\u2019s answers</span>',
       '<button type="button" class="bzs-btn" data-bzs="aikey">Your AI key</button></div>',
       "</div>",
+      // The notes BeeZilla leaves where it sees a privacy risk, to read again (privacy-note.js).
+      '<div class="bzs-sec" data-bzs="notes">',
+      '<div class="bzs-h" role="heading" aria-level="3">Privacy considerations</div>',
+      '<div class="bzs-row"><span class="bzs-muted">Where we see a privacy risk, we leave a note</span>',
+      '<button type="button" class="bzs-btn" id="bzNotesBtn" aria-expanded="false" aria-controls="bzNotes">Show</button></div>',
+      '<div id="bzNotes" aria-live="polite" hidden></div>',
+      "</div>",
       '<div class="bzs-sec" data-bzs="plan">',
       '<div class="bzs-h" role="heading" aria-level="3">Plan &amp; usage</div>',
       '<div class="bzs-row"><span class="bzs-plan"></span><span class="bzs-renew"></span></div>',
@@ -2378,6 +2385,7 @@
       sec("out").hidden = on;
       sec("cloud").hidden = !on;
       sec("account").hidden = !on;
+      sec("notes").hidden = !on;
       sec("plan").hidden = !on;
       sec("honey").hidden = !on;
       // A signed-out visitor has no jobs, so an "Open" into an empty Planner is a
@@ -2503,13 +2511,14 @@
       });
     }
 
-    // The mode (privacy.js) and its place here (mode-setting.js), once per document, on every page
-    // that has the gear. Talk loads privacy.js by itself, early; it runs only once either way.
+    // The mode (privacy.js) and its place here (mode-setting.js), then the privacy notes
+    // (key-check.js, privacy-note.js), once per document, on every page that has the gear. Talk loads privacy.js by itself, early; it runs only once either way.
     var modeAsked = false;
     function loadMode() {
       if (modeAsked) return;
       modeAsked = true;
-      (window.BeeZillaMode ? [] : ["/buzzy/privacy.js"]).concat("/buzzy/mode-setting.js").forEach(function (src) {
+      (window.BeeZillaMode ? [] : ["/buzzy/privacy.js"]).concat("/buzzy/mode-setting.js")
+        .concat("/buzzy/key-check.js", "/buzzy/privacy-note.js").forEach(function (src) {
         var s = document.createElement("script");
         s.async = false; // in this order
         s.src = src;

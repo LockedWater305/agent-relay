@@ -158,6 +158,9 @@ talk area." Reference zMWSgG0.
    No walls of text on any page (owner, 2026-12-02: "You can't just have large text walls
    in anything like that. It's just not okay."): a section with nothing in it is not shown,
    and what a thing is for goes in its tooltip, not a paragraph above it.
+   Where BeeZilla sees a privacy risk in how it is set up, it leaves a note: a card outside the bounding
+   box on a red line that carries the word "Privacy", once per kind, and again in Settings. It covers and
+   moves nothing ([decision](decisions/a-privacy-note-beside-the-work.md)).
 6. Tooltips are large and sit beside the thing, never under the pointer.
 7. The QR code and Copy page link SHARE the page, so both ask first (owner, 2026-11-21:
    "you have to know that you're going to open this up… a little pop-up to say yes and

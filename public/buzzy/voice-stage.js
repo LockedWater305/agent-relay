@@ -437,6 +437,7 @@
       board.flow({ kind: "output", id: id, title: o.title || "Result", url: o.url, contentType: o.contentType || "", state: "done", parent: "agent" });
     });
     paintFace();
+    try { window.dispatchEvent(new CustomEvent("bz:answered")); } catch (_) { /* old browsers */ }   // privacy-note.js
   };
   // The person's edits on the board, sent with their next message (talk.html).
   window.bzBoardInstructions = function () {
@@ -694,6 +695,7 @@
       '<label class="ob-field"><span>Provider</span><select name="provider"></select></label>' +
       '<label class="ob-field ob-custom" hidden><span>Address (https://…)</span><input name="baseUrl" type="url" placeholder="https://api.example.com/v1" autocomplete="off" /></label>' +
       '<label class="ob-field"><span>API key</span><input name="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key" /></label>' +
+      '<p class="ob-dialog-note ob-key-google" aria-live="polite" hidden></p>' +
       '<label class="ob-field"><span>Model (optional)</span><input name="model" type="text" autocomplete="off" spellcheck="false" placeholder="The model name your provider uses" /></label>' +
       '<p class="ob-dialog-note">Talking out loud still uses BeeZilla\'s own voice service; in Lockdown it uses your OpenRouter key, or is off with any other. Pictures, music and 3D use BeeZilla\'s makers.</p>' +
       '<p class="ob-key-msg" role="status" aria-live="polite"></p>' +
@@ -719,7 +721,17 @@
     d.querySelector(".ob-x").addEventListener("click", close);
     // Only its X or Esc closes it: a click on the page around it does nothing, so a key
     // half-pasted is never lost by accident (owner, 2026-11-21: "no click-outside-to-close").
-    sel.addEventListener("change", function () { custom.hidden = sel.value !== "custom"; });
+    // What Google's terms say, as soon as the address or the key's shape is Google's: before it is saved.
+    var google = form.querySelector(".ob-key-google");
+    function look() {
+      custom.hidden = sel.value !== "custom";
+      var K = window.BeeZillaKeyCheck;
+      var line = K ? K.googleLine(custom.hidden ? "" : form.querySelector("[name=baseUrl]").value, form.querySelector("[name=apiKey]").value) : "";
+      if (google.textContent !== line) google.textContent = line;
+      google.hidden = !line;
+    }
+    sel.addEventListener("change", look);
+    form.addEventListener("input", look);
     var seen = false;
     function paintNow(k) {
       // After the first look it was saved or removed here: Lockdown's voice may change with it (privacy.js).
@@ -729,13 +741,13 @@
         now.textContent = "In use: your key ending " + k.hint + (k.model ? " · model " + k.model : "") + ".";
         forget.hidden = false;
         if (k.provider) sel.value = k.provider;
-        custom.hidden = sel.value !== "custom";
         if (k.provider === "custom" && k.baseUrl) form.querySelector("[name=baseUrl]").value = k.baseUrl;
         if (k.model) form.querySelector("[name=model]").value = k.model;
       } else {
         now.textContent = "Not set: BeeZilla's own AI answers you.";
         forget.hidden = true;
       }
+      look();
     }
     fetch("/api/buzzy/ai-key", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) {
       var ps = (j && j.providers) || [];

@@ -23,6 +23,7 @@ const WRITES: [file: string, method: string, path: string][] = [
   ["boardShare", "POST", "/api/buzzy/board-shares"],
   ["boardShare", "DELETE", "/api/buzzy/board-shares/bs_1"],
   ["setup", "PUT", "/api/buzzy/setup"],
+  ["privacyNotes", "POST", "/api/buzzy/privacy-notes"],
   ["conversations", "DELETE", "/api/buzzy/conversations/s_1"],
   ["hiveTrading", "POST", "/api/buzzy/hive/needs"],
   ["approvals", "PUT", "/api/buzzy/approvals/hive_seek"],
