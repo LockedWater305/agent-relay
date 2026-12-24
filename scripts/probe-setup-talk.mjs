@@ -30,7 +30,7 @@ if (!existsSync(join(from, "setup.html"))) {
 const SHOTS = process.env.SHOTS || "";
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const origin = "http://127.0.0.1";
-const TYPES = { css: "text/css", js: "text/javascript", svg: "image/svg+xml", png: "image/png", webp: "image/webp", woff2: "font/woff2" };
+const TYPES = { css: "text/css", js: "text/javascript", svg: "image/svg+xml", png: "image/png", gif: "image/gif", webp: "image/webp", woff2: "font/woff2" };
 
 // The page as pages.nitro.ts serves it: nav.js before the last </body>.
 const raw = file("setup.html").toString("utf8");

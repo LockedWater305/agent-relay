@@ -24,7 +24,7 @@ const file = (name) => readFileSync(new URL("../public/buzzy/" + name, import.me
 const SHOTS = process.env.SHOTS || "";
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const origin = "http://127.0.0.1";
-const TYPES = { css: "text/css", js: "text/javascript", mjs: "text/javascript", svg: "image/svg+xml", png: "image/png", webp: "image/webp", jpg: "image/jpeg", woff2: "font/woff2" };
+const TYPES = { css: "text/css", js: "text/javascript", mjs: "text/javascript", svg: "image/svg+xml", png: "image/png", webp: "image/webp", jpg: "image/jpeg", gif: "image/gif", woff2: "font/woff2" };
 // nav.js goes before the last </body>, as pages.nitro.ts puts it.
 const served = (name) => {
   const html = file(name).toString("utf8"), at = html.lastIndexOf("</body>");
