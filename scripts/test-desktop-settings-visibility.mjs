@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 const html = readFileSync(new URL("../public/buzzy/settings.html", import.meta.url), "utf8");
+const updateLine = readFileSync(new URL("../public/buzzy/update-line.js", import.meta.url), "utf8");
 const url = "http://127.0.0.1/buzzy/settings.html";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });
 
@@ -55,6 +56,8 @@ try {
     const req = route.request();
     if (req.url() === url && req.isNavigationRequest() && req.method() === "GET")
       return route.fulfill({ contentType: "text/html; charset=utf-8", body: html });
+    if (req.url() === "http://127.0.0.1/buzzy/update-line.js")
+      return route.fulfill({ contentType: "text/javascript; charset=utf-8", body: updateLine });
     errors.push("unexpected request: " + req.method());
     return route.abort();
   });

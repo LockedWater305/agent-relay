@@ -287,6 +287,8 @@
   <script>
     (function () {
       var DATA = window.BZ_OPTIONS || [];
+      // The installer's page is for people without the BeeZilla app; this is it (nav.js too).
+      if (window.beezilla) DATA = DATA.filter(function (o) { return o.href !== "/buzzy/download"; });
       var main = document.querySelector("main");
       var q = document.getElementById("aoQ");
       var clear = document.getElementById("aoClear");

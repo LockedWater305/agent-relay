@@ -259,7 +259,8 @@ ok("the Talk page sends the view with each turn, frozen as speech starts", () =>
   truthy(sendAt > 0 && takeAt > sendAt && takeAt < talk.indexOf("ensureChatSession()", sendAt) && takeAt < talk.indexOf("__bzTurnStart", sendAt),
     "taken first as the turn is sent, before sending changes the board");
   truthy(/boardView: boardView,/.test(talk), "and sent with the turn");
-  truthy(/if \(rms > 0\.02\) \{ if \(!speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recorder lane marks the first loud frame");
+  truthy(/if \(rms > REC_SPEECH_RMS\) \{ if \(!speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recorder lane marks the first loud frame");
+  truthy(/var REC_SPEECH_RMS = window\.beezilla \? 0\.008 : 0\.02;/.test(talk), "at the website's level on the website, and a lower one in the app");
   truthy(/if \(rms > 0\.02\) \{ if \(!capState\.speechSeen\) bzSpeechHeard\(\);/.test(talk), "the recogniser lane's clip too");
   truthy(/voice\.firstInterimAt = performance\.now\(\);\s*bzSpeechHeard\(\);/.test(talk), "and the recogniser's first words");
   // BZ024 keeps late words with their original draft. Exercise the actual

@@ -5076,6 +5076,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     // Everything here is getUserMedia + WebAudio, which every browser has.
     var REC_RATE = 16000;
     var recState = null;
+    // How loud counts as speech in this lane. The app has no other lane, and at the website's level
+    // an ordinary voice into a laptop's own microphones was dropped as silence.
+    var REC_SPEECH_RMS = window.beezilla ? 0.008 : 0.02;
 
     // ── Live words in the recorder lane ───────────────────────────────────
     // Owner, 2026-11-19: "when I voice to text, the text is literally showing up as
@@ -5120,6 +5123,9 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
     }
 
     function srBuiltIn() {
+      // The BeeZilla app's window has the recogniser but not the service behind it: starting it
+      // fails without a word. The app always records.
+      if (window.beezilla && !window.beezilla.server) return false;
       return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
     }
     // The browser's recogniser sends the sound to the browser's maker. So it is used only once the
@@ -6011,7 +6017,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
             var sum = 0;
             for (var i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
             var rms = Math.sqrt(sum / copy.length);
-            if (rms > 0.02) { if (!speechSeen) bzSpeechHeard(); speechSeen = true; quietSince = 0; }
+            if (rms > REC_SPEECH_RMS) { if (!speechSeen) bzSpeechHeard(); speechSeen = true; quietSince = 0; }
             else if (speechSeen && !quietSince) { quietSince = Date.now(); }
             if (recState) recState.speechSeen = speechSeen;
             // Live words: the clip so far, shown while the person is still talking.
@@ -8795,6 +8801,21 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
       if (a && a !== input && (a.isContentEditable || /^(TEXTAREA|INPUT|SELECT)$/.test(a.tagName))) return;
       try { input.focus(); } catch (_) {}
     }
+    // The BeeZilla app only: renew the sign-in its AI runs on. Quietly while the account's own session
+    // is alive; when that has ended too, the app's sign-in window, the one step a person must take.
+    // On your own server that would be a tab opened without a click, so there it is left to Settings.
+    async function renewAppSignIn() {
+      var app = window.beezilla;
+      if (!app || !app.account) return false;
+      try {
+        var r = await app.account.refresh();
+        if (r && r.ok && r.data && r.data.ok) return true;
+        if (app.server || !(r && r.ok && r.data && r.data.needsSignIn)) return false;
+        r = await app.account.signin();
+        return !!(r && r.ok && r.data && r.data.ok);
+      } catch (_) { return false; }
+    }
+
     // `spoken` is a turn of Live voice ({ text, heard }): its words never pass through the
     // box, so whatever is being typed there stays, and stays typeable.
     async function sendChatMessage(spoken) {
@@ -9045,28 +9066,36 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
         // "Done — …" must not bleed into it.
         voice.progress = "";
 
-        let data;
-        if (useVoiceLane) {
-          data = await streamVoiceTurn(sendBody, metrics, sendStarted, myTurn, turnIsCurrent, lateSteps);
-        } else if (typeof ReadableStream !== "undefined") {
-          data = await streamTextTurn(sendBody, metrics, sendStarted, turnIsCurrent, lateSteps);
-          metrics.turnMs = Math.round(performance.now() - sendStarted);
-        } else {
-          let resp;
-          try {
-            resp = await postOnce();
-          } catch (firstErr) {
-            resp = await postOnce(); // bounded: exactly one retry, same attemptId
+        const sendTurn = async function () {
+          let data;
+          if (useVoiceLane) {
+            data = await streamVoiceTurn(sendBody, metrics, sendStarted, myTurn, turnIsCurrent, lateSteps);
+          } else if (typeof ReadableStream !== "undefined") {
+            data = await streamTextTurn(sendBody, metrics, sendStarted, turnIsCurrent, lateSteps);
+            metrics.turnMs = Math.round(performance.now() - sendStarted);
+          } else {
+            let resp;
+            try {
+              resp = await postOnce();
+            } catch (firstErr) {
+              resp = await postOnce(); // bounded: exactly one retry, same attemptId
+            }
+            data = await resp.json();
+            if (!resp.ok) {
+              var responseError = new Error((data && data.error) || "The turn failed.");
+              responseError.status = resp.status;
+              responseError.code = data && data.code;
+              throw responseError;
+            }
+            metrics.turnMs = Math.round(performance.now() - sendStarted);
           }
-          data = await resp.json();
-          if (!resp.ok) {
-            var responseError = new Error((data && data.error) || "The turn failed.");
-            responseError.status = resp.status;
-            responseError.code = data && data.code;
-            throw responseError;
-          }
-          metrics.turnMs = Math.round(performance.now() - sendStarted);
-        }
+          return data;
+        };
+        let data = await sendTurn();
+        // Only the app answers this (nothing was sent): its sign-in lasts minutes. Renewed, the same
+        // turn goes once more, in the same words and with the same id.
+        if (data && data.ok === false && data.code === "managed_expired" && window.beezilla && turnIsCurrent() &&
+            (await renewAppSignIn()) && turnIsCurrent()) data = await sendTurn();
 
         // They moved on while this turn was answering: it belongs to the conversation it
         // was asked in (stored there by the server, in History). A 3D model it started
@@ -9103,15 +9132,23 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           paintContext(data.context);
           document.getElementById("chatError").classList.remove("hidden");
           document.getElementById("chatError").textContent = data.error || "Something went wrong.";
+          const appHasNoAi = !!window.beezilla && (data.code === "managed_expired" || data.code === "no_ai");
+          if (appHasNoAi) {
+            // The app with no AI behind it: what puts that right is its own Settings window.
+            var appSettings = document.createElement("a");
+            appSettings.href = "/buzzy/settings.html"; appSettings.target = "_blank"; appSettings.rel = "noopener";
+            appSettings.textContent = "Open Settings";
+            document.getElementById("chatError").append(" ", appSettings);
+          }
           chatState.messages.push({
             role: "assistant",
             // H-10 follow-up (room 16051 §2, ruled in 16054 §4): the tool_limit
             // sentence is written for the person ("I reached the tool limit
             // before finishing…"), so it is the one failure that earns the
-            // bubble. Every other ok:false keeps the generic sentence — internal
+            // bubble (and, in the app, that no AI is behind it yet). Every other ok:false keeps the generic sentence — internal
             // error text belongs on the chatError line, never in the conversation.
             content:
-              data.code === "tool_limit" && data.error
+              (data.code === "tool_limit" || appHasNoAi) && data.error
                 ? data.error
                 : "Sorry about that — I couldn't process your message. Please try again.",
           });

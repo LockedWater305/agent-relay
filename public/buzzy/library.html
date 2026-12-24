@@ -337,6 +337,16 @@
     .fw-actions button { font-size: 0.8rem; padding: 0.4rem 0.75rem; }
     .fw-dl, .fw-doc-actions a { font-size: 0.82rem; color: var(--bz-yellow, var(--bz-accent)); text-decoration: none; padding: 0.4rem 0.3rem; }
     .fw-dl:hover, .fw-doc-actions a:hover { text-decoration: underline; }
+    /* library-csv.js, in the BeeZilla app */
+    .csv-dialog { background: #141414; color: #fff; width: min(94vw, 68rem); max-height: 90vh; border: 1px solid #888; padding: 1rem; overflow-wrap: anywhere; }
+    .csv-dialog::backdrop { background: rgba(0,0,0,.7); }
+    .csv-dialog h2 { margin: .6rem 0; font-size: 1.15rem; }
+    .csv-scroll { overflow: auto; max-height: 55vh; margin: .35rem; }
+    .csv-dialog table { width: 100%; border-collapse: separate; border-spacing: 0; }
+    .csv-dialog caption { text-align: start; padding-bottom: .55rem; }
+    .csv-dialog :is(td, th) { text-align: start; vertical-align: top; border: 1px solid #555; padding: .45rem; min-width: 7rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .csv-dialog th { color: var(--bz-yellow); background: #242424; }
+    .csv-dialog :focus-visible { outline: 3px solid var(--bz-yellow); outline-offset: 2px; }
     .fw-doc-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
     .fw-more { margin-top: 0.9rem; }
     /* ── Library search (L-03): one pill input above the finished-work grid.
@@ -701,6 +711,7 @@
 
   <script src="/buzzy/companies.js"></script>
   <script src="/buzzy/sow-pdf.js"></script>
+  <script src="/buzzy/library-csv.js"></script>
   <script>
     const QUESTIONS = [
       { id: "what_happened", prompt: "What happened out there — which parts of the fence got damaged?", def: "Storm damage, full fence line affected." },
@@ -1776,6 +1787,7 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           title: jobTitle || fwReadable(name),
           fileName: name,
           sheet: fwIsSheet(a.content_type, name),
+          bytes: Number(a.bytes) || 0,
           url: "/api/buzzy/assets/" + encodeURIComponent(String(a.id)),
           status: "",
           when: fwWhen(a.created_at),
@@ -1880,6 +1892,8 @@ This is paperwork you can hand to contractors. BeeZilla is not hiring anyone or 
           ? "<div class=\"fw-more\"><button type=\"button\" class=\"secondary\" id=\"fwToggle\">" +
               (fwShowAll ? "Show fewer" : "Show all " + matched.length) + "</button></div>"
           : ""));
+      // The BeeZilla app only (library-csv.js): look into a CSV without opening another program.
+      if (globalThis.BZLibraryCsv) globalThis.BZLibraryCsv(host, shown);
       const byKey = {};
       matched.forEach((i) => { byKey[i.key] = i; });
       host.querySelectorAll(".fw-keep").forEach((b) => {

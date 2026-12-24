@@ -23,7 +23,10 @@ test("the desktop entry keeps local inference actions without pulling in site ch
   for (const id of ["connect-account", "save-inference", "clear-inference"]) {
     assert.match(panel, new RegExp('<button\\b[^>]*\\bid="' + id + '"'));
   }
-  assert.doesNotMatch(settings, /<(?:link|script)\b[^>]*(?:href|src)=/i);
+  // One file of its own, served by the app itself: the sentence about versions, which has no
+  // dependencies (scripts/test-desktop-update-line.ts). Never the website's navigation or styles.
+  assert.deepEqual(settings.match(/<(?:link|script)\b[^>]*(?:href|src)=[^>]*>/gi), ['<script src="/buzzy/update-line.js">']);
+  assert.doesNotMatch(read("public/buzzy/update-line.js"), /\b(?:fetch|import|XMLHttpRequest|document|localStorage)\s*[.(]/);
 });
 
 test("labelled buttons match hosted geometry, spacing and default accent", () => {

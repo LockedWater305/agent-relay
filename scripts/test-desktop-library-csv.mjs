@@ -1,25 +1,26 @@
 // node --test scripts/test-desktop-library-csv.mjs
-// No Electron, credentials or real files. Use the Library's real shelf renderer
-// and synthetic listed assets, response streams and keyboard focus.
+// No Electron, credentials or real files: library-csv.js on a list of cards like the Library's,
+// with synthetic response streams and keyboard focus.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
 const read = path => readFileSync(new URL("../public/buzzy/" + path, import.meta.url), "utf8");
-const html = read("index.html");
+const html = read("library.html");
 const viewer = read("library-csv.js");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const name = "report.CSV";
 const fixture = '\uFEFF\r\nName,,Comment\r\n"Kent, A",3,"He said ""hi""\r\nagain"\r\nQ4,=2+2,<b>plain text</b>\r\nLast,';
-const asset = (text = fixture, extra = {}) => ({id:42, filename:name, bytes:Buffer.byteLength(text), ...extra});
+// The shape fwBuild() in library.html gives a file.
+const asset = (text = fixture, extra = {}) => ({url:"/api/buzzy/assets/42", fileName:name, bytes:Buffer.byteLength(text), ...extra});
 function all(node, tag) {
   return (node.tag === tag ? [node] : []).concat(node.children.flatMap(c => all(c,tag)));
 }
 
 async function library({
   items = [asset()], body = () => new Response(fixture),
-  hostname = "127.0.0.1", desktop = true, pathname = "/buzzy/library",
+  desktop = true,
 } = {}) {
   const document = { createElement: element };
   function element(tag) {
@@ -31,10 +32,9 @@ async function library({
       appendChild(child) { this.append(child); },
       contains(child) { return child === this || this.children.some(c => c.contains(child)); },
       remove() { this.parent.children = this.parent.children.filter(n => n !== this); this.parent = null; },
-      replaceWith(next) {
+      before(next) {
         next.parent = this.parent;
-        this.parent.children[this.parent.children.indexOf(this)] = next;
-        this.parent = null;
+        this.parent.children.splice(this.parent.children.indexOf(this), 0, next);
       },
       setAttribute(key,value) { this[key] = value; },
       getAttribute(key) { return this[key]; },
@@ -43,35 +43,24 @@ async function library({
       showModal() { this.open = true; },
       close() { this.open = false; events.close(); },
       focus() { document.activeElement = this; },
-      set innerHTML(markup) {
-        this.children = [];
-        this.markup = markup;
-        for (const [,href] of markup.matchAll(/<a class='docfolder'[^>]* href='([^']+)'/g)) {
-          const a = element("a");
-          a.href = href;
-          this.append(a);
-        }
-      },
       querySelector: () => null,
-      querySelectorAll(selector) { return selector === "a.docfolder" ? all(this,"a") : []; },
+      querySelectorAll(selector) { return selector === "a.fw-dl" ? all(this,"a") : []; },
     };
   }
   const app = element("main");
   const calls = [];
   const fetch = async (url, opts) => {
     calls.push({url,opts});
-    if (url === "/api/buzzy/assets") return {ok:true,json:async () => ({items})};
     return body(url,opts);
   };
-  const context = {
-    window:{location:{hostname,pathname},beezilla: desktop ? {} : null},
-    document, fetch, TextDecoder, AbortController,
-  };
-  if (html.includes('src="/buzzy/library-csv.js"')) runInNewContext(viewer,context);
-  const snippet = (start, end) => html.slice(html.indexOf(start), html.indexOf(end,html.indexOf(start)));
-  runInNewContext(snippet("function escHtml(s)", "function goDocs()") +
-    snippet("function renderServerFiles(app)", "function goPick()"), context);
-  context.renderServerFiles(app);
+  const window = { beezilla: desktop ? {} : undefined };
+  runInNewContext(viewer, { window, document, fetch, TextDecoder, AbortController });
+  for (const file of items) {
+    const a = element("a");
+    a.href = file.url;
+    app.append(a);
+  }
+  if (window.BZLibraryCsv) window.BZLibraryCsv(app, items);
   await tick();
   return {
     app, calls, document, buttons:all(app,"button"),
@@ -79,28 +68,30 @@ async function library({
   };
 }
 
-test("Library shows preview only next to eligible existing local links; no automatic file read", async () => {
+test("the Library hands its cards over, and only a CSV of theirs gets a Preview; no file is read by itself", async () => {
+  assert.match(html, /<script src="\/buzzy\/library-csv\.js"><\/script>/);
+  assert.match(html, /if \(globalThis\.BZLibraryCsv\) globalThis\.BZLibraryCsv\(host, shown\);/);
+  assert.match(html, /class=\\"fw-dl\\" href=/);
+  assert.match(html, /bytes: Number\(a\.bytes\)/);
   const items = [
-    asset(), asset("x",{id:"5",filename:"image.jpg"}), asset("x",{id:"6",filename:"workbook.xlsx"}),
-    asset("x",{id:7,url:"https://example.invalid/data.csv"}), asset("x",{id:"42/other"}),
+    asset(), asset("x",{url:"/api/buzzy/assets/5",fileName:"image.jpg"}), asset("x",{url:"/api/buzzy/assets/6",fileName:"workbook.xlsx"}),
+    asset("x",{url:"https://example.invalid/data.csv"}), asset("x",{url:"/api/buzzy/assets/42/other"}),
   ];
   const ui = await library({items});
   assert.equal(all(ui.app,"a").length, items.length);
   assert.equal(ui.buttons.length,1);
   assert.equal(ui.buttons[0].type,"button");
-  assert.equal(ui.buttons[0]["aria-label"],"Preview CSV: report.CSV");
-  assert.deepEqual(ui.calls.map(c => c.url), ["/api/buzzy/assets"]);
-  for (const opts of [{desktop:false},{hostname:"beezilla.net"},{pathname:"/buzzy/talk"}]) {
-    assert.equal((await library(opts)).buttons.length,0);
-  }
+  assert.equal(ui.buttons[0]["aria-label"],"Preview report.CSV");
+  assert.deepEqual(ui.calls, []);
+  assert.equal((await library({desktop:false})).buttons.length,0,"the website's Library is as it was");
 });
 
 test("the selected ID, not its filename, is fetched; modal has plain cells, headers, keyboard scrolling and focus return", async () => {
-  const ui = await library({items:[asset("x",{id:18}),asset()]});
+  const ui = await library({items:[asset("x",{url:"/api/buzzy/assets/18"}),asset()]});
   const opener = ui.buttons[1];
   await opener.click();
-  assert.equal(ui.calls.length,2);
-  const {url,opts} = ui.calls[1];
+  assert.equal(ui.calls.length,1);
+  const {url,opts} = ui.calls[0];
   assert.equal(url,"/api/buzzy/assets/42");
   assert.equal(opts.method ?? "GET","GET");
   assert.equal(opts.mode,"same-origin");
@@ -138,7 +129,7 @@ test("named errors for missing files, expired sessions and stale replies never d
 test("a file over 2 MiB is never requested, and an unexpected body length is rejected", async () => {
   const ui = await library({items:[asset("",{bytes:2097153})]});
   await ui.buttons[0].click();
-  assert.equal(ui.calls.length,1);
+  assert.equal(ui.calls.length,0);
   assert.match(ui.status(),/2 MiB/);
   const changed = await library({items:[asset("x")]});
   await changed.buttons[0].click();
@@ -176,11 +167,11 @@ test("closing during a read cancels it; detached buttons cannot initiate later r
   const opener = ui.buttons[0];
   const pending = opener.click();
   all(ui.app,"dialog")[0].close();
-  assert.ok(ui.calls[1].opts.signal.aborted);
+  assert.ok(ui.calls[0].opts.signal.aborted);
   finish(new Response(fixture));
   await pending;
   assert.equal(all(ui.app,"table").length,0);
   opener.remove();
   await opener.click();
-  assert.equal(ui.calls.length,2);
+  assert.equal(ui.calls.length,1);
 });

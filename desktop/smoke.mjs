@@ -210,7 +210,7 @@ try {
   const linksBlock = linksAt === -1 ? "" : navSrc.slice(linksAt, navSrc.indexOf("];", linksAt));
   const NAV_ORDER = [...linksBlock.matchAll(/\{ id: "([^"]+)", href: "[^"]*", label: "([^"]+)"/g)].map(
     (m) => [m[1], m[2]],
-  );
+  ).filter(([id]) => id !== "download"); // the installer's page is for people without the app
   if (NAV_ORDER.length < 5) fail(`nav.js LINKS did not parse (${NAV_ORDER.length} entries)`);
   const row = talk.body.slice(talk.body.indexOf('<nav id="bzNav"'));
   const rowEnd = row.indexOf("</nav>");

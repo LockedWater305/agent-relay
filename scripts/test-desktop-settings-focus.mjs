@@ -15,7 +15,7 @@ function openSettings() {
     children = new Set();
     selectors = new Map();
     attributes = {};
-    classList = { toggle() {} };
+    classList = { add() {}, remove() {}, toggle() {}, contains: () => false };
     style = {};
     setAttribute(key, value) { this.attributes[key] = value; }
     removeAttribute(key) { delete this.attributes[key]; }

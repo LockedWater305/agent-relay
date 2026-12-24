@@ -243,6 +243,21 @@
     { id: "publish", href: "/buzzy/upload", label: "Publish", more: true, places: true },
   ];
 
+  // The BeeZilla app: its window (or its own server) puts a bridge on the page (desktop/preload.cjs,
+  // linux/gateway/bridge.js). It has one owner, always signed in, so what "Log out" and "Sign in"
+  // mean there is the BeeZilla account it is connected to. The website has no bridge.
+  var inApp = window.beezilla && window.beezilla.account ? window.beezilla : null;
+  // Nobody needs the installer inside the app (pages.nitro.ts leaves it out of the served row too).
+  if (inApp) LINKS = LINKS.filter(function (l) { return l.id !== "download"; });
+  // The app's own owner until an account is connected (LOCAL_OWNER_EMAIL, src/lib/local-owner.ts).
+  function appConnected(email) { return !/@beezilla\.local$/i.test(String(email || "")); }
+  function appSignIn() {
+    // The app says itself what went wrong; only a finished sign-in has anything to show here.
+    Promise.resolve(inApp.account.signin()).then(function (r) {
+      if (r && r.ok && r.data && r.data.ok) window.location.href = "/buzzy/talk";
+    }).catch(function () { /* the window was closed */ });
+  }
+
   function section(pathname) {
     var p = (pathname || location.pathname).replace(/\.html$/, "").replace(/\/+$/, "");
     if (/^\/buzzy(\/talk)?$/.test(p)) return "talk";
@@ -991,12 +1006,17 @@
   /** Log out. The header's account menu and the settings panel both end here. */
   function signOut(e) {
     if (e) e.preventDefault();
-    fetch("/api/auth/sign-out", {
+    // The app has no session of its own to end: the account it is connected to is what it lets go.
+    var app = window.beezilla && window.beezilla.account;
+    (app ? Promise.resolve(app.signout()).then(function (r) {
+      if (!r || !r.ok) throw new Error("Sign out failed");
+    }) : fetch("/api/auth/sign-out", {
       method: "POST", credentials: "same-origin",
       headers: { "content-type": "application/json" }, body: "{}",
     }).then(function (response) {
       // 401: the session had already ended, which is what signing out asks for.
       if (!response.ok && response.status !== 401) throw new Error("Sign out failed");
+    })).then(function () {
       writeIdentityCache(null);
       try {
         window.localStorage.removeItem("bz_plan");
@@ -1050,7 +1070,8 @@
       var n = document.createElement("div"); n.className = "am-name"; n.textContent = user.name;
       m.appendChild(n);
       if (user.email) {
-        var em = document.createElement("div"); em.className = "am-email"; em.textContent = user.email;
+        var em = document.createElement("div"); em.className = "am-email";
+        em.textContent = inApp && !appConnected(user.email) ? "Not connected to a BeeZilla account" : user.email;
         m.appendChild(em);
       }
       // Plan + remaining quota lives HERE, not under the composer (owner, Nov 2026).
@@ -1095,9 +1116,22 @@
         }
         showTeamAccount();
       }
+      if (inApp) {
+        // A window of its own (desktop/main.mjs), so whatever is on this page stays.
+        var own = document.createElement("a");
+        own.className = "am-link"; own.href = "/buzzy/settings.html"; own.target = "_blank"; own.rel = "noopener";
+        own.textContent = "App settings \u2014 keys, microphone, updates";
+        m.appendChild(own);
+      }
       var out = document.createElement("button");
-      out.type = "button"; out.className = "am-signout"; out.textContent = "Log out";
-      out.addEventListener("click", signOut);
+      out.type = "button"; out.className = "am-signout";
+      if (inApp && !appConnected(user.email)) {
+        out.textContent = "Connect your BeeZilla account";
+        out.addEventListener("click", appSignIn);
+      } else {
+        out.textContent = "Log out";
+        out.addEventListener("click", signOut);
+      }
       m.appendChild(out);
     }
 
@@ -2250,6 +2284,11 @@
       '<div class="bzs-row"><span class="bzs-muted">Your own AI account for BeeZilla\u2019s answers</span>',
       '<button type="button" class="bzs-btn" data-bzs="aikey">Your AI key</button></div>',
       "</div>",
+      // What only the app has: its own Settings window (public/buzzy/settings.html).
+      inApp ? '<div class="bzs-sec" data-bzs="app">' +
+        '<div class="bzs-h" role="heading" aria-level="3">This app</div>' +
+        '<div class="bzs-row"><span class="bzs-muted">Its AI and keys, the microphone, and updates</span><a class="bzs-link" href="/buzzy/settings.html" target="_blank" rel="noopener">Open</a></div>' +
+        "</div>" : "",
       // The notes BeeZilla leaves where it sees a privacy risk, to read again (privacy-note.js).
       '<div class="bzs-sec" data-bzs="notes">',
       '<div class="bzs-h" role="heading" aria-level="3">Privacy considerations</div>',
@@ -2347,7 +2386,8 @@
       else open();
     });
     q(".bzs-close").addEventListener("click", function () { close(true); });
-    sec("signout").addEventListener("click", signOut);
+    var connected = true; // the website's account; in the app, whether one is connected
+    sec("signout").addEventListener("click", function (e) { if (connected) signOut(e); else appSignIn(); });
     // The key dialog belongs to the website's header (voice-stage.js). A page without
     // the header yet goes to Talk, where it is, and opens it there.
     sec("aikey").addEventListener("click", function (e) {
@@ -2398,6 +2438,9 @@
     function paintAccount(name, email) {
       q(".bzs-name").textContent = name || "";
       q(".bzs-email").textContent = email && email !== name ? email : "";
+      connected = !inApp || appConnected(email);
+      sec("signout").textContent = connected ? "Log out" : "Connect account";
+      if (!connected) q(".bzs-email").textContent = "Not connected to a BeeZilla account";
     }
     function num(n) { return Number(n || 0).toLocaleString(); }
     function meter(name, text, fraction) {

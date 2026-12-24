@@ -148,10 +148,13 @@ export function answerWithin<T>(check: Promise<T>, ms: number): Promise<T | null
  * as before.
  */
 async function signedIn(event: H3Event): Promise<boolean> {
-  if (!getHeader(event, "cookie")) return false;
+  // The app's window carries its launch token, never a cookie, and its database may still be
+  // opening on the first page of a launch.
+  const local = isLocalApp();
+  if (!local && !getHeader(event, "cookie")) return false;
   try {
     const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
-    return Boolean(await answerWithin(getSessionUserFromHeaders(event.req.headers), SESSION_CHECK_MS));
+    return Boolean(await answerWithin(getSessionUserFromHeaders(event.req.headers), local ? 15_000 : SESSION_CHECK_MS));
   } catch {
     return false;
   }
@@ -187,6 +190,21 @@ async function startsWithSetup(event: H3Event, page: string, query: URLSearchPar
 }
 
 const isLocalApp = () => (process.env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
+
+/**
+ * What the sign-in pages are in the app: it has one owner, always signed in, and no passwords, so
+ * the website's forms could never work there. Only someone the app doesn't know gets this far (a
+ * browser that opened the app's address, or a database that didn't answer).
+ */
+const APP_HAS_NO_SIGN_IN = `<!doctype html><html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" /><title>BeeZilla</title>
+<style>body{margin:0;background:#0A0A0A;color:#E8E8E8;font:16px/1.55 Inter,system-ui,sans-serif}main{max-width:34rem;margin:0 auto;padding:3rem 1.2rem}h1{font-size:1.5rem;color:#fff}a{color:#FFC107}</style></head>
+<body><main><h1>BeeZilla couldn\u2019t open your work here</h1>
+<p>BeeZilla on this computer opens in its own window, and only that window can reach your work. If this is that window, try again. If it still doesn\u2019t open, close BeeZilla and start it once more.</p>
+<p><a href="/buzzy/talk">Try again</a></p></main></body></html>`;
+
+/** The installer's page: in the app it would offer the app to someone who is already in it. */
+const DOWNLOAD_LINK = /[ \t]*<a href="\/buzzy\/download" data-(?:nav|place)="download">[^<]*<\/a>\n?/g;
 
 /** How long a page waits for "may this view be counted?" Longer than this, and it is not counted. */
 const ANALYTICS_CHECK_MS = 300;
@@ -336,6 +354,16 @@ export default defineEventHandler(async (event) => {
   const query = new URL(event.req.url).searchParams;
   const containsDeviceCode = name === "device" || (name === "login" &&
     signedInDestination(name, query).split(/[?#]/, 1)[0] === "/buzzy/device");
+  if (signInPage && isLocalApp()) {
+    const known = await signedIn(event);
+    return new Response(headOnly || known ? null : APP_HAS_NO_SIGN_IN, {
+      status: known ? 302 : 200,
+      headers: {
+        "cache-control": "no-store",
+        ...(known ? { location: signedInDestination(name, query) } : { "content-type": "text/html; charset=utf-8" }),
+      },
+    });
+  }
   if (signInPage && !getHeader(event, "x-bz-shell")) {
     const step = [...query.keys()].some((k) => PAGE_STEPS.has(k));
     if (!step && (await signedIn(event))) {
@@ -427,6 +455,7 @@ export default defineEventHandler(async (event) => {
     /(<nav id="bzNav"[^>]*>)[\s\S]*?(<\/nav>)/,
     (_m, open: string, close: string) => `${open}\n      ${NAV_ROW}\n    ${close}`,
   );
+  if (isLocalApp()) page = page.replace(DOWNLOAD_LINK, "");
   if (!page.includes("/buzzy/nav.js")) {
     const at = page.lastIndexOf("</body>");
     if (at > 0) {

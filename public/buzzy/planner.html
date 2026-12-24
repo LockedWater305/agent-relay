@@ -108,7 +108,7 @@
 
   <main>
     <h1 id="plannerTitle" tabindex="-1">Planner</h1>
-    <p class="lede">Manage the scheduled jobs on this device. A job needs a running local scheduler. Each run creates a draft for you to approve; nothing is sent for you.</p>
+    <p class="lede" id="plannerLede">Everything BeeZilla does on a schedule is here. Each run lands as a draft for you to approve — nothing is sent for you.</p>
 
     <details class="card" id="workDatePreview" hidden>
       <summary>Preview work dates</summary>
@@ -163,6 +163,9 @@
   var WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   var $ = function (id) { return document.getElementById(id); };
   var busy = false;
+  // In the app the list is this computer's own, and nothing runs while BeeZilla isn't running here.
+  var inApp = !!window.beezilla;
+  if (inApp) $("plannerLede").textContent = "Manage the scheduled jobs on this device. A job needs a running local scheduler. Each run creates a draft for you to approve; nothing is sent for you.";
   // Soft navigation replaces this card. Never write a late reply into its replacement.
   var card = $("jobsCard");
   function current() { return $("jobsCard") === card; }
@@ -373,7 +376,7 @@
       } else if (!change.confirmed || latest.enabled !== change.enabled) {
         say("BeeZilla couldn't confirm the change. Check the current status above.", "bad");
       } else {
-        say(change.enabled ? "It's back on. It needs the local scheduler running at the next scheduled time." : "Paused. It is still here whenever you want it back.", "good");
+        say(change.enabled ? (inApp ? "It's back on. It needs the local scheduler running at the next scheduled time." : "It's back on — it runs at its next scheduled time.") : "Paused. It is still here whenever you want it back.", "good");
       }
     });
   }

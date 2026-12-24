@@ -10331,9 +10331,9 @@
       btn.lastChild.textContent = "Stop";
       // Brave has the browser's speech recognition but not the service behind it: it answers
       // "network" at once and nothing is heard (owner, 2026-12-08: "You should be able to voice
-      // dictate to the chat"). There, and wherever that service fails, the words are recorded and
+      // dictate to the chat"). The BeeZilla app's window is the same. There, and wherever that service fails, the words are recorded and
       // written out by BeeZilla instead (/api/buzzy/transcribe).
-      var noService = !!navigator.brave || !browserMayListen();
+      var noService = !!navigator.brave || !!(window.beezilla && !window.beezilla.server) || !browserMayListen();
       if (SR && !noService) {
         var rec;
         try { rec = new SR(); } catch (_) { rec = null; }
