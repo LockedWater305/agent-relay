@@ -36,7 +36,9 @@ export function skillView(p: PostRow): SkillView {
   const kind = kindOf(p.skill)!;
   const record = trackRecord({ delivered: Number(p.delivered), starsSum: Number(p.stars_sum), starsCount: Number(p.stars_count) });
   const t = { honey: Number(p.honey), days: Number(p.days), record };
-  return { id: p.id, mine: true, skill: kind.id, skillName: kind.name, words: skillWords(kind, t), ...t, until: day(p.ends_at), state: p.state as SkillView["state"] };
+  return { id: p.id, mine: true, skill: kind.id, skillName: kind.name, words: skillWords(kind, t), ...t, until: day(p.ends_at),
+    // One that ran out reads as stopped: either way it is down, and the person can put it up again.
+    state: p.state === "asking" || p.state === "open" ? p.state : "stopped" };
 }
 
 export function offerView(f: OfferRow, mine: boolean, tradeId: string | null): OfferView {

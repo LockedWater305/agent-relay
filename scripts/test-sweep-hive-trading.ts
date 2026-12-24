@@ -365,6 +365,19 @@ await ok("no answer, no look, no work: each ends by itself, and the honey goes b
   await everyDrop("test:late");
 });
 
+await ok("a signal ends by itself after thirty days, with its offers and its question", async () => {
+  const p = new Person();
+  const r = await p.post("needs", { skill: "logos", days: 7 });
+  await p.post(`asks/${r.ask.id}`, { answer: "yes" });
+  const s = await p.post("skills", { skill: "icons", honey: 10, days: 7 });
+  await p.post(`asks/${s.ask.id}`, { answer: "yes" });
+  await p.until("a suggestion", (m) => m.asks[0]);
+  await run("UPDATE buzzy_hive_posts SET ends_at = now() - interval '1 minute' WHERE id IN ($1, $2)", [r.need.id, s.skill.id]);
+  const m = await p.market();
+  assert.deepEqual([m.needs.find((x) => x.id === r.need.id)!.state, m.skills[0]!.state, m.asks.length], ["ended", "stopped", 0]);
+  assert.ok(m.offers.filter((f) => f.needId === r.need.id).every((f) => f.state === "gone"));
+});
+
 console.log("\nWhen something breaks off halfway\n");
 
 await ok("a first look that broke off leaves nobody without a purse, and no honey is lost", async () => {

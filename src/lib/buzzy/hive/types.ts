@@ -4,7 +4,7 @@
  */
 
 export type NeedState = "asking" | "open" | "closed" | "stopped" | "ended";
-export type SkillState = "asking" | "open" | "stopped" | "ended";
+export type SkillState = "asking" | "open" | "stopped";
 export type OfferState = "waiting" | "yes" | "no" | "gone";
 export type TradeState = "agreeing" | "making" | "delivered" | "done" | "returned" | "called_off";
 export type Pay = "either" | "free" | "honey";
