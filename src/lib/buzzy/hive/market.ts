@@ -7,7 +7,7 @@
  * the answer is in carryOut(), the same way whether the person or an approval said yes.
  */
 import type { Sql } from "@/lib/db";
-import { alwaysYes, categoryOf, decide, giveBack } from "../approvals";
+import { alwaysYes, categoryOf, decide, giveBack, MAX_LIMIT_HONEY } from "../approvals";
 import { blend, type Blended, type Terms } from "./blend";
 import { kindOf, matchSkill, type SkillKind } from "./catalogue";
 import { rankOffers, type Ranked } from "./compare";
@@ -431,7 +431,7 @@ async function sayNo(sql: Sql, me: Actor, offerId: string): Promise<void> {
 export function answerOf(body: unknown): { yes: boolean; always: boolean; limitHoney?: number } {
   const b = objectOf(body);
   if (b.answer !== "yes" && b.answer !== "no" && b.answer !== "always") throw refuse.bad();
-  if (b.limitHoney !== undefined && b.limitHoney !== null && !(typeof b.limitHoney === "number" && Number.isInteger(b.limitHoney) && b.limitHoney > 0)) throw refuse.bad();
+  if (b.limitHoney !== undefined && b.limitHoney !== null && !(typeof b.limitHoney === "number" && Number.isInteger(b.limitHoney) && b.limitHoney > 0 && b.limitHoney <= MAX_LIMIT_HONEY)) throw refuse.bad();
   return { yes: b.answer !== "no", always: b.answer === "always", ...(typeof b.limitHoney === "number" ? { limitHoney: b.limitHoney } : {}) };
 }
 

@@ -143,14 +143,22 @@ export async function accept(sql: Sql, buyer: Actor, tradeId: string, stars: num
      s AS (
        UPDATE buzzy_hive_posts k SET delivered = k.delivered + t.amount, stars_sum = k.stars_sum + COALESCE($3::int, 0),
               stars_count = k.stars_count + CASE WHEN $3::int IS NULL THEN 0 ELSE 1 END, updated_at = now()
-         FROM t WHERE k.id = t.skill_id)
+         -- Offered anew since then: the record lives on in the newest one, so a bad rating can't be left behind.
+         FROM t WHERE t.skill_id IS NOT NULL AND k.id = (
+           SELECT n.id FROM buzzy_hive_posts n WHERE n.install_id = t.seller_install AND n.kind = 'skill' AND n.skill = t.skill ORDER BY n.created_at DESC LIMIT 1))
      UPDATE buzzy_hive_trades x SET state = 'done', stars = $3::int, updated_at = now() FROM t WHERE x.id = t.id RETURNING x.*`,
     [tradeId, buyer.id, stars]));
   return rows[0] ?? null;
 }
 
+/**
+ * When a deadline starts to count: from the trade's last step, or from the last change of either
+ * side's mode. In Lockdown nobody can do anything, so the time in it isn't held against them.
+ */
+const MOVED = `GREATEST(updated_at, (SELECT max(pm.updated_at) FROM buzzy_privacy_mode pm WHERE pm.user_id IN (from_user_id, to_user_id)))`;
+
 /** Not made in time: a maker who never delivers can't keep somebody's honey set aside. */
-const OVERDUE = `(state = 'making' AND updated_at < now() - make_interval(days => days + ${AGREE_DAYS}))`;
+const OVERDUE = `(state = 'making' AND ${MOVED} < now() - make_interval(days => days + ${AGREE_DAYS}))`;
 
 /** The buyer sends it back, for one of the fixed reasons. All the honey returns to their purse. */
 export async function giveItBack(sql: Sql, buyer: Actor, tradeId: string, reason: string): Promise<TradeRow | null> {
@@ -180,7 +188,7 @@ export async function runOut(sql: Sql, hive: string): Promise<void> {
   for (const t of quiet) await callOff(sql, t.id, "no_answer");
   const unseen = await sql.query<{ id: string; buyer_install: string; to_user_id: string }>(
     `SELECT id, buyer_install, to_user_id FROM buzzy_hive_trades WHERE hive = $1::text AND state = 'delivered'
-        AND updated_at < now() - make_interval(days => $2::int)`, [hive, LOOK_AT_DAYS]);
+        AND ${MOVED} < now() - make_interval(days => $2::int)`, [hive, LOOK_AT_DAYS]);
   for (const t of unseen) await giveItBack(sql, { id: t.buyer_install, userId: t.to_user_id, hive, kind: "person" }, t.id, "not_looked_at");
   const late = await sql.query<{ id: string; buyer_install: string; to_user_id: string }>(
     `SELECT id, buyer_install, to_user_id FROM buzzy_hive_trades WHERE hive = $1::text AND ${OVERDUE}`, [hive]);
