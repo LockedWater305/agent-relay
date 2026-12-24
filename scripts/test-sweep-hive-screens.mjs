@@ -99,4 +99,10 @@ for (const f of ["hive.js", "hive-offers.js", "hive-trades.js", "ask-bar.js", "a
   assert.ok(themes.match(/name: "/g).length >= 8);
   assert.doesNotMatch(themes, /name: "[^"]*(?:health|family|money|legal)|purpose: "[^"]*(?:health|wellbeing|family|money)/i);
 }
+{ // A folded row is one shape: its outer ends point outward, like a button on its own
+  const css = read("shapes.css"), t = "var\\(--bz-fold-tip\\)", end = `calc\\(100% - ${t}\\) 0, 100% 50%, calc\\(100% - ${t}\\) 100%`;
+  assert.match(css, new RegExp(`\\.bz-fold > :first-child \\{ clip-path: polygon\\(${t} 0, ${end}, ${t} 100%, 0 50%\\)`));
+  assert.match(css, new RegExp(`\\.bz-fold > \\* \\{[^}]*clip-path: polygon\\(0 0, ${end}, 0 100%, ${t} 50%\\)`));
+  assert.doesNotMatch(css, /\.bz-fold > :(?:last|only)-child/);
+}
 console.log("hive-screens: Lockdown asks nothing, prices and risks fail safe, answers go as given");

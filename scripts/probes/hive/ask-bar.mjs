@@ -34,7 +34,7 @@ const look = (page) => page.evaluate((tops) => {
     stack: !head || getComputedStyle(head).position !== "sticky" || Math.abs(head.getBoundingClientRect().top - header.getBoundingClientRect().bottom) < 1.5 || scrollY === 0,
     headSticky: !!head && getComputedStyle(head).position === "sticky", y: scrollY };
 }, TOPS);
-const clean = (check, name, a) => check(`${name}: nothing round, unnamed, too small or past the edge`, !a.missing && a.sideways <= 0 && !a.past.length && a.round === 0 && !a.unnamed.length && !a.small.length, a);
+const clean = (check, name, a) => check(`${name}: nothing round, unnamed, too small or past the edge`, !a.missing && a.sideways <= 0 && !a.past.length && a.round === 0 && !a.flat.length && !a.unnamed.length && !a.small.length, a);
 
 async function atSize(browser, check, width, height) {
   const phone = width <= 700, say = (t) => `${width}: ${t}`;

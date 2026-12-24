@@ -26,7 +26,7 @@ const gone = (page, sel) => page.waitForSelector(sel, { state: "detached" }).the
 const focused = (page) => page.evaluate(() => (document.activeElement && document.activeElement.getAttribute("data-key")) || "");
 async function clean(page, check, name) {
   const a = await audit(page, "#bzHive");
-  check(`${name}: nothing past the edge, round, unnamed or too small to press`, a.sideways <= 0 && !a.past.length && a.round === 0 && !a.unnamed.length && !a.small.length, a);
+  check(`${name}: nothing past the edge, round, unnamed or too small to press`, a.sideways <= 0 && !a.past.length && a.round === 0 && !a.flat.length && !a.unnamed.length && !a.small.length, a);
   const cut = await page.evaluate((s) => [...document.querySelectorAll(`${s} button, ${s} .bzt-steps > li, ${s} .bzt-pick`)].filter((n) => n.offsetWidth && n.scrollWidth > n.clientWidth + 1).map((n) => n.textContent), PANE);
   check(`${name}: no label runs out of its control`, !cut.length, cut);
 }
