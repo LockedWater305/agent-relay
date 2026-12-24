@@ -3895,6 +3895,9 @@
               else if (/^#[0-9a-f]{6}$/i.test(String(d.board.paper || ""))) paperColor = d.board.paper;
             }
             doc.strokes = d.board.strokes || [];
+            // The app up to 0.3.7 called its freehand line "pen", which nothing here draws: every
+            // freehand mark on such a board was gone from sight. It is this page's brush.
+            doc.strokes.forEach(function (st) { if (st && st.tool === "pen") st.tool = "brush"; });
             // An image with no url was a blob: pointer that could not be saved; it must
             // not come back as an empty wrap the user can drag but never see.
             doc.images = (d.board.images || []).filter(function (im) { return im && im.url; });
@@ -3941,11 +3944,18 @@
         });
     }
 
-    // Canvas size follows the stage on a brand-new board, once, after layout settles.
+    // Canvas size follows the stage on a brand-new board, once, after layout settles. A board from
+    // the BeeZilla app up to 0.3.7 has marks but no size: the canvas also reaches what is on it, or
+    // the part drawn beyond this window's stage would be cut from the board, its exports and Create.
     function fitDoc() {
-      var r = stage.getBoundingClientRect();
-      doc.w = Math.max(200, Math.round(r.width));
-      doc.h = Math.max(200, Math.round(r.height));
+      var r = stage.getBoundingClientRect(), right = 200, bottom = 200;
+      doc.strokes.map(markBBox).concat(doc.images).forEach(function (b) {
+        if (!b || !isFinite(b.x + b.w) || !isFinite(b.y + b.h)) return;
+        right = Math.max(right, b.x + b.w + 10);
+        bottom = Math.max(bottom, b.y + b.h + 10);
+      });
+      doc.w = Math.ceil(Math.max(right, Math.round(r.width)));
+      doc.h = Math.ceil(Math.max(bottom, Math.round(r.height)));
       rasterCv = null;
       ensureRaster();
       paint();
