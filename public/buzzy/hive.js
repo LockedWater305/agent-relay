@@ -274,7 +274,7 @@
       if (want === "share") { var c = el("a", "btn alt", "Let it look by itself"); c.href = "/buzzy/privacy#share"; fix.appendChild(c); }
       else if (off && off.href) { var a = el("a", "btn", off.act); a.href = off.href; fix.appendChild(a); }
       else if (off) fix.appendChild(button(off.act, "", off.does));
-      else if (want === "now") { var b = button("", "alt", lookNow), word = document.createElement("span"); word.textContent = "Look now"; b.appendChild(icon("look")); b.appendChild(word); fix.appendChild(b); }
+      else if (want === "now") { var b = button("Look now", "alt", lookNow); b.setAttribute("data-bz-icon", "eye"); fix.appendChild(b); }
     }
     var honey = $("hvHoney"), has = S.hive && S.hive.honey ? num(S.hive.honey.wallet) : null;
     honey.hidden = !(has || num(S.hive && S.hive.honey && S.hive.honey.held)) || S.signedOut;   // no zero for someone who has none yet
@@ -371,7 +371,7 @@
     var first = firstLines(text, long), b;
     p.textContent = first || text;
     if (!first) return;
-    b = button("Read all of it", "link", function () {
+    b = button("Read all of it", "alt", function () {
       var all = b.getAttribute("aria-expanded") !== "true";
       p.textContent = all ? text : first;
       put(b, all ? "Show less" : "Read all of it");
@@ -396,7 +396,7 @@
     var yes = button(str(a.yes) || "Yes", "yes"), no = button(str(a.no) || "No thanks", "alt no"), more = null, msg = el("p", "hv-msg");
     msg.setAttribute("role", "alert");
     if (a.remembers) more = button("Just this once", "alt");
-    else if (a.category !== "personal") more = button("Always yes to this kind", "link");
+    else if (a.category !== "personal") more = button("Always yes to this kind", "alt");
     var all = [yes, no].concat(more ? [more] : []);
     function send(what, b, busyWords) {
       return function () {
@@ -728,7 +728,7 @@
     h.id = "hvBoxH";
     x.type = "button";
     x.setAttribute("aria-label", "Close");
-    x.appendChild(icon("end"));
+    x.setAttribute("data-bz-icon", "close");
     x.addEventListener("click", function () { closeBox(); });
     box.setAttribute("role", "dialog");
     box.setAttribute("aria-modal", "true");
@@ -1018,7 +1018,7 @@
     A.panel.hidden = !A.open;
   }
   function buildAround(sec) {
-    A.bar = el("button", "btn alt hv-bar");
+    A.bar = el("button", "hv-bar");
     A.bar.type = "button";
     A.counts = el("span", "hv-counts");
     A.panel = el("div", "hv-look");
@@ -1334,7 +1334,7 @@
       return drag(add(el("li"), el("p", "", str(d.says)), el("span"), opener(d.link)), "What BeeZilla did", str(d.says));
     }, function (n, d) { put(n.children[1], whenWords(d.at)); });
     var rest = did.length > LATELY && !S.allDid;
-    if (rest && !more) { more = button("Show more", "link hv-more-did", function () { S.allDid = true; paintLately(); }); sec.insertBefore(more, line); }
+    if (rest && !more) { more = button("Show more", "alt hv-more-did", function () { S.allDid = true; paintLately(); }); sec.insertBefore(more, line); }
     if (more) more.hidden = !rest;
     line.hidden = !chosen;
     if (!chosen) return;

@@ -40,6 +40,9 @@
 :root[data-theme="light"] { --btn-dark: #ffffff; }
 /* A finger needs more room than a pointer. */
 @media (max-width: 640px), (pointer: coarse) { :root { --btn-h: 2.75rem; --btn-words: .92rem; --btn-icon: 1.15rem; } }
+/* The pages that promise letters of 16px and 44px to press, for weak eyes (the Hive, the first steps, Privacy and
+   approvals, a question to answer, sharing one board, a privacy note): the same button in the finger's size, always. */
+:where(.hv, .gs, .pa, .bzq, .bsh-box, .bz-more-menu-own, .bz-pn, .bz-pn-strip, .key-hold) { --btn-h: 2.75rem; --btn-words: 1rem; --btn-icon: 1.15rem; }
 
 /* Pressed, it gives a little. `scale`, never `transform`: many buttons are put in their place with a transform, and
    one pressed on the board ("Show them") jumped away from under the pointer, so the press was lost. */
@@ -59,12 +62,14 @@
     /* A whole row, card or line of a list you press. */
     .bzb-row, .bzb-shortcut, .bzb-crumb, .bzb-worker, .bzb-ex-name, .bzb-ex-chev, .bz-crumb, .bz-result, .ob-item,
     .bzap-chat, .bzap-folder, .bzap-worker, .bzcm-proj, .wb-fly-item, .wb-menu-item, .wb-sell-opt, .brief-bar-btn,
-    .expert-card, .am-link, .wb-pickpic button,
+    .expert-card, .am-link, .wb-pickpic button, .gs-pick, .bzag-peek, .wb-how-tag,
+    .hv-bar, .bz-more-list > *,
     /* Faces and colours you pick. */
     .bzag-item, .bzag-add, .bzag-toggle, .bzag-pick, .bzag-sw, .bzag-emo, #bzAgentsTab, .bz-hist-bot,
     .wb-sk-ink, .wb-menu-colours button, #palette button, .star,
     /* The parts of one shape that fold into each other: shapes.css draws the whole row. */
-    .bz-chain > *, .gs-steps > button, .gs-modes > button, .gs-shares > button,
+    .bz-chain > *, .gs-steps > button, .gs-modes > button, .gs-shares > button, .pa-row > button, .pa-modes > button,
+    .hv-switch > .btn,
     /* Handles you drag, the round microphone of a call. */
     .bz-rs, .handle, .vs-mic)) {
   --bz-tip: calc(var(--btn-h) * .2887);   /* 60 degree points: half a regular hexagon at each end */

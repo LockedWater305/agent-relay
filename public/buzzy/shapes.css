@@ -193,6 +193,9 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   .bz-modal, .bz-results, .bz-reader, .hero-more-menu, .wb-nwin, .wb-side, #result, #canvasPanel, #transformPanel,
   #bzFeedback, #bzSettings, .privacy-pop, .pshare-box, .obd-dlg, .ob-dialog-box, .insp-dialog, .sh-dialog, .mp-box,
   .bzb-box, .bzag-box, .wb-fly, .wb-menu, .wb-sellpanel, .talk-more-panel, .account-menu, .bz-more-menu, dialog,
+  /* the Hive, the first steps, Privacy and approvals, a question, sharing one board */
+  .hv-ask, .hv-act, .hv-card, .hv-skill, .hv-box, .hv-came, .hv-talk-row, .hv-bar, .gs-ask, .gs-key, .gs-talk, .bzq-card, .bsh-box,
+  .bz-more-menu-own, .bz-pn, .key-hold,
   /* what floats over a board */
   .wb-toolbar, .wb-zoom, .wb-keylist, .wb-history, .wb-editor, .wb-sketchbar, .wb-buildbar, .wb-attach, .wb-areabar, .wb-area-bar, .wb-fpad,
   .wb-selbar, .wb-toast,
@@ -223,6 +226,12 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
 :where(.draft-warning) { --cut-line: #b8860b; }
 :where(.chat-error) { --cut-line: var(--bz-status-red); }
 :where(.bzcm-ask, .bzcm-talk-card, .bzcm-budget.is-held, .bzcm-proj:hover) { --cut-line: var(--cm); }
+:where(.hv-ask, .hv-bar:hover) { --cut-line: var(--hv-act); }
+:where(.hv-act, .hv-card) { --cut-line: var(--edge); }
+:where(.gs-ask) { --cut-line: #2E9E5B; }
+:where(.gs-talk) { --cut-line: var(--gs-yellow); }
+:where(.bzq-card) { --cut-line: var(--q); }
+:where(.key-hold) { --cut-line: var(--bz-status-red, #C45B5B); }
 /* The Idea Board's frame: its header and canvas run to the edge, so its line lies on top of them. */
 .ob-board .wb-panel {
   --c: 18px; border-color: transparent;
@@ -352,6 +361,10 @@ input[type="range"]:not([data-bz-native]):focus-visible { outline: 2px solid var
   padding: .4em calc(var(--bz-tip) + .5em);
   clip-path: polygon(0 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, 0 100%, var(--bz-tip) 50%) !important;
 }
+/* What a part looks like where its page says nothing else: quiet, and the one that is on wears the accent. */
+:where(.bz-chain) > :where(button, a) { background: #2A2A2A; color: #E0E0E0; font-weight: 600; text-decoration: none; cursor: pointer; }
+:where(.bz-chain) > :where(button, a):where(:hover) { background: #3A3A3A; color: #fff; }
+:where(.bz-chain) > :where([aria-pressed="true"], [aria-checked="true"]) { background: var(--bz-accent); color: var(--bz-accent-ink, #141414); }
 .bz-chain > :first-child { clip-path: polygon(var(--bz-tip) 0, calc(100% - var(--bz-tip)) 0, 100% 50%, calc(100% - var(--bz-tip)) 100%, var(--bz-tip) 100%, 0 50%) !important; }
 .bz-chain-even > * { flex: 1 1 0; min-width: 0; }
 @media (max-width: 760px) {

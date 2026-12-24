@@ -10,7 +10,7 @@
 :is(.privacy-btn, .privacy-chip, .pp-slider button)[data-mode="lockdown"] { --btn-ink: #FF8A80; --btn-tone: #FF8A80; }
 :is(.privacy-btn, .privacy-chip, .pp-slider button):focus-visible { outline: 2px solid var(--btn-ink); }
 .pp-slider button[aria-checked="true"], .pp-yes { --btn-ink: #121212; }   /* filled with its colour, so its words are dark */
-.pp-yes { --btn-tone: #5FD38D; }
+.pp-yes, .gs-yes, .pa .btn.open { --btn-tone: #5FD38D; }
 .pv-icons { display: inline-flex; align-items: center; gap: 0.3rem; }
 .pv-icons svg { width: var(--btn-icon, 1rem); height: var(--btn-icon, 1rem); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: square; stroke-linejoin: miter; }
 

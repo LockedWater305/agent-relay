@@ -39,7 +39,6 @@
   var media = function (q) { return window.matchMedia ? window.matchMedia(q) : { matches: false }; };
   var phone = media("(max-width: 640px)");
   var still = media("(prefers-reduced-motion: reduce)");
-  var CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>';
 
   // view: "" (no bar) · "short" (the summary) · "open" (unfolded) · "said" (what came of the answer).
   var S = { view: "", ask: null, next: null, waiting: 0, at: 0, opened: Date.now(), stop: 0, pressed: false, loose: false, back: null, focus: null };
@@ -54,7 +53,7 @@
     return n;
   }
   function button(cls, text, run) {
-    var b = el("button", "bzq-btn " + cls, text);
+    var b = el("button", "bzq-btn" + (cls ? " " + cls : ""), text);
     b.type = "button";
     b.addEventListener("click", run);
     return b;
@@ -115,7 +114,7 @@
     var first = firstLines(text, 700), p = el("p", "", first || text);
     box.appendChild(p);
     if (!first) return box;
-    var more = button("soft", "Read all of it", function () {
+    var more = button("", "Read all of it", function () {
       var all = more.getAttribute("aria-expanded") !== "true";
       p.textContent = all ? text : first;
       more.textContent = all ? "Show less" : "Read all of it";
@@ -160,19 +159,19 @@
     d.appendChild(facts);
 
     var main = el("div", "bzq-acts main");
-    main.appendChild(button("yes", a.yes || "Yes", function () { pick("yes"); }));
-    main.appendChild(button("no", a.no || "No", function () { pick("no"); }));
+    main.appendChild(button("primary", a.yes || "Yes", function () { pick("yes"); }));
+    main.appendChild(button("", a.no || "No", function () { pick("no"); }));
     d.appendChild(main);
     if (a.remembers) d.appendChild(el("p", "bzq-also", ALSO));
 
     var more = el("div", "bzq-acts");
-    if (a.remembers) more.appendChild(button("soft", "Just this once", function () { pick("once"); }));
+    if (a.remembers) more.appendChild(button("", "Just this once", function () { pick("once"); }));
     // Something about their private life is asked every time (docs/beezilla/HIVE.md).
-    else if (a.risk < 10 && a.category !== "personal") more.appendChild(button("soft", "Always yes to this kind", function () { pick("always"); }));
-    var talkLink = el("a", "bzq-btn soft", "Talk about it");
+    else if (a.risk < 10 && a.category !== "personal") more.appendChild(button("", "Always yes to this kind", function () { pick("always"); }));
+    var talkLink = el("a", "bzq-btn", "Talk about it");
     talkLink.href = "/buzzy/talk?ask=" + encodeURIComponent(a.id);
     more.appendChild(talkLink);
-    if (later) more.appendChild(button("soft", "Later", function () { pick("later"); }));
+    if (later) more.appendChild(button("", "Later", function () { pick("later"); }));
     d.appendChild(more);
     return d;
   }
@@ -296,12 +295,12 @@
 
     if (view === "short") {
       var acts = el("div", "bzq-acts main");
-      if (needsLook(a)) acts.appendChild(button("yes", "OK", unfold));
+      if (needsLook(a)) acts.appendChild(button("primary", "OK", unfold));
       else {
-        acts.appendChild(button("yes", a.yes || "Yes", function () { pick("yes"); }));
-        acts.appendChild(button("no", a.no || "No", function () { pick("no"); }));
-        if (a.remembers) acts.appendChild(button("soft", "Just this once", function () { pick("once"); }));
-        acts.appendChild(button("soft", "Why?", unfold));
+        acts.appendChild(button("primary", a.yes || "Yes", function () { pick("yes"); }));
+        acts.appendChild(button("", a.no || "No", function () { pick("no"); }));
+        if (a.remembers) acts.appendChild(button("", "Just this once", function () { pick("once"); }));
+        acts.appendChild(button("", "Why?", unfold));
       }
       if (!needsLook(a)) {
         var side = el("div", "bzq-side");
@@ -313,14 +312,14 @@
     else if (came.rule) {
       var note = el("div", "bzq-acts");
       note.appendChild(el("span", "", came.rule));
-      var change = el("a", "bzq-btn soft", "Change this");
+      var change = el("a", "bzq-btn", "Change this");
       change.href = "/buzzy/privacy#rules";
       note.appendChild(change);
       row.appendChild(note);
     }
     var x = el("button", "bzq-x");
     x.type = "button";
-    x.innerHTML = CLOSE;
+    x.setAttribute("data-bz-icon", "close");
     x.setAttribute("aria-label", came ? "Close" : "Close. The question waits in BeeZilla's face");
     x.addEventListener("click", function () { putOff(); });
     row.appendChild(x);

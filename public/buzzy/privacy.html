@@ -15,6 +15,7 @@
     privacy-page.js (privacy.js is the same main setting in the Talk bar).
   -->
   <link rel="stylesheet" href="/buzzy/nav.css" />
+  <link rel="stylesheet" href="/buzzy/privacy.css" />
   <style>
     :root { --bz-black:#0A0A0A; --bz-panel:#141414; --bz-yellow:#FFC107; }
     * { box-sizing: border-box; }
@@ -45,9 +46,9 @@
     /* The main setting. The colours are the modes' own and never change: red, yellow, green. */
     .pa-modes > button { flex-direction: column; gap: 2px; min-height: 76px; font-size: 21px; }
     .pa-modes > button small { font-size: 16px; font-weight: 600; }
-    .pa-modes > button[data-mode="lockdown"][aria-checked="true"] { background: #C93A3F; color: #FFFFFF; }
-    .pa-modes > button[data-mode="advocate"][aria-checked="true"] { background: #FFC107; color: #0A0A0A; }
-    .pa-modes > button[data-mode="open"][aria-checked="true"] { background: #237F48; color: #FFFFFF; }
+
+
+
     .pa-says { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 22px; margin-top: 14px; }
     .pa-says > div { padding-left: 14px; border-left: 4px solid #444444; }
     .pa-says > .lockdown { border-color: #E5484D; }
@@ -59,15 +60,11 @@
     .pa-ask p { margin-top: 8px; }
     .pa-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 14px; }
 
-    .pa button.btn, .pa a.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; border: 2px solid var(--bz-yellow); background: var(--bz-yellow); color: #0A0A0A; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
-    .pa button.btn.alt { border-color: #8C8C8C; background: #1A1A1A; color: #FFFFFF; }
-    .pa button.btn.alt:hover { border-color: #FFFFFF; background: #2A2A2A; }
-    .pa button.btn.open { border-color: #237F48; background: #237F48; color: #FFFFFF; }
     .pa button.btn:disabled { opacity: 0.55; cursor: progress; }
     .pa a.pa-link { color: #FFD968; text-underline-offset: 4px; }
 
     /* ── The share ── */
-    .pa-shares > button { flex-direction: column; gap: 2px; min-height: 64px; font-size: 21px; }
+    .pa-shares > button { flex-direction: column; gap: 2px; }
     .pa-shares > button small { font-size: 16px; font-weight: 600; line-height: 1.2; }
     .pa-chosen { margin-top: 14px; font-size: 18px; }
     .pa-chosen b { color: #FFFFFF; }
@@ -144,16 +141,16 @@
       .pa-says h3 { display: block; }
       .pa .pa-row { --bz-chain-tip: 8px; }
       .pa-row > button { padding-inline: 9px !important; }
-      .pa-modes > button { min-height: 60px; font-size: 18px; }
+
       /* The names would be cut in six narrow parts; the chosen one's is written out below. */
       .pa-modes > button small, .pa-shares > button small { display: none; }
-      .pa-shares > button { min-height: 52px; font-size: 18px; padding-inline: 8px !important; }
+
       .pa-acts .btn { flex: 1 1 auto; }
     }
     /* The smallest phones: the agents' strip takes 40px of the 360. */
     @media (max-width: 400px) {
       .pa { padding-inline: 12px; }
-      .pa-modes > button, .pa-shares > button { font-size: 16px; }
+
       /* The two long names get what the short one can spare. */
       .pa-modes > button[data-mode="open"] { flex-grow: 0.65; }
     }

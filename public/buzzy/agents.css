@@ -258,8 +258,8 @@ img[data-bz-bee-face], img[data-bz-bee-still] { transform: scale(1.3); }
 #bzHive .bzh-title { flex: 1 1 auto; min-width: 0; }
 #bzHive .bzh-title h2 { margin: 0; padding: 0; border: 0; font-size: 1.02rem; font-weight: 800; line-height: 1.2; color: #fff; }
 #bzHive .bzh-title p { margin: 2px 0 0; font-size: 12.5px; color: #a5a5a5; }
-#bzHive .bzh-x { all: unset; box-sizing: border-box; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 1px solid #333; color: #ddd; cursor: pointer; font-size: 16px; }
-#bzHive .bzh-x:hover { border-color: var(--bz-accent); color: #fff; }
+#bzHive .bzh-x { all: unset; box-sizing: border-box; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 36px; cursor: pointer; }
+
 #bzHive .bzh-x:focus-visible, #bzHive .bzh-feed:focus-visible { outline: 2px solid var(--bz-accent); outline-offset: -2px; }
 /* The way to the page where other people's BeeZillas are: one button, with a point at both ends (shapes.css). */
 #bzHive .bzh-trade {
