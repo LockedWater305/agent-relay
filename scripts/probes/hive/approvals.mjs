@@ -32,7 +32,7 @@ const row = (page, id) => page.evaluate((k) => {
 const press = (page, key) => page.locator(`#apMain [data-key="${key}"]`).click();
 const text = (page, sel) => page.evaluate((s) => { const n = document.querySelector(s); return n && !n.closest("[hidden]") ? n.textContent.trim() : ""; }, sel);
 const ready = (page) => until(() => page.evaluate(() => !!document.querySelector("#apList li") && !document.querySelector("#apList").hidden));
-const clean = (a) => !a.missing && a.sideways <= 0 && !a.past.length && a.round === 0 && !a.unnamed.length && !a.small.length;
+const clean = (a) => !a.missing && a.sideways <= 0 && !a.past.length && a.round === 0 && !a.flat.length && !a.unnamed.length && !a.small.length;
 
 async function main(browser, check, width) {
   const at = (s) => `approvals @${width}: ${s}`;

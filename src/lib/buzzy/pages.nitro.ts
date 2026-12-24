@@ -177,9 +177,8 @@ async function startsWithSetup(event: H3Event, page: string, query: URLSearchPar
     const setup = await import("./setup");
     if (!setup.mayBeFirstVisit({
       env: process.env, page, query: query.keys(),
-      // The app's window has no cookie: it says who it is with a header on every request.
       shell: Boolean(getHeader(event, "x-bz-shell")), cookie: isLocalApp() || Boolean(getHeader(event, "cookie")),
-    })) return false;
+    })) return false; // the app on a computer knows its one owner without a cookie
     const facts = (async () => {
       const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
       const user = await getSessionUserFromHeaders(event.req.headers);

@@ -27,7 +27,7 @@ function failNextWrite(hive, how) {
 }
 async function clean(page, check, what) {
   const a = await audit(page, PANE);
-  check(`${what}: nothing past the edge, round, nameless or too small to press`, a.sideways <= 0 && !a.past.length && a.round === 0 && !a.unnamed.length && !a.small.length, a);
+  check(`${what}: nothing past the edge, round, nameless or too small to press`, a.sideways <= 0 && !a.past.length && a.round === 0 && !a.flat.length && !a.unnamed.length && !a.small.length, a);
   const cut = await page.evaluate((s) => [...document.querySelectorAll(s + " button")].filter((b) => b.offsetWidth && (b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1)).map((b) => b.textContent.slice(0, 40)), PANE);
   check(`${what}: no button's words are cut off`, !cut.length, cut);
 }

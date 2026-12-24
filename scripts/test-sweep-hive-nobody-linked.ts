@@ -790,8 +790,10 @@ await ok("a buyer's list of trades isn't in the order things happened", async ()
     await maker.post(`trades/${j.t.id}/deliver`);
   }
   const order = (await p.market()).trades.map((t) => jobs.find((j) => j.t.id === t.id)!.maker);
-  const [last] = await run("SELECT array_agg(id ORDER BY updated_at DESC) AS ids FROM buzzy_hive_trades WHERE hive = $1", [h.o.hive]);
-  assert.notDeepEqual((await p.market()).trades.map((t) => t.id), last!.ids, `the last one touched is on top, so ${order[0] === order[1] && order[2] === order[3] ? "each maker's two trades stand together" : "it tells"}`);
+  // By their ids, which are made up at random: with four trades that can be the order of time by chance (1 in 24).
+  const shown = (await p.market()).trades.map((t) => t.id);
+  assert.deepEqual(shown, [...shown].sort(), `not in the order of their random ids, so ${order[0] === order[1] && order[2] === order[3] ? "each maker's two trades stand together" : "it tells"}`);
+  assert.equal(shown.length, 4, "all four are there");
 });
 
 console.log(`\n${pass} passed, ${fail} failed, ${still} still open`);

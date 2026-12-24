@@ -49,6 +49,13 @@ itself. Projects, files and drawn workflows from an older version count as havin
 someone is in setup the app's Settings window stays shut: the AI step opens it. Whoever leaves setup without an
 AI gets it when Talk opens, as before (`desktop/window-rules.mjs`).
 
+## The website and the app on a computer
+
+One code serves both (`BZ_RUNTIME=local` is the app): the steps, the mode in Settings and the shapes are the
+same files. What differs is said on the page: in the app there is no one to share with, so Open and a
+board's Share say why; Lockdown says that nothing goes up to the cloud account; talking counts toward the
+AI use. What each feature means in the app: `DESKTOP-APP.md`.
+
 ## What isn't there yet
 
 Nothing reads the background amount. When something does, `test-sweep-setup-steps.ts` has to change with
