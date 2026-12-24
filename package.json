@@ -78,7 +78,7 @@
     "test:agent-talk": "node scripts/probe-agent-talk.mjs",
     "pretest:cite-guard": "node scripts/probe-hive-screens.mjs",
     "test:cite-guard": "node scripts/probe-cite-guard.mjs",
-    "posttest:cite-guard": "node scripts/probe-privacy-note.mjs",
+    "posttest:cite-guard": "node scripts/probe-privacy-note.mjs && node scripts/probe-checkup.mjs",
     "pretest:brand-export": "node scripts/probe-setup.mjs && node scripts/probe-setup-talk.mjs",
     "posttest:brand-export": "node scripts/probe-board-share.mjs",
     "test:brand-export": "node scripts/probe-brand-export.mjs",

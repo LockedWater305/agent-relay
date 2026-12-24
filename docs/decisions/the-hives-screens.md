@@ -23,7 +23,8 @@ what other people's BeeZillas need or offer, or to say yes or no to it.
    OK only shows more; Yes is the yes. X or Esc puts it away as "1 question" beside her, and that isn't an
    answer. The other look, a bubble beside her in the strip, is one constant away (`WHERE` in `ask-bar.js`).
 7. **In Lockdown** the views, the bar and its buttons are gone, and the page asks the server nothing about
-   the Hive. The approvals are listed as paused, and the answers are kept.
+   the Hive. The approvals are listed as paused, and the answers are kept. The two that only look through the
+   account itself go on ([decision](a-checkup-that-stays-here.md)).
 8. **Honey here is made up,** and the window says so. No made-up people or offers are in these files: what is
    shown comes from the server, and without it the window says that trading isn't switched on.
 

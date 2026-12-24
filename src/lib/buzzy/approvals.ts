@@ -14,6 +14,9 @@
  * statement that checks the answer, the limits, the month and Lockdown together (claim). Two steps
  * at the same moment can't both take the last place.
  *
+ * Lockdown pauses every kind but the two that stay here (`staysHere`): looking through this account's
+ * own set-up and numbers sends nothing anywhere, so there is nothing for Lockdown to stop.
+ *
  *   GET      /api/buzzy/approvals         every category, with this month's use
  *   PUT|POST /api/buzzy/approvals/<id>    { answer, limitHoney?, limitCount? }
  */
@@ -40,19 +43,21 @@ export interface Category {
   canBeGeneral: boolean;
   /** What a standing yes is held to in a month. Honey must have a limit; a count may have one. */
   limited: "honey" | "count" | null;
+  /** It only reads what this account already holds and sends nothing anywhere, so Lockdown doesn't pause it. */
+  staysHere?: true;
 }
 
 export const CATEGORIES: readonly Category[] = [
-  { id: "cheaper_way", name: "Use a cheaper way", risk: 1, here: false, canBeGeneral: true, limited: null,
-    does: "BeeZilla switches to a cheaper way of doing a job when the result is just as good." },
+  { id: "cheaper_way", name: "Look for a cheaper way", risk: 1, here: true, canBeGeneral: true, limited: null, staysHere: true,
+    does: "BeeZilla looks through the numbers of your AI use and tells you what could cost less, without changing anything." },
   { id: "hive_look", name: "Look in the Hive", risk: 2, here: true, canBeGeneral: true, limited: null,
     does: "BeeZilla looks in the Hive once for a kind of work, and leaves nothing behind there." },
   { id: "web_search", name: "Search the web", risk: 3, here: false, canBeGeneral: true, limited: null,
     does: "BeeZilla looks something up on the web for your work." },
   { id: "hive_take_free", name: "Take free work", risk: 4, here: true, canBeGeneral: true, limited: null,
     does: "BeeZilla says yes to an offer in the Hive that costs no honey." },
-  { id: "security_check", name: "Check for weak spots", risk: 4, here: false, canBeGeneral: true, limited: null,
-    does: "BeeZilla looks for weak spots in your work and tells you what it finds, without changing anything." },
+  { id: "security_check", name: "Check for weak spots", risk: 4, here: true, canBeGeneral: true, limited: null, staysHere: true,
+    does: "BeeZilla checks how your account is set up for weak spots and tells you what it finds, without changing anything." },
   { id: "hive_seek", name: "Say what you're looking for", risk: 5, here: true, canBeGeneral: true, limited: null,
     does: "BeeZilla leaves a signal in the Hive with the kind of work you're looking for, never your own words." },
   { id: "hive_buy", name: "Buy with honey", risk: 6, here: true, canBeGeneral: true, limited: "honey",
@@ -105,6 +110,8 @@ export interface Item {
   answer: Answer; canBeGeneral: boolean;
   limit: { honey: number | null; count: number | null; usedHoney: number; usedCount: number } | null;
   here: boolean; decidedAt: string | null; lastUsedAt: string | null; paused: boolean;
+  /** Goes on in Lockdown: see Category. */
+  staysHere: boolean;
 }
 
 export interface Reply { status: number; body: Record<string, unknown> }
@@ -155,8 +162,8 @@ export function mayDo(
   row: ApprovalRow | null | undefined,
   at: { locked: boolean; honey?: number; now?: Date },
 ): Verdict {
-  if (at.locked !== false) return "paused";
   const c = categoryOf(typeof category === "string" ? category : category?.id);
+  if (at.locked !== false && !c?.staysHere) return "paused";
   if (!c) return "ask";
   const answer = answerOf(c, row);
   if (answer === "never") return "no";
@@ -204,9 +211,9 @@ async function claim(sql: Sql, userId: string, c: Category, answer: "general" | 
       WHERE a.user_id = $1::text AND a.category = $2::text AND a.answer = $3::text
         AND (a.limit_count IS NULL OR ${fresh("used_count")} + 1 <= a.limit_count)
         AND ($5::boolean IS FALSE OR (a.limit_honey IS NOT NULL AND ${fresh("used_honey")} + $4::int <= a.limit_honey))
-        AND NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode p WHERE p.user_id = $1::text AND p.mode = 'lockdown')
+        AND ($6::boolean OR NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode p WHERE p.user_id = $1::text AND p.mode = 'lockdown'))
       RETURNING to_char(a.used_month, 'YYYY-MM-DD') AS month`,
-    [userId, c.id, answer, honey, c.limited === "honey"]);
+    [userId, c.id, answer, honey, c.limited === "honey", c.staysHere === true]);
   return rows[0]?.month ?? null;
 }
 
@@ -226,15 +233,15 @@ export async function decide(sql: Sql, userId: string, category: string, step: {
   const say = (verdict: Verdict, month?: string): Decision =>
     ({ verdict, tell: verdict === "go_and_tell", ...(month ? { month } : {}) });
   try {
-    if (await isLocked(sql, userId)) return say("paused");
     const c = categoryOf(category);
+    if (!c?.staysHere && await isLocked(sql, userId)) return say("paused");
     if (!c) return say("ask");
     const verdict = mayDo(c, await rowOf(sql, userId, c.id), { locked: false, honey: step.honey });
     if (verdict !== "go" && verdict !== "go_and_tell") return say(verdict);
     const month = await claim(sql, userId, c, verdict === "go" ? "dont_ask" : "general", costOf(c, step.honey) ?? 0);
     if (month) return say(verdict, month);
     // Something changed in between: the last of the limit went, the answer did, or Lockdown came on.
-    if (await isLocked(sql, userId)) return say("paused");
+    if (!c.staysHere && await isLocked(sql, userId)) return say("paused");
     return say(mayDo(c, await rowOf(sql, userId, c.id), { locked: false, honey: step.honey }) === "no" ? "no" : "ask");
   } catch {
     return say("ask");
@@ -280,7 +287,7 @@ function itemOf(c: Category, row: ApprovalRow | null, paused: boolean, now = new
           usedHoney: used?.honey ?? 0, usedCount: used?.count ?? 0,
         }
       : null,
-    here: c.here, decidedAt: iso(row?.decided_at), lastUsedAt: iso(row?.last_used_at), paused,
+    here: c.here, decidedAt: iso(row?.decided_at), lastUsedAt: iso(row?.last_used_at), paused: paused && !c.staysHere, staysHere: c.staysHere === true,
   };
 }
 

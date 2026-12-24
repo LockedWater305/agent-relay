@@ -20,7 +20,10 @@ export function served(name) {
   return html.slice(0, at) + '<script src="/buzzy/nav.js" defer></script>\n' + html.slice(at);
 }
 
-/** opts: { width, height, path: "/buzzy/talk", mode: "advocate"|"lockdown"|"open", hive: a stand-in to share } */
+/**
+ * opts: { width, height, path: "/buzzy/talk", mode: "advocate"|"lockdown"|"open", hive: a stand-in to share,
+ *         api: (method, path, body) => { status, json } or null, asked before anything else }
+ */
 export async function openPage(browser, opts = {}) {
   const hive = opts.hive || hiveStandIn();
   let mode = opts.mode || "advocate";
@@ -37,6 +40,8 @@ export async function openPage(browser, opts = {}) {
     const json = (status, body) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     let body = null;
     try { body = req.postData() ? JSON.parse(req.postData()) : null; } catch { body = null; }
+    const own = opts.api && path.startsWith("/api/") ? opts.api(method, path, body) : null;
+    if (own) return json(own.status, own.json);
     if (path === "/api/auth/get-session") return json(200, { user: { id: "hive-user", email: "hive@buzzy.test", name: "Hive" } });
     if (path === "/api/buzzy/privacy") {
       if (method === "PUT" && body && body.mode) { mode = body.mode; hive.locked = mode === "lockdown"; }

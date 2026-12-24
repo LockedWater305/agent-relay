@@ -677,6 +677,16 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/privacyNotes.nitro.ts",
               },
               {
+                // Checkup: weak spots, where AI use goes, what background work may use (checkup.ts).
+                // Before the wildcard.
+                route: "/api/buzzy/checkup",
+                handler: "./src/lib/buzzy/checkup.nitro.ts",
+              },
+              {
+                route: "/api/buzzy/checkup/**",
+                handler: "./src/lib/buzzy/checkup.nitro.ts",
+              },
+              {
                 route: "/api/buzzy/**",
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },

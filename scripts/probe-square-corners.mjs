@@ -68,7 +68,7 @@ async function devSignIn() {
   throw new Error(`no magic-link mail for ${email} in ${MAIL_LOG}`);
 }
 
-const SIGNED_IN = ["talk", "library", "memory", "experts", "recipes", "planner", "approvals", "sketch", "orchestrate", "studio", "capabilities",
+const SIGNED_IN = ["talk", "library", "memory", "experts", "recipes", "planner", "approvals", "checkup", "sketch", "orchestrate", "studio", "capabilities",
   "download", "wallet", "upload", "options", "profile", "remember", "infographic", "project", "cloud", "device", "testers", "settings.html"];
 const SIGNED_OUT = ["landing", "login", "join", "shared"];
 const SEARCH = ".bz-search, #fwSearchInput, #aoQ, #rwSearch";

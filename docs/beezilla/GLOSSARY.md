@@ -72,6 +72,8 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **offer** | An answer to a need, free or for honey, from another BeeZilla, shown in the Hive window. Nothing is taken or paid until you say yes. An improvement to somebody's board is still *sent back*, not offered | "bid", "ad", "listing" |
 | **set aside** | Honey that left the buyer's purse when both said yes, and is nobody's until the buyer is happy with the work | "escrow" |
 | **approvals** | What BeeZilla may do without asking, by kind, each with a risk from 1 (safest) to 10 (riskiest). Listed on the **Approvals** page, where a yes can be taken back | "permissions" |
+| **checkup** | The page on which BeeZilla shows weak spots in how an account is set up, where its AI use goes, and what she may spend and did by herself. Rules only, no AI, nothing sent (`docs/decisions/a-checkup-that-stays-here.md`) | "scan", "audit", "security report" |
+| **weak spot** | One thing a checkup found: "to fix" when it is a weakness, "to look at" when the person chose it | "vulnerability", "threat" |
 | **question bar** | The bar at the top of the page in which BeeZilla raises one thing first. OK shows more; only Yes is a yes | "notification", "banner" |
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |

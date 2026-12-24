@@ -62,6 +62,9 @@ whiteboard. That's so poor that you can list it as a critical design principle."
 4. A new kind of thing on a page is not finished until it can be dragged to the
    board: give it a drag payload (`application/x-beezilla-card`, or a
    `data-bz-card` attribute, or a plain link or picture) and check it lands.
+5. One exception: a weak spot on the Checkup page. A board can be shared, and a list of
+   somebody's weak spots never should be
+   ([decision](decisions/a-checkup-that-stays-here.md)).
 
 ## Critical: nothing closes on a click outside it
 

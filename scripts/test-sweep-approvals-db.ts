@@ -212,7 +212,13 @@ await ok("Lockdown: everything is paused, the answers stay, and they work again 
   assert.equal(list.status, 200);
   assert.equal(list.body.paused, true);
   const items = list.body.items as Item[];
-  assert.ok(items.length === 16 && items.every((i) => i.paused));
+  assert.equal(items.length, 16);
+  assert.deepEqual(items.filter((i) => !i.paused).map((i) => i.id), ["cheaper_way", "security_check"], "the two that send nothing anywhere");
+  assert.deepEqual(items.filter((i) => i.staysHere).map((i) => i.id), ["cheaper_way", "security_check"]);
+  assert.equal(await verdict(u, "security_check"), "ask", "going on in Lockdown is no yes");
+  await set(u, "security_check", { answer: "general" });
+  assert.equal(await verdict(u, "security_check"), "go_and_tell");
+  assert.equal((await used(u, "security_check"))?.used_count, 1);
   assert.equal(items.find((i) => i.id === "hive_look")?.answer, "dont_ask");
   assert.equal(list.body.unread, false);
   // A mode that can't be read pauses everything as well, and says that it is that.
@@ -327,7 +333,7 @@ await ok("the list: every category, the safest first, in the shape the page read
   }
   for (const i of items) {
     assert.deepEqual(Object.keys(i).sort(),
-      ["answer", "canBeGeneral", "decidedAt", "does", "here", "id", "lastUsedAt", "limit", "name", "paused", "risk"]);
+      ["answer", "canBeGeneral", "decidedAt", "does", "here", "id", "lastUsedAt", "limit", "name", "paused", "risk", "staysHere"]);
     assert.equal(i.limit !== null, i.id === "hive_buy" || i.id === "hive_work", i.id);
   }
   const buy = items.find((i) => i.id === "hive_buy")!;

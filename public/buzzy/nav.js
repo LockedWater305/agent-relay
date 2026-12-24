@@ -366,6 +366,7 @@
       "#bzDock{position:fixed;right:22px;bottom:22px;z-index:45;display:flex;align-items:center;gap:10px;font-family:system-ui,-apple-system,\"Segoe UI\",Roboto,sans-serif;font-size:16px;line-height:1.4}",
       "#bzDock [hidden]{display:none!important}",
       "#bzGear{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:44px;height:44px;min-width:0;min-height:0;margin:0;padding:0;border-radius:50%;border:1px solid #3a3a3a;background:#161616;color:#d6d6d6;box-shadow:0 6px 18px rgba(0,0,0,.45);cursor:pointer;transition:color .15s,border-color .15s}",
+      "#bzGearNew{position:absolute;right:-6px;top:-6px;min-width:18px;height:18px;padding:0 4px;box-sizing:border-box;background:#f2f2f2;color:#141414;font-size:12px;line-height:18px;font-weight:800;text-align:center;pointer-events:none}",
       "#bzGear svg{width:22px;height:22px;display:block;transition:transform .25s}",
       "#bzGear:hover,#bzGear[aria-expanded='true']{color:var(--bzag-text, var(--bz-accent));border-color:var(--bz-accent);background:#161616}",
       "#bzGear[aria-expanded='true'] svg{transform:rotate(45deg)}",
@@ -1893,8 +1894,8 @@
     // Same call as Library: unpin it and let the shelf scroll clear of it. Desktop keeps
     // the pinned bar.
     document.documentElement.classList.toggle("bz-on-recipes", section() === "recipes");
-    // Approvals is a list of answers: the bar scrolls away there too.
-    document.documentElement.classList.toggle("bz-on-approvals", section() === "approvals");
+    // Approvals is a list of answers, and Checkup one of findings: the bar scrolls away there too.
+    document.documentElement.classList.toggle("bz-on-approvals", section() === "approvals" || section() === "checkup");
     // Video book (QA bug F, room 17135): the Talk head stack rendered above the book
     // list at 360/390/430. The book list is the page — unpin the head so it scrolls
     // away, same call as the recipes shelf. section() returns "video-book" for
@@ -2287,6 +2288,11 @@
       '<div class="bzs-h" role="heading" aria-level="3">Approvals</div>',
       '<div class="bzs-row"><span class="bzs-muted">What BeeZilla may do without asking you</span><a class="bzs-link" href="/buzzy/approvals">Open</a></div>',
       "</div>",
+      // Weak spots, where AI use goes, and what BeeZilla may spend and did (checkup.html).
+      '<div class="bzs-sec" data-bzs="checkup">',
+      '<div class="bzs-h" role="heading" aria-level="3">Checkup</div>',
+      '<div class="bzs-row"><span class="bzs-muted" id="bzCheckupLine">Weak spots, AI use, and what BeeZilla did for you</span><a class="bzs-link" href="/buzzy/checkup">Open</a></div>',
+      "</div>",
       // Every option and setting on one page, with a search, for when one isn't where you looked.
       '<div class="bzs-sec" data-bzs="all">',
       '<div class="bzs-row"><span class="bzs-muted">Can’t find a setting?</span><a class="bzs-link" href="/buzzy/options">All options</a></div>',
@@ -2397,6 +2403,7 @@
       // sections were hidden here and this one was missed).
       sec("planner").hidden = !on;
       sec("approvals").hidden = !on;
+      sec("checkup").hidden = !on;
       sec("all").hidden = !on;
     }
     function paintAccount(name, email) {
@@ -2530,12 +2537,43 @@
       });
     }
 
+    // Once for each full load: with a standing yes the server checks for weak spots, at most once a day,
+    // and says how many wait to be looked at. That is a small number at the gear and a line in Settings:
+    // it covers nothing, moves nothing, and goes away when the Checkup page is opened. Without a yes
+    // nothing is looked at (src/lib/buzzy/checkup.ts).
+    var fresh = document.createElement("span");
+    fresh.id = "bzGearNew";
+    fresh.setAttribute("aria-hidden", "true");
+    fresh.hidden = true;
+    dock.appendChild(fresh);
+    function waiting(n) {
+      var words = n + (n === 1 ? " thing" : " things") + " to look at in your checkup";
+      fresh.hidden = !n;
+      fresh.textContent = n > 9 ? "9+" : n ? String(n) : "";
+      gear.setAttribute("aria-label", n ? "Settings, " + words : "Settings");
+      document.getElementById("bzCheckupLine").textContent = n ? words.charAt(0).toUpperCase() + words.slice(1) : "Weak spots, AI use, and what BeeZilla did for you";
+      q('a[href^="/buzzy/checkup"]').setAttribute("href", n ? "/buzzy/checkup#weak" : "/buzzy/checkup");
+    }
+    window.addEventListener("bz:checkup", function (e) { waiting((e.detail && e.detail.tell) || 0); });
+    var checked = false;
+    function dailyCheckup() {
+      if (checked || !readIdentityCache()) return;
+      checked = true;
+      setTimeout(function () {
+        fetch("/api/buzzy/checkup/daily", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}" })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) { if (d && d.ok && d.tell > 0 && section() !== "checkup") waiting(d.tell); })
+          .catch(function () { /* another day */ });
+      }, 4000);
+    }
+
     dock.syncPage = function () {
       var hide = onSignInPage(), sign = document.getElementById("privacyBtn");
       gear.hidden = hide;
       if (sign) sign.hidden = hide;
       if (hide) close(false);
       else loadMode();
+      if (!hide) dailyCheckup();
     };
     dock.syncPage();
     micPill(live);
