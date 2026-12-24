@@ -367,6 +367,17 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_brain_touches: "DELETE FROM buzzy_brain_touches WHERE user_id = $1 RETURNING 1",
   buzzy_brain_tidy: "DELETE FROM buzzy_brain_tidy WHERE user_id = $1 RETURNING 1",
   buzzy_agent_starters: "DELETE FROM buzzy_agent_starters WHERE user_id = $1 RETURNING 1",
+  // Trading in the practice Hive (0104), children first, and what BeeZilla may do without asking.
+  // A trade goes when either side's account does.
+  buzzy_hive_notes: "DELETE FROM buzzy_hive_notes WHERE user_id = $1 RETURNING 1",
+  buzzy_hive_asks: "DELETE FROM buzzy_hive_asks WHERE user_id = $1 RETURNING 1",
+  buzzy_hive_honey: "DELETE FROM buzzy_hive_honey WHERE user_id = $1 RETURNING 1",
+  buzzy_hive_purses: "DELETE FROM buzzy_hive_purses WHERE user_id = $1 RETURNING 1",
+  buzzy_hive_trades: "DELETE FROM buzzy_hive_trades WHERE from_user_id = $1 OR to_user_id = $1 RETURNING 1",
+  buzzy_hive_offers: "DELETE FROM buzzy_hive_offers WHERE user_id = $1 RETURNING 1",
+  buzzy_hive_posts: "DELETE FROM buzzy_hive_posts WHERE user_id = $1 RETURNING 1",
+  buzzy_hive_installs: "DELETE FROM buzzy_hive_installs WHERE user_id = $1 RETURNING 1",
+  buzzy_approvals: "DELETE FROM buzzy_approvals WHERE user_id = $1 RETURNING 1",
   // This computer and the cloud (0085): on the website, the computers linked to the account
   // (their keys stop working) and any link code it said yes to; in the app on a computer, its
   // link to a cloud account, what it knew was in both places, and questions waiting for a yes.
