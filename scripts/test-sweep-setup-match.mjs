@@ -75,7 +75,7 @@ each("mode", ["not the middle one", "not the last one", "I don't want the first 
 each("mode", ["maybe the middle one", "Advocate, I guess", "Lockdown or Advocate", "I'm not sure", "I don't know", "perhaps open", "either one"], doubt);
 
 // Close to a name, and not it.
-each("mode", ["open the door", "open my boards", "look down", "avocado", "add a cat", "lockdown the house", "the fifth one", "right one", "I opened a shop", "one two three", "the weather is nice", "next month I'm in Regina", "BeeZilla", "", "   ", "...", "[music]", "asdf qwer"], none);
+each("mode", ["open the door", "open my boards", "look down", "avocado", "add a cat", "lockdown the house", "the fifth one", "right one", "I opened a shop", "one two three", "the weather is nice", "next month I'm in Paris", "BeeZilla", "", "   ", "...", "[music]", "asdf qwer"], none);
 // Names count only on the step that asks.
 each("privacy", ["open", "advocate", "ten percent", "the middle one"], none);
 

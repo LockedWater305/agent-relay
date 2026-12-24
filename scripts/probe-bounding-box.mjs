@@ -68,7 +68,7 @@ const command = (page, turn, words, reply) => page.evaluate(([t, q, a]) => {
   const ev = (o) => window.__bzTrace(Object.assign({ turn: t, state: "done", at: 0 }, o));
   ev({ id: "s1", kind: "chat", label: "Chat", detail: q });
   ev({ id: "s2", kind: "step", label: "Load memory", detail: "3 things remembered", after: "s1", at: 120, ms: 90 });
-  ev({ id: "s3", kind: "step", label: "Look it up on the web", detail: "weather, Regina", after: "s2", at: 260, ms: 800 });
+  ev({ id: "s3", kind: "step", label: "Look it up on the web", detail: "weather, Paris", after: "s2", at: 260, ms: 800 });
   ev({ id: "s4", kind: "step", label: "Write the reply", after: "s3", at: 1100, ms: 900 });
   ev({ id: "m1", kind: "model", label: "grok-4.7", model: "x-ai/grok-4.7", provider: "OpenRouter", where: "cloud", into: "s4", at: 1110, ms: 850 });
   ev({ id: "s5", kind: "output", label: "Sent to chat", after: "s4", at: 2000 });
@@ -122,7 +122,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN |
 try {
   for (const [w, h] of [[1440, 900], [1280, 800], [390, 844], [320, 640]]) {
     const page = await open(browser, w, h);
-    await command(page, "t1", "What's the weather like?", "Sunny in Regina, 4°C this afternoon. A light jacket is enough.");
+    await command(page, "t1", "What's the weather like?", "Sunny in Paris, 4°C this afternoon. A light jacket is enough.");
     await settle(page);
     await shot(page, `${w}-opening`);
     const m = await look(page);
