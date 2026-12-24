@@ -91,9 +91,10 @@ await ok("taken back, newest first: the schema and every row are as they were; l
   assert.deepEqual({ ...now, buzzy_page_shares: others(now.buzzy_page_shares!) }, { ...before.contents, buzzy_page_shares: others(before.contents.buzzy_page_shares!) });
 });
 await ok("taken back twice does no harm, and they can run again after that", async () => {
-  // A second run of 0111's way back has no column left to look at, so it is the one that says so.
+  // A second run of 0111's way back has no column left to look at, and 0115's no table: these two say so,
+  // and their transaction undoes itself. The schema below has to be untouched all the same.
   for (const f of fresh.toReversed()) await db.transaction(async (tx) => { await tx.exec(readFileSync(downOf(f), "utf8")); }).catch((e: Error) => {
-    assert.match(e.message, /column "?(?:paused_at|made_in)"? does not exist/, `${f}: ${e.message}`);
+    assert.match(e.message, f.startsWith("0115") ? /relation "buzzy_hive_trades" does not exist/ : /column "?(?:paused_at|made_in)"? does not exist/, `${f}: ${e.message}`);
   });
   assert.deepEqual(await schema(), before.schema);
   for (const f of fresh) await db.exec(up(f));

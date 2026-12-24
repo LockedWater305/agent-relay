@@ -173,7 +173,7 @@ export async function stopPost(sql: Sql, me: Actor, kind: "need" | "skill", id: 
     UPDATE buzzy_hive_posts SET state = ${as}, updated_at = now()
      WHERE id = ${id} AND install_id = ${me.id} AND kind = ${kind} AND state IN ('asking', 'open') RETURNING *`;
   if (!rows[0]) {
-    if (await readPost(sql, me, id)) throw refuse.notNow();
+    if ((await readPost(sql, me, id))?.kind === kind) throw refuse.notNow();
     throw refuse.notFound();
   }
   await sql`UPDATE buzzy_hive_asks SET state = 'gone', decided_at = now() WHERE state = 'waiting' AND trade_id IS NULL AND (need_id = ${id} OR skill_id = ${id})`;
