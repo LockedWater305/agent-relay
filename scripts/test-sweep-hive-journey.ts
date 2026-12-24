@@ -168,7 +168,6 @@ await ok("weeks in Lockdown aren't held against anybody: the work can still be l
   await s.buyer.mode("lockdown");
   await s.buyer.mode("advocate");
   await later(run, s.hive, 8 * DAY);
-  await run("UPDATE buzzy_privacy_mode SET updated_at = updated_at - interval '8 days' WHERE user_id = $1", [s.buyer.id]);
   assert.equal((await s.buyer.market()).trades[0]!.state, "returned");
   await addsUp(run, s.hive);
 });

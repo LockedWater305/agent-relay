@@ -170,6 +170,7 @@ export async function later(run: Run, hive: string, seconds: number): Promise<vo
     await run(`UPDATE buzzy_hive_${t} SET created_at = created_at - make_interval(secs => $2::float8), updated_at = updated_at - make_interval(secs => $2::float8) WHERE hive = $1`, [hive, seconds]);
   }
   await run(`UPDATE buzzy_hive_trades SET next_at = next_at - make_interval(secs => $2::float8) WHERE hive = $1`, [hive, seconds]);
+  await run(`UPDATE buzzy_privacy_mode SET updated_at = updated_at - make_interval(secs => $2::float8) WHERE user_id IN (SELECT user_id FROM buzzy_hive_installs WHERE hive = $1)`, [hive, seconds]);
   await run(`UPDATE buzzy_hive_posts SET ends_at = ends_at - make_interval(secs => $2::float8) WHERE hive = $1`, [hive, seconds]);
   await run(`UPDATE buzzy_hive_asks SET created_at = created_at - make_interval(secs => $2::float8), decided_at = decided_at - make_interval(secs => $2::float8) WHERE hive = $1`, [hive, seconds]);
 }
