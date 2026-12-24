@@ -221,6 +221,24 @@ export async function run(browser, check) {
     check(`not on a sign-in page (${path})`, page.url().endsWith(path) && await page.locator(BAR).count() === 0 && asked(hive) === 0, { url: page.url(), log: hive.log });
     await page.close();
   }
+  // What was asked for comes first: not while an answer is on its way, and right after it, any answer.
+  for (const during of [true, false]) {
+    const hive = hiveStandIn(), waits = hive.question;
+    hive.question = null;
+    const { page } = await openPage(browser, { width: 1280, hive });
+    await page.waitForTimeout(2200);
+    hive.question = waits;
+    await page.evaluate(() => window.__bzTurnStart("Make an infographic"));
+    if (during) {
+      await page.evaluate(() => window.BeeZillaAsk.check());
+      await page.waitForTimeout(3500);
+      check("not while BeeZilla is answering", await page.locator(BAR).count() === 0);
+    }
+    await page.evaluate(() => window.__bzTurnDone({ ok: true, reply: "Here it is." }));
+    const came = await page.waitForSelector(BAR, { state: "visible", timeout: 6000 }).then(() => true, () => false);
+    check(during ? "then right after the answer" : "an ordinary answer brings it, without waiting for the next minute", came);
+    await page.close();
+  }
   // Something she only wants to say: OK is "go on", and Close ends it.
   {
     const hive = hiveStandIn();
