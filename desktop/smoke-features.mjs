@@ -92,7 +92,7 @@ async function ask(method, path, body, { token = at.token, raw = false, ms = 60_
   const text = await res.text();
   let j = null;
   if (!raw) { try { j = JSON.parse(text); } catch { /* the step says what it got */ } }
-  return { status: res.status, text, j };
+  return { status: res.status, to: res.headers.get("location"), text, j };
 }
 /** The same, when anything but a good answer is a failure. */
 async function good(method, path, body, o) {
@@ -173,6 +173,10 @@ try {
     must(p.mode === "advocate" && p.saved === false && p.openAvailable === false, "the mode is not as on a new install", p);
     must((await good("GET", "/api/buzzy/ai-key")).key.saved === false, "a key is saved already");
     must((await good("GET", "/api/buzzy/sessions")).sessions.length === 0, "there are conversations already");
+    // A first visit may be led to setup; smoke-window.mjs looks at what the window makes of it.
+    const talk = await ask("GET", "/buzzy/talk", undefined, { raw: true });
+    must(talk.status === 200 || (talk.status === 302 && talk.to === "/buzzy/setup"), "Talk leads somewhere else", `${talk.status} ${talk.to}`);
+    return talk.to ? `Talk leads to ${talk.to}` : "Talk opens";
   });
 
   await step("a message is answered and both sides are kept", async () => {

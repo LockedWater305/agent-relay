@@ -1,6 +1,7 @@
 // What the installer is made from (desktop/package.json, desktop/dist.mjs): everything it names is
 // there, the tests that open the packaged app are not in it, its lockfile is about the same app, and
-// a Mac build says why it wants the microphone (macOS refuses it silently otherwise).
+// a Mac build says why it wants the microphone (macOS refuses it silently otherwise). And the main
+// process reads console messages the way the packed Electron hands them over.
 //
 // Run: node scripts/test-sweep-desktop-packaging.mjs   (run by run-sweep-tests.mjs)
 import assert from "node:assert/strict";
@@ -46,3 +47,8 @@ console.log(`  ok   the ${seen.size} scripts the runtime starts or imports are a
 assert.deepEqual([build.mac.target, build.mac.identity, build.mac.hardenedRuntime], [["dir"], "-", false]);
 assert.match(build.mac.extendInfo.NSMicrophoneUsageDescription, /BeeZilla/);
 console.log("  ok   the Mac build is a folder to try, not a release, and asks for the microphone in words");
+
+// Electron 35 moved the text onto the event; the separate arguments are on their way out.
+const heard = [...read("desktop/main.mjs").matchAll(/\.on\("console-message", \((.*?)\) =>/g)].map((m) => m[1]);
+assert.ok(heard.length >= 2 && heard.every((h) => h === "{ message }"), `a window reads its console by the old arguments: ${heard.join(" | ")}`);
+console.log("  ok   both windows read console messages from the event");
