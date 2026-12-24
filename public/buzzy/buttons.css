@@ -68,7 +68,7 @@
     .bzag-item, .bzag-add, .bzag-toggle, .bzag-pick, .bzag-sw, .bzag-emo, #bzAgentsTab, .bz-hist-bot,
     .wb-sk-ink, .wb-menu-colours button, #palette button, .star,
     /* The parts of one shape that fold into each other: shapes.css draws the whole row. */
-    .bz-chain > *, .gs-steps > button, .gs-modes > button, .gs-shares > button, .pa-row > button, .pa-modes > button,
+    .bz-chain > *, .gs-steps > button, .gs-modes > button, .gs-shares > button, .pa-row > button, .pa-modes > button, .pa-shares > button,
     .hv-switch > .btn,
     /* Handles you drag, the round microphone of a call. */
     .bz-rs, .handle, .vs-mic)) {

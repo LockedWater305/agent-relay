@@ -154,7 +154,7 @@ html:has(#pvPage) #bzHead { position: static; }
   #bzAskBar .bzq-title, #bzAskBar .bzq-row > .bzq-acts, #bzAskBar .bzq-side, #bzAskBar .bzq-more, #bzAskBar .bzq-bad { grid-column: 1 / -1; }
   .bzq .bzq-title { font-size: 19px; }
 
-  .bzq .bzq-acts.main .bzq-btn:not(.soft) { flex: 1 1 auto; }
+  .bzq .bzq-acts.main .bzq-btn { flex: 1 1 auto; }
   .bzq-card { padding: 16px 14px 12px; }
 }
 @media (prefers-reduced-motion: reduce) {

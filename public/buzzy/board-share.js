@@ -81,8 +81,9 @@
     var head = make("div", "bsh-head");
     var title = make("h2", "bsh-title", "Share this board");
     title.id = "bshTitle";
-    var x = make("button", "bsh-x", "✕");
+    var x = make("button", "bsh-x");
     x.type = "button";
+    x.setAttribute("data-bz-icon", "close");
     x.setAttribute("aria-label", "Close");
     head.appendChild(title);
     head.appendChild(x);
@@ -162,9 +163,9 @@
       li.appendChild(words);
       var b = null;
       if (way.id === "link") {
-        if (w.on || w.can) b = button(w.on ? "See the link" : "Make a link", w.on ? "" : "primary", function () { link(s); });
+        if (w.on || w.can) b = button(w.on ? "See the link" : "Make a link", w.on ? "" : "primary bsh-go", function () { link(s); });
       } else if (w.on && !w.all) b = button("Stop sharing", "bsh-stop", function () { change(s, way, false); });
-      else if (!w.on && w.can) b = button("Share", "primary", function () { ask(s, way); });
+      else if (!w.on && w.can) b = button("Share", "primary bsh-go", function () { ask(s, way); });
       if (b) {
         // Read out alone, "Share" says too little.
         b.setAttribute("aria-label", b.textContent + ": " + way.name.toLowerCase());
@@ -190,7 +191,7 @@
     clear(s.body);
     s.body.appendChild(make("p", "bsh-ask", s.now[way.id].ask || ""));
     var row = make("div", "bsh-row");
-    var yes = button(way.yes, "primary", function () { change(s, way, true); });
+    var yes = button(way.yes, "primary bsh-go", function () { change(s, way, true); });
     var no = button("Not now", "", function () { list(s, way.id); });
     row.appendChild(yes);
     row.appendChild(no);
@@ -245,7 +246,7 @@
       clear(s.body);
       s.body.appendChild(make("p", "bsh-ask", trouble(res)));
       var row = make("div", "bsh-row");
-      var again = button("Try again", "primary", function () { s.say("Trying again…"); load(s); });
+      var again = button("Try again", "primary bsh-go", function () { s.say("Trying again…"); load(s); });
       row.appendChild(again);
       row.appendChild(button("Close", "", s.close));
       s.body.appendChild(row);

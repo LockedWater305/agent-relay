@@ -785,7 +785,7 @@
         if (t && !mic && !(aloud && aloud.heard)) t.scrollIntoView({ block: "end" });
         toggleMic();
       } }, icon("mic", "gs-i-mic"), icon("stop", "gs-i-stop")) : null,
-      el("button.gs-go" + (undecided() ? "" : ".primary"), { on: function () { if (mustPick()) nudge(); else next(); } }, goWords()));
+      el("button.gs-go" + (undecided() ? ".is-skip" : ".primary"), { on: function () { if (mustPick()) nudge(); else next(); } }, goWords()));
   }
   /** `fresh`: another step, so the focus goes to its title. Otherwise a press changed this one: the box keeps its words. */
   function draw(fresh) {

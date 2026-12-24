@@ -592,6 +592,7 @@ html[data-theme="light"] #bzAgents .bz-co-mark { --hex-line: #8d8d86; --hex-fill
 html[data-theme="light"] #bzAgents .bz-co-name { color: #1c1c1c; }
 html[data-theme="light"] #bzAgents .bzag-toggle { color: #5d5d58; }
 html[data-theme="light"] #bzAgents .bzag-toggle:hover { background: #ebebe6; color: #1c1c1c; }
+html[data-theme="light"] #bzAgents .bzag-hexbox, html[data-theme="light"] #bzAgents .bzag-peek { background: #fff7d1; border-color: #e7d377; color: #7a5d00; }
 html[data-theme="light"] #bzAgents .bzag-addrow { background: linear-gradient(180deg, rgba(246, 246, 244, 0), #f6f6f4 22%); }
 
 @media print { #bzAgents, #bzAgentsTab, #bzAgentsModal { display: none !important; } html.bz-has-agents { padding-left: 0 !important; } }

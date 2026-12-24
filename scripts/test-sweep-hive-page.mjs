@@ -219,7 +219,7 @@ async function page(kind, { room = 1240, change } = {}) {
   p.all = (sel) => p.root.querySelectorAll(sel);
   p.text = (sel) => p.$(sel)?.textContent ?? "";
   p.settle = async () => { for (let i = 0; i < 40; i += 1) await new Promise((r) => setImmediate(r)); };
-  p.button = (words, inside = p.root) => inside.querySelectorAll(".btn").filter((b) => b.textContent.trim().startsWith(words) && b.offsetParent)[0];
+  p.button = (words, inside = p.root) => inside.querySelectorAll(".btn, .hv-bar").filter((b) => b.textContent.trim().startsWith(words) && b.offsetParent)[0];
   p.press = async (words, inside) => { const b = typeof words === "string" ? p.button(words, inside) : words; if (!b) throw new Error(`no button "${words}" in ${kind}`); b.click(); await p.settle(); return b; };
   p.key = async (key, more) => { const e = doc.activeElement.fire("keydown", { key, ...more }); await p.settle(); return e; };
   p.tick = async (ms) => { const t = [...p.timers].find(([, x]) => x.ms === ms); if (!t) throw new Error("no timer of " + ms); p.timers.delete(t[0]); t[1].f(); await p.settle(); };
