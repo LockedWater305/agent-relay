@@ -126,7 +126,9 @@
   var openSays = "";
 
   // Resolves { ok, status, confirmNeeded, confirm }. Nothing here throws.
+  var saving = 0, sent = 0; // choices on their way to the account, and how many have gone
   function save(body) {
+    saving++; sent++;
     return fetch("/api/buzzy/privacy", {
       method: "PUT",
       credentials: "same-origin",
@@ -138,7 +140,7 @@
         return { ok: false, status: r.status, confirmNeeded: r.status === 409 && !!j && j.code === "confirm_needed", confirm: j && j.confirm,
           code: j && j.code, error: j && typeof j.error === "string" ? j.error : "" };
       });
-    }).catch(function () { return { ok: false, status: 0 }; });
+    }).catch(function () { return { ok: false, status: 0 }; }).then(function (res) { saving--; return res; });
   }
 
   function tell(name, detail) {
@@ -318,15 +320,16 @@
     onAccount = e.newValue;
     tell("bz:privacy", { mode: e.newValue });
   });
-  // Chosen on another device: asked again when somebody comes back to this page, and when the Hive says
-  // Lockdown is on (agents.js). What was chosen here meanwhile, or still waits to be saved, stands.
+  // Chosen on another device: asked again when somebody comes back to this page, and when the open Hive
+  // window hears another mode from the server (agents.js). What was chosen here stands: an answer that
+  // was asked for while a choice was on its way may be older than that choice.
   var lookedAt = Date.now();
   function lookAgain() {
-    if (!sure || Date.now() - lookedAt < 3000) return;
+    if (!sure || saving || owed() || Date.now() - lookedAt < 3000) return;
     lookedAt = Date.now();
-    var mine = asked;
+    var mine = sent;
     ask().then(function (j) {
-      if (!j || !j.saved || mine !== asked || owed()) return;
+      if (!j || !j.saved || mine !== sent || owed()) return;
       if (account && j.owner !== account) return; // somebody else signed in: the next page sorts that out
       onAccount = j.mode;
       if (j.mode !== read()) apply(j.mode);

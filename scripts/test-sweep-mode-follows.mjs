@@ -34,7 +34,9 @@ function browser(who) {
         if (put && who.hold) await who.hold;
         if (who.down) return { ok: false, status: 500, json: async () => ({}) };
         if (put) who.mode = JSON.parse(init.body).mode;
-        const body = { ok: true, mode: who.mode, saved: true, sharing: who.mode === "open", owner: "a" };
+        const says = who.mode;
+        if (!put && who.slow) await who.slow; // what it says was true when it was asked
+        const body = { ok: true, mode: says, saved: true, sharing: says === "open", owner: "a" };
         return { ok: true, status: 200, json: async () => body };
       },
     });
@@ -79,6 +81,19 @@ function browser(who) {
   await picked;
   await settle();
   ok(there.mode() === "advocate" && who.mode === "advocate", "which then reaches the account", who.mode);
+
+  // Asked while a Lockdown chosen here is still on its way: the account's old answer comes in last.
+  let save, answer; who.hold = new Promise((r) => { save = r; }); who.slow = new Promise((r) => { answer = r; });
+  const locking = there.window.BeeZillaMode.pick("lockdown");
+  there.later(60000);
+  there.comesBack();
+  await settle();
+  save(); who.hold = null;
+  await locking;
+  answer(); who.slow = null;
+  await settle();
+  ok(there.mode() === "lockdown" && who.mode === "lockdown", "an old answer that comes in after the Lockdown was saved doesn't undo it", there.mode());
+  await there.window.BeeZillaMode.pick("advocate");
 
   // A Lockdown the account doesn't have yet is never undone by the account's older answer.
   who.down = true;
