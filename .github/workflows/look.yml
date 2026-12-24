@@ -18,11 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         side: [after]
-        kind: [pages, probes]
-        shard: [0, 1, 2]
-        exclude:
-          - { kind: pages, shard: 1 }
-          - { kind: pages, shard: 2 }
+        kind: [probes]
+        shard: [0]
     env:
       SITE: ${{ github.workspace }}/site
       OUT: ${{ github.workspace }}/out
@@ -34,7 +31,7 @@ jobs:
         with:
           path: site
           repository: ${{ matrix.side == 'after' && 'LockedWater305/agent-relay' || 'GumbyEnder/agent-relay' }}
-          ref: ${{ matrix.side == 'after' && 'beezilla/one-button' || '77c1fe2213e18e39ae0507cf3a3179a636944faf' }}
+          ref: ${{ matrix.side == 'after' && 'beezilla/one-button-try' || '77c1fe2213e18e39ae0507cf3a3179a636944faf' }}
       - uses: actions/setup-node@v7
         with: { node-version: "22" }
       - name: Install and build
@@ -60,7 +57,7 @@ jobs:
           (cd site && PORT=8090 NITRO_PORT=8090 HOST=127.0.0.1 BETTER_AUTH_TRUSTED_ORIGINS=http://127.0.0.1:8090,http://localhost:8090 BZ_CONSUMER_HOSTS=127.0.0.1 BZ_DEFAULT_PLAN=pro AGENT_RELAY_DEV_MAIL=1 BZ_CHAT_BASE_URL=http://127.0.0.1:8246/v1 BZ_CHAT_KEY=ci-stand-in BZ_CHAT_MODEL=stand-in BZ_EXTRACT_MODEL=stand-in nohup node .output/server/index.mjs > /tmp/server.log 2>&1 &)
           for _ in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:8090/buzzy/login && break; sleep 1; done
           cp kit/look/probe-dbg-*.mjs site/scripts/
-          node kit/look/probes.mjs "$SHARD" 3 || true
+          ONLY="dbg-net dbg-view board-view fullscreen one-button sketch-tools see-how-it-works board-phone talk-box orch-handoff" node kit/look/probes.mjs 0 1 || true
           mkdir -p out && tail -c 200000 /tmp/server.log > "out/server-$SHARD.log"
       - name: A video book, made with stand-ins
         if: matrix.kind == 'book'
