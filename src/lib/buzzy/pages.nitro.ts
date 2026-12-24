@@ -171,7 +171,9 @@ async function startsWithSetup(event: H3Event, page: string, query: URLSearchPar
     const setup = await import("./setup");
     if (!setup.mayBeFirstVisit({
       env: process.env, page, query: query.keys(),
-      shell: Boolean(getHeader(event, "x-bz-shell")), cookie: Boolean(getHeader(event, "cookie")),
+      shell: Boolean(getHeader(event, "x-bz-shell")),
+      // The app on a computer has no cookie: its window signs every request with a header.
+      cookie: Boolean(getHeader(event, "cookie") || (isLocalApp() && getHeader(event, "authorization"))),
     })) return false;
     const facts = (async () => {
       const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
@@ -180,7 +182,8 @@ async function startsWithSetup(event: H3Event, page: string, query: URLSearchPar
       const { getSql } = await import("@/lib/db");
       return setup.firstVisitFacts(await getSql(), user.id);
     })();
-    return setup.goesToSetup(await answerWithin(facts, SESSION_CHECK_MS));
+    // The app's very first open is also when its database is made, which takes longer than a visit may.
+    return setup.goesToSetup(await answerWithin(facts, isLocalApp() ? 20_000 : SESSION_CHECK_MS));
   } catch {
     return false;
   }
