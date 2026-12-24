@@ -36,7 +36,9 @@ export function skillView(p: PostRow): SkillView {
   const kind = kindOf(p.skill)!;
   const record = trackRecord({ delivered: Number(p.delivered), starsSum: Number(p.stars_sum), starsCount: Number(p.stars_count) });
   const t = { honey: Number(p.honey), days: Number(p.days), record };
-  return { id: p.id, mine: true, skill: kind.id, skillName: kind.name, words: skillWords(kind, t), ...t, until: day(p.ends_at), state: p.state as SkillView["state"] };
+  return { id: p.id, mine: true, skill: kind.id, skillName: kind.name, words: skillWords(kind, t), ...t, until: day(p.ends_at),
+    // One that ran out reads as stopped: either way it is down, and the person can put it up again.
+    state: p.state === "asking" || p.state === "open" ? p.state : "stopped" };
 }
 
 export function offerView(f: OfferRow, mine: boolean, tradeId: string | null): OfferView {
@@ -113,6 +115,7 @@ async function wordsFor(sql: Sql, me: Actor, a: AskRow, o: HiveOptions): Promise
   return "";
 }
 
+const UNDER_WAY: ReadonlySet<string> = new Set(["agreeing", "making", "delivered"]);
 const PAUSED = `EXISTS (SELECT 1 FROM buzzy_privacy_mode pm WHERE pm.user_id IN (t.from_user_id, t.to_user_id) AND pm.mode = 'lockdown') AS paused`;
 
 export async function readTrade(sql: Sql, me: Actor, id: string): Promise<TradeView | null> {
@@ -146,12 +149,13 @@ export const emptyMarket = (say: string): Market => ({
 
 export async function marketView(sql: Sql, me: Actor, o: HiveOptions): Promise<Market> {
   const posts = await sql<PostRow>`
-    SELECT * FROM buzzy_hive_posts WHERE install_id = ${me.id} AND (state IN ('asking', 'open') OR updated_at > now() - interval '30 days') ORDER BY created_at DESC LIMIT 60`;
+    SELECT * FROM buzzy_hive_posts WHERE install_id = ${me.id} AND (state IN ('asking', 'open') OR updated_at > now() - interval '30 days')
+     ORDER BY (state IN ('asking', 'open')) DESC, created_at DESC LIMIT 60`;
   // Offers to me, once they have come in, and the ones made for me.
   const offers = await sql<OfferRow & { trade_id: string | null }>`
     SELECT f.*, t.id AS trade_id FROM buzzy_hive_offers f LEFT JOIN buzzy_hive_trades t ON t.offer_id = f.id
      WHERE ((f.to_install = ${me.id} AND f.shown_at <= now()) OR f.from_install = ${me.id}) AND (f.state = 'waiting' OR f.updated_at > now() - interval '30 days')
-     ORDER BY f.created_at DESC LIMIT 100`;
+     ORDER BY (f.state = 'waiting') DESC, f.created_at DESC LIMIT 200`;
   const mySkills = posts.filter((p) => p.kind === "skill" && p.state === "open").map((p) => p.skill);
   // What others look for, when it is something this person offers.
   const others = mySkills.length ? await sql<PostRow>`
@@ -160,7 +164,8 @@ export async function marketView(sql: Sql, me: Actor, o: HiveOptions): Promise<M
        AND NOT EXISTS (SELECT 1 FROM buzzy_privacy_mode m WHERE m.user_id = p.user_id AND m.mode = 'lockdown')
      ORDER BY p.id LIMIT 20` : [];
   const trades = await sql.query<TradeRow & { paused: boolean }>(
-    `SELECT t.*, ${PAUSED} FROM buzzy_hive_trades t WHERE $1::text IN (t.seller_install, t.buyer_install) ORDER BY t.updated_at DESC LIMIT 60`, [me.id]);
+    `SELECT t.*, ${PAUSED} FROM buzzy_hive_trades t WHERE $1::text IN (t.seller_install, t.buyer_install)
+      ORDER BY (t.state IN ('agreeing', 'making', 'delivered')) DESC, t.updated_at DESC LIMIT 60`, [me.id]);
   const waiting = await waitingAsks(sql, me);
   const purse = await purseOf(sql, me.id);
 
@@ -187,7 +192,8 @@ export async function marketView(sql: Sql, me: Actor, o: HiveOptions): Promise<M
     skills: posts.filter((p) => p.kind === "skill").map(skillView),
     offers: byId(offers).map((f) => offerView(f, f.from_install === me.id, f.trade_id)),
     ideas, asks: await askViews(sql, me, waiting, o), question: await questionFor(sql, me, o),
-    trades: trades.map((t) => tradeView(t, me)),
+    // What is under way first. Not the latest first: trades that move together would sit together.
+    trades: [...byId(trades.filter((t) => UNDER_WAY.has(t.state))), ...byId(trades.filter((t) => !UNDER_WAY.has(t.state)))].map((t) => tradeView(t, me)),
     notes: notes.map((n): NoteView => ({ id: Number(n.id), at: iso(n.created_at), line: n.line })),
   };
 }

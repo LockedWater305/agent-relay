@@ -94,14 +94,17 @@ async function openPurse(sql: Sql, installId: string, userId: string): Promise<v
 /** This account's own install in its Hive. Made the first time it is asked for. */
 export async function myInstall(sql: Sql, userId: string, o: HiveOptions = {}): Promise<Actor> {
   const hive = o.hive ?? hiveOf(userId);
-  const read = () => sql<{ id: string }>`
-    SELECT id FROM buzzy_hive_installs WHERE hive = ${hive} AND user_id = ${userId} AND kind = 'person' LIMIT 1`;
+  const read = () => sql<{ id: string; purse: boolean }>`
+    SELECT i.id, EXISTS (SELECT 1 FROM buzzy_hive_purses p WHERE p.install_id = i.id) AS purse
+      FROM buzzy_hive_installs i WHERE i.hive = ${hive} AND i.user_id = ${userId} AND i.kind = 'person' LIMIT 1`;
   let rows = await read();
   if (!rows.length) {
     await sql`INSERT INTO buzzy_hive_installs (id, user_id, hive, kind) VALUES (${freshId("in")}, ${userId}, ${hive}, 'person') ON CONFLICT DO NOTHING`;
     rows = await read();
-    await openPurse(sql, rows[0]!.id, userId);
   }
+  // Apart from the install, and looked at every time: a first look that broke off halfway, or two at
+  // once, must not leave somebody without a purse.
+  if (!rows[0]!.purse) await openPurse(sql, rows[0]!.id, userId);
   return { id: rows[0]!.id, userId, hive, kind: "person" };
 }
 
@@ -115,7 +118,9 @@ export async function installOf(sql: Sql, id: string): Promise<Actor | null> {
 /** Fill a practice Hive with made-up installs. Asked twice, filled once: each has its own seat. */
 export async function fillHive(sql: Sql, me: Actor, crowd: ReadonlyArray<ReadonlyArray<Terms & { skill: string }>>): Promise<void> {
   if (!crowd.length) return;
-  const there = await sql<{ n: number }>`SELECT count(*)::int AS n FROM buzzy_hive_installs WHERE hive = ${me.hive} AND kind = 'made_up'`;
+  // Counted by their purses, which come last: a crowd that was only half made is finished.
+  const there = await sql<{ n: number }>`
+    SELECT count(*)::int AS n FROM buzzy_hive_installs i JOIN buzzy_hive_purses p ON p.install_id = i.id WHERE i.hive = ${me.hive} AND i.kind = 'made_up'`;
   if (Number(there[0]?.n ?? 0) >= crowd.length) return;
   const rows = crowd.map((skills, seat) => ({ id: freshId("in"), seat, skills }));
   await sql.query(

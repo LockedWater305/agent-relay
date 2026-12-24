@@ -34,23 +34,23 @@ async function main() {
 
     const zip = await filesOf(ME);
     const approvals = await lines(zip, "approvals.csv");
-    assert.equal(approvals[0], "kind,answer,most_honey_a_month,most_pieces_a_month,decided_at");
+    assert.equal(approvals[0], "what,answer,honey_a_month,times_a_month,decided_at");
     assert.ok(approvals.some((l) => l.startsWith("hive_buy,general,100,")), approvals.join(" / "));
     const needs = await lines(zip, "hive_needs_and_skills.csv");
     assert.equal(needs.length, 2, "only their own, never a made-up person's: " + needs.join(" / "));
     assert.match(needs[1]!, /^need,infographics,2,7,either,40,,/);
-    const trades = await lines(zip, "hive_trades.csv");
-    assert.match(trades[1]!, /^you got it,infographics,2,/);
+    const trades = await lines(zip, "hive_practice_trades.csv");
+    assert.match(trades[1]!, /^buying,infographics,2,/);
     const said = [approvals, needs, trades].flat().join("\n");
     const others = await sql<{ id: string; user_number: string }>`
       SELECT i.id, p.user_number FROM buzzy_hive_installs i LEFT JOIN buzzy_hive_posts p ON p.install_id = i.id WHERE i.kind = 'made_up' AND i.user_id = ${ME}`;
     assert.ok(others.length > 0 && others.every((o) => !said.includes(o.id) && (!o.user_number || !said.includes(o.user_number))), "nothing that names the other side");
 
     const none = await filesOf("nobody-in-the-hive");
-    for (const name of ["approvals.csv", "hive_needs_and_skills.csv", "hive_trades.csv"]) assert.equal(none.file(name), null, `${name}: no row, no file`);
+    for (const name of ["approvals.csv", "hive_needs_and_skills.csv", "hive_practice_trades.csv"]) assert.equal(none.file(name), null, `${name}: no row, no file`);
 
     await deleteAccountData(sql, ME);
-    assert.equal((await filesOf(ME)).file("hive_trades.csv"), null);
+    assert.equal((await filesOf(ME)).file("hive_practice_trades.csv"), null);
     assert.ok((await filesOf(OTHER)).file("approvals.csv"), "somebody else's stay");
     console.log("hive export: passed");
   } finally {

@@ -42,10 +42,13 @@ export async function takeOffer(sql: Sql, buyer: Actor, offerId: string, o: Hive
   const s = splitOf(Number(priced[0]!.honey));
   try {
     const rows = await again(() => sql.query<TradeRow>(
-      `WITH o AS (
+      `WITH up AS (
+         -- Held first, so a need that is being stopped right now is either stopped or bought for.
+         SELECT id FROM buzzy_hive_posts WHERE id = (SELECT need_id FROM buzzy_hive_offers WHERE id = $1::text) AND state = 'open' FOR UPDATE),
+       o AS (
          UPDATE buzzy_hive_offers SET state = 'yes', updated_at = now()
           WHERE id = $1::text AND to_install = $3::text AND state = 'waiting'
-            AND (need_id IS NULL OR EXISTS (SELECT 1 FROM buzzy_hive_posts n WHERE n.id = need_id AND n.state = 'open'))
+            AND (need_id IS NULL OR EXISTS (SELECT 1 FROM up))
             AND ${notLocked("buzzy_hive_offers.user_id, $4::text")}
           RETURNING *),
        n AS (
@@ -102,7 +105,7 @@ export async function callOff(sql: Sql, tradeId: string, why: string, reopen = t
      f AS (UPDATE buzzy_hive_offers o SET state = 'gone', updated_at = now() FROM t WHERE o.id = t.offer_id),
      q AS (UPDATE buzzy_hive_asks a SET state = 'gone', decided_at = now() FROM t WHERE a.trade_id = t.id AND a.state = 'waiting'),
      n AS (
-       UPDATE buzzy_hive_posts p SET state = 'open', updated_at = now() FROM t
+       UPDATE buzzy_hive_posts p SET state = 'open', slot = NULL, updated_at = now() FROM t
         WHERE $3::boolean AND p.id = t.need_id AND p.state = 'closed' AND p.ends_at > now() AND ${notLocked("p.user_id")})
      SELECT * FROM t`, [tradeId, why, reopen]);
   return rows[0] ?? null;
@@ -126,6 +129,8 @@ export async function accept(sql: Sql, buyer: Actor, tradeId: string, stars: num
   const rows = await again(() => sql.query<TradeRow>(
     `WITH t AS (
        SELECT * FROM buzzy_hive_trades WHERE id = $1::text AND buyer_install = $2::text AND state = 'delivered'
+          -- Without a purse to put it in, the honey stays set aside.
+          AND (maker_honey = 0 OR EXISTS (SELECT 1 FROM buzzy_hive_purses w WHERE w.install_id = seller_install))
           AND ${notLocked("from_user_id, to_user_id")} FOR UPDATE),
      b AS (
        UPDATE buzzy_hive_purses p SET held = p.held - t.honey, updated_at = now() FROM t WHERE p.install_id = t.buyer_install),

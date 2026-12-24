@@ -59,11 +59,15 @@ CREATE TABLE IF NOT EXISTS buzzy_hive_posts (
   stars_sum      INTEGER NOT NULL DEFAULT 0 CHECK (stars_sum >= 0),
   stars_count    INTEGER NOT NULL DEFAULT 0 CHECK (stars_count >= 0),
   state          TEXT NOT NULL DEFAULT 'asking' CHECK (state IN ('asking', 'open', 'closed', 'stopped', 'ended')),
+  slot           SMALLINT,                        -- which of an install's few places it takes while it is up
   shown_at       TIMESTAMPTZ,                     -- a random moment after it was approved
   ends_at        TIMESTAMPTZ NOT NULL,
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Only so many at once, and one skill of a kind, also when two windows ask together.
+CREATE UNIQUE INDEX IF NOT EXISTS buzzy_hive_posts_slot_idx ON buzzy_hive_posts (install_id, kind, slot) WHERE state IN ('asking', 'open');
+CREATE UNIQUE INDEX IF NOT EXISTS buzzy_hive_posts_skill_idx ON buzzy_hive_posts (install_id, skill) WHERE kind = 'skill' AND state IN ('asking', 'open');
 CREATE INDEX IF NOT EXISTS buzzy_hive_posts_open_idx ON buzzy_hive_posts (hive, kind, state, skill);
 CREATE INDEX IF NOT EXISTS buzzy_hive_posts_install_idx ON buzzy_hive_posts (install_id, kind, created_at DESC);
 CREATE INDEX IF NOT EXISTS buzzy_hive_posts_user_idx ON buzzy_hive_posts (user_id);
@@ -92,6 +96,7 @@ CREATE TABLE IF NOT EXISTS buzzy_hive_offers (
 CREATE UNIQUE INDEX IF NOT EXISTS buzzy_hive_offers_once_idx ON buzzy_hive_offers (need_id, from_install) WHERE need_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS buzzy_hive_offers_to_idx ON buzzy_hive_offers (to_install, state);
 CREATE INDEX IF NOT EXISTS buzzy_hive_offers_from_idx ON buzzy_hive_offers (from_install, state);
+CREATE INDEX IF NOT EXISTS buzzy_hive_offers_skill_idx ON buzzy_hive_offers (skill_id) WHERE skill_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS buzzy_hive_offers_user_idx ON buzzy_hive_offers (user_id);
 
 CREATE TABLE IF NOT EXISTS buzzy_hive_trades (
@@ -133,6 +138,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS buzzy_hive_trades_need_idx ON buzzy_hive_trade
   WHERE need_id IS NOT NULL AND state NOT IN ('returned', 'called_off');
 CREATE INDEX IF NOT EXISTS buzzy_hive_trades_seller_idx ON buzzy_hive_trades (seller_install, state);
 CREATE INDEX IF NOT EXISTS buzzy_hive_trades_buyer_idx ON buzzy_hive_trades (buyer_install, state);
+CREATE INDEX IF NOT EXISTS buzzy_hive_trades_hive_idx ON buzzy_hive_trades (hive, state);
 CREATE INDEX IF NOT EXISTS buzzy_hive_trades_from_idx ON buzzy_hive_trades (from_user_id);
 CREATE INDEX IF NOT EXISTS buzzy_hive_trades_to_idx ON buzzy_hive_trades (to_user_id);
 
@@ -157,6 +163,7 @@ CREATE TABLE IF NOT EXISTS buzzy_hive_asks (
   decided_at  TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS buzzy_hive_asks_waiting_idx ON buzzy_hive_asks (install_id, subject) WHERE state = 'waiting';
+CREATE INDEX IF NOT EXISTS buzzy_hive_asks_trade_idx ON buzzy_hive_asks (trade_id) WHERE trade_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS buzzy_hive_asks_user_idx ON buzzy_hive_asks (user_id, state, created_at);
 
 -- Made-up honey: what an install has, and what is set aside for trades that are under way.

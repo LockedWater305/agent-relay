@@ -8,7 +8,7 @@
 import type { Sql } from "@/lib/db";
 import { accept, agree, callOff, deliver, runOut } from "./deals";
 import { madeUpCrowd } from "./madeUp";
-import { buy, insertNeed, makeOffer, openPost, rankFor, sellersOf, shownBy, stopPost, suggest, type Seller } from "./market";
+import { askMaker, buy, insertNeed, makeOffer, openPost, rankFor, sellersOf, shownBy, stopPost, suggest, type Seller } from "./market";
 import { AMOUNTS, DAYS, HONEY_STEPS, MADE_UP_INSTALLS } from "./settings";
 import { stepUp } from "./numbers";
 import { fillHive, locked, notLocked, paceOf, type Actor, type HiveOptions, type PostRow, type TradeRow } from "./store";
@@ -32,6 +32,7 @@ export async function move(sql: Sql, me: Actor, o: HiveOptions): Promise<void> {
   if (madeUp > 0) await fillHive(sql, me, madeUpCrowd(madeUp));
   await runOut(sql, me.hive);
   await endOldSignals(sql, me.hive);
+  await pickUp(sql, me.hive, o);
   if (madeUp > 0) await madeUpBuyers(sql, me, o);
   await bringOffers(sql, me.hive, o);
   await chooseOffers(sql, me.hive, o);
@@ -46,6 +47,44 @@ async function endOldSignals(sql: Sql, hive: string): Promise<void> {
     SELECT p.*, i.kind AS by FROM buzzy_hive_posts p JOIN buzzy_hive_installs i ON i.id = p.install_id
      WHERE p.hive = ${hive} AND p.state IN ('asking', 'open') AND p.ends_at <= now()`;
   for (const p of old) await stopPost(sql, actorOf(p), p.kind, p.id, "ended").catch(() => null);
+}
+
+/** How long a step may take before it counts as broken off, in seconds. */
+const BROKEN_OFF = 30;
+
+/**
+ * A step of more than one statement can break off in between: the server stops, or a statement fails.
+ * No honey ever hangs in that, but a question could be missing, or be left about something that is
+ * over. So what doesn't add up is finished here, the way the last answer said.
+ */
+async function pickUp(sql: Sql, hive: string, o: HiveOptions): Promise<void> {
+  await sql`
+    UPDATE buzzy_hive_asks a SET state = 'gone', decided_at = now() WHERE a.hive = ${hive} AND a.state = 'waiting' AND (
+      EXISTS (SELECT 1 FROM buzzy_hive_posts p WHERE p.id IN (a.need_id, a.skill_id) AND p.state NOT IN ('asking', 'open'))
+      OR EXISTS (SELECT 1 FROM buzzy_hive_offers f WHERE f.id = a.offer_id AND f.state <> 'waiting')
+      OR EXISTS (SELECT 1 FROM buzzy_hive_trades t WHERE t.id = a.trade_id AND t.state <> 'agreeing'))`;
+  // What a one-time look found is there for a day.
+  await sql`UPDATE buzzy_hive_offers SET state = 'gone', updated_at = now()
+    WHERE hive = ${hive} AND need_id IS NULL AND state = 'waiting' AND created_at < now() - interval '1 day'`;
+  const posts = await sql<PostRow & { said: string | null }>`
+    SELECT p.*, (SELECT a.state FROM buzzy_hive_asks a WHERE (a.need_id = p.id OR a.skill_id = p.id) AND a.category IN ('hive_seek', 'hive_offer') ORDER BY a.created_at DESC LIMIT 1) AS said
+      FROM buzzy_hive_posts p WHERE p.hive = ${hive} AND p.state = 'asking' AND p.updated_at < now() - make_interval(secs => ${BROKEN_OFF})
+       AND NOT EXISTS (SELECT 1 FROM buzzy_hive_asks a WHERE (a.need_id = p.id OR a.skill_id = p.id) AND a.state = 'waiting')`;
+  for (const p of posts) {
+    if (p.said === "yes") await openPost(sql, p.id, o);
+    else await sql`UPDATE buzzy_hive_posts SET state = 'stopped', updated_at = now() WHERE id = ${p.id} AND state = 'asking'`;
+  }
+  const trades = await sql<TradeRow & { said: string | null }>`
+    SELECT t.*, (SELECT a.state FROM buzzy_hive_asks a WHERE a.trade_id = t.id ORDER BY a.created_at DESC LIMIT 1) AS said
+      FROM buzzy_hive_trades t JOIN buzzy_hive_installs s ON s.id = t.seller_install AND s.kind = 'person'
+     WHERE t.hive = ${hive} AND t.state = 'agreeing' AND t.updated_at < now() - make_interval(secs => ${BROKEN_OFF})
+       AND NOT EXISTS (SELECT 1 FROM buzzy_hive_asks a WHERE a.trade_id = t.id AND a.state = 'waiting')`;
+  for (const t of trades) {
+    const maker: Actor = { id: t.seller_install, userId: t.from_user_id, hive, kind: "person" };
+    if (t.said === "no") await callOff(sql, t.id, "seller_said_no");
+    else if (t.said !== "yes") await askMaker(sql, maker, t, o);
+    else if ((await agree(sql, maker, t.id, o)) === "no_honey") await callOff(sql, t.id, "not_enough_honey", false);
+  }
 }
 
 const openNeeds = (sql: Sql, hive: string, olderThan: number): Promise<NeedRow[]> => sql.query<NeedRow>(
@@ -64,7 +103,10 @@ async function bringOffers(sql: Sql, hive: string, o: HiveOptions): Promise<void
     const fits = (s: Seller) => {
       const honey = s.terms.honey * Number(need.amount);
       return s.actor.id !== need.install_id && !had.has(s.actor.id) && s.terms.days <= Number(need.days)
-        && (need.pay !== "free" || honey === 0) && (need.pay !== "honey" || honey > 0) && (need.max_honey === null || honey <= Number(need.max_honey));
+        && (need.pay !== "free" || honey === 0) && (need.pay !== "honey" || honey > 0)
+        // A person's offer over the limit goes out too and is simply never suggested. If it didn't, a
+        // few installs with different prices could read off what somebody is willing to pay.
+        && (s.actor.kind === "person" || need.max_honey === null || honey <= Number(need.max_honey));
     };
     const could = all.filter(fits);
     const people = could.filter((s) => s.actor.kind === "person");
@@ -156,11 +198,15 @@ async function nextSteps(sql: Sql, hive: string, o: HiveOptions): Promise<void> 
  * Called by setMode (openBoards.ts) and again by whoever looks at the Hive in Lockdown.
  */
 export async function leaveHive(sql: Sql, userId: string): Promise<void> {
-  const agreeing = await sql<{ id: string }>`
-    SELECT id FROM buzzy_hive_trades WHERE state = 'agreeing' AND (from_user_id = ${userId} OR to_user_id = ${userId})`;
-  await sql`UPDATE buzzy_hive_posts SET state = 'stopped', updated_at = now() WHERE user_id = ${userId} AND state IN ('asking', 'open')`;
+  // Each statement sees for itself that Lockdown really is on. Whoever calls this may only have
+  // failed to read the mode, and that is a reason to do nothing, not to take everything down.
+  const really = "EXISTS (SELECT 1 FROM buzzy_privacy_mode pm WHERE pm.user_id = $1::text AND pm.mode = 'lockdown')";
+  const agreeing = await sql.query<{ id: string }>(
+    `SELECT id FROM buzzy_hive_trades WHERE state = 'agreeing' AND $1::text IN (from_user_id, to_user_id) AND ${really}`, [userId]);
+  await sql.query(`UPDATE buzzy_hive_posts SET state = 'stopped', updated_at = now()
+    WHERE buzzy_hive_posts.user_id = $1::text AND state IN ('asking', 'open') AND ${really}`, [userId]);
   for (const t of agreeing) await callOff(sql, t.id, "stopped");
-  await sql`UPDATE buzzy_hive_offers SET state = 'gone', updated_at = now() WHERE state = 'waiting'
-    AND (user_id = ${userId} OR to_install IN (SELECT id FROM buzzy_hive_installs WHERE user_id = ${userId}))`;
-  await sql`DELETE FROM buzzy_hive_asks WHERE user_id = ${userId} AND state = 'waiting'`;
+  await sql.query(`UPDATE buzzy_hive_offers SET state = 'gone', updated_at = now() WHERE state = 'waiting' AND ${really}
+    AND (buzzy_hive_offers.user_id = $1::text OR to_install IN (SELECT i.id FROM buzzy_hive_installs i WHERE i.user_id = $1::text))`, [userId]);
+  await sql.query(`DELETE FROM buzzy_hive_asks WHERE buzzy_hive_asks.user_id = $1::text AND state = 'waiting' AND ${really}`, [userId]);
 }

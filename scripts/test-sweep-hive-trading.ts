@@ -365,6 +365,118 @@ await ok("no answer, no look, no work: each ends by itself, and the honey goes b
   await everyDrop("test:late");
 });
 
+await ok("a signal ends by itself after thirty days, with its offers and its question", async () => {
+  const p = new Person();
+  const r = await p.post("needs", { skill: "logos", days: 7 });
+  await p.post(`asks/${r.ask.id}`, { answer: "yes" });
+  const s = await p.post("skills", { skill: "icons", honey: 10, days: 7 });
+  await p.post(`asks/${s.ask.id}`, { answer: "yes" });
+  await p.until("a suggestion", (m) => m.asks[0]);
+  await run("UPDATE buzzy_hive_posts SET ends_at = now() - interval '1 minute' WHERE id IN ($1, $2)", [r.need.id, s.skill.id]);
+  const m = await p.market();
+  assert.deepEqual([m.needs.find((x) => x.id === r.need.id)!.state, m.skills[0]!.state, m.asks.length], ["ended", "stopped", 0]);
+  assert.ok(m.offers.filter((f) => f.needId === r.need.id).every((f) => f.state === "gone"));
+});
+
+console.log("\nWhen something breaks off halfway\n");
+
+await ok("a first look that broke off leaves nobody without a purse, and no honey is lost", async () => {
+  const p = new Person();
+  await p.market();
+  await run("DELETE FROM buzzy_hive_honey WHERE user_id = $1", [p.id]);
+  await run("DELETE FROM buzzy_hive_purses WHERE user_id = $1", [p.id]);
+  const m = await p.market();
+  assert.equal(m.honey, 100);
+  const [r] = await run("SELECT count(*)::int AS n FROM buzzy_hive_purses WHERE user_id = $1", [p.id]) as any[];
+  assert.equal(r.n, 61);
+  await everyDrop(hiveOf(p.id));
+});
+
+await ok("honey isn't paid into a purse that isn't there", async () => {
+  const p = new Person();
+  const r = await p.post("needs", { skill: "logos", pay: "honey", maxHoney: 80, days: 7 });
+  await p.post(`asks/${r.ask.id}`, { answer: "yes" });
+  const f = await p.until("an offer", (m) => m.offers.find((x) => x.honey > 0));
+  const t = (await p.post(`offers/${f.id}/answer`, { answer: "yes" })).trade;
+  await p.until("the work", (m) => m.trades.find((x) => x.state === "delivered"));
+  for (const from of ["honey", "purses"]) await run(`DELETE FROM buzzy_hive_${from} WHERE install_id = (SELECT seller_install FROM buzzy_hive_trades WHERE id = $1)`, [t.id]);
+  await p.refused(`trades/${t.id}/accept`, {}, 409, "not_now");
+  assert.equal((await p.market()).held, f.honey);
+  // The look just now gave the maker a purse, so it can go on.
+  await p.post(`trades/${t.id}/accept`);
+  await everyDrop(hiveOf(p.id));
+});
+
+await ok("a mode that can't be read stops everything and takes nothing down", async () => {
+  const p = new Person();
+  const r = await p.post("needs", { skill: "logos", days: 7 });
+  const broken = ((strings: TemplateStringsArray, ...values: unknown[]) =>
+    /FROM buzzy_privacy_mode WHERE user_id/.test(strings.join("?")) ? Promise.reject(new Error("gone for a moment")) : sql(strings, ...values)) as unknown as Sql;
+  (broken as unknown as { query: unknown }).query = sql.query;
+  const seen = await hiveRoute(broken, p.id, "GET", "market", null, PRACTICE);
+  assert.equal(seen.body.locked, true);
+  assert.equal((await hiveRoute(broken, p.id, "POST", "needs", { skill: "logos" }, PRACTICE)).status, 403);
+  const m = await p.market();
+  assert.deepEqual([m.locked, m.needs[0]!.state, m.asks[0]!.id], [false, "asking", r.ask.id]);
+});
+
+await ok("an answer that was given but not carried out is carried out later, and nothing is asked twice", async () => {
+  const p = new Person();
+  const yes = await p.post("needs", { skill: "logos", days: 7 });
+  const no = await p.post("needs", { skill: "icons", days: 7 });
+  const lost = await p.post("needs", { skill: "slides", days: 7 });
+  await run("UPDATE buzzy_hive_asks SET state = 'yes' WHERE id = $1", [yes.ask.id]);
+  await run("UPDATE buzzy_hive_asks SET state = 'no' WHERE id = $1", [no.ask.id]);
+  await run("DELETE FROM buzzy_hive_asks WHERE id = $1", [lost.ask.id]);
+  assert.ok((await p.market()).needs.every((x) => x.state === "asking"), "picked up while it could still be under way");
+  await run("UPDATE buzzy_hive_posts SET updated_at = now() - interval '1 minute' WHERE user_id = $1 AND state = 'asking'", [p.id]);
+  const m = await p.market();
+  assert.deepEqual([yes, no, lost].map((r) => m.needs.find((x) => x.id === r.need.id)!.state), ["open", "stopped", "stopped"]);
+});
+
+await ok("a maker who was never asked, or whose answer got lost, isn't forgotten", async () => {
+  const o: HiveOptions = { ...TOGETHER, hive: "test:lost" };
+  const buyer = new Person(o), maker = new Person(o);
+  const s = await maker.post("skills", { skill: "logos", honey: 10, days: 3 });
+  await maker.post(`asks/${s.ask.id}`, { answer: "yes" });
+  for (const [lose, ends] of [["DELETE FROM buzzy_hive_asks WHERE id = $1", "asked"], ["UPDATE buzzy_hive_asks SET state = 'yes' WHERE id = $1", "making"], ["UPDATE buzzy_hive_asks SET state = 'no' WHERE id = $1", "called_off"]] as const) {
+    const r = await buyer.post("needs", { skill: "logos", days: 7 });
+    await buyer.post(`asks/${r.ask.id}`, { answer: "yes" });
+    const f = await buyer.until("an offer", (x) => x.offers.find((y) => y.needId === r.need.id));
+    const id = (await buyer.post(`offers/${f.id}/answer`, { answer: "yes" })).trade.id;
+    const ask = (await maker.until("a question", (x) => x.asks.find((a) => a.tradeId === id)));
+    await run(lose, [ask.id]);
+    await run("UPDATE buzzy_hive_trades SET updated_at = now() - interval '1 minute' WHERE id = $1", [id]);
+    const m = await maker.market();
+    const t = m.trades.find((x) => x.id === id)!;
+    if (ends === "asked") {
+      const again = m.asks.find((a) => a.tradeId === id)!;
+      await maker.post(`asks/${again.id}`, { answer: "no" });
+    } else assert.equal(t.state, ends);
+  }
+  await everyDrop("test:lost");
+});
+
+await ok("no question stays about something that is over", async () => {
+  const p = new Person();
+  const r = await p.post("needs", { skill: "logos", days: 7 });
+  await p.post(`asks/${r.ask.id}`, { answer: "yes" });
+  await p.until("a suggestion", (m) => m.asks[0]);
+  await run("UPDATE buzzy_hive_posts SET state = 'stopped' WHERE id = $1", [r.need.id]);
+  const m = await p.market();
+  assert.deepEqual([m.asks, m.question], [[], null]);
+});
+
+await ok("twenty at once: five needs up, one skill of a kind", async () => {
+  const p = new Person();
+  await p.market();
+  const needs = await Promise.all(Array.from({ length: 20 }, () => p.call("POST", "needs", { skill: "logos" })));
+  assert.equal(needs.filter((x) => x.status === 200).length, 5);
+  assert.ok(needs.filter((x) => x.status !== 200).every((x) => x.body.code === "too_many"));
+  const skills = await Promise.all(Array.from({ length: 10 }, () => p.call("POST", "skills", { skill: "logos", honey: 10, days: 7 })));
+  assert.equal(skills.filter((x) => x.status === 200).length, 1);
+});
+
 console.log("\nLockdown\n");
 
 await ok("switched on: signals and questions are gone, nothing shows, and every write is refused", async () => {
