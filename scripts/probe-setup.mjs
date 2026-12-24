@@ -172,7 +172,7 @@ try {
     check("Yes shares, with the yes sent along", who.mode === "open" && who.puts.at(-1)[1].confirm === true, who.puts.at(-1));
     await radios.nth(0).click();
     await says(page, /Your mode is Lockdown/);
-    check("the bar above shows the same mode", (await page.getAttribute("#privacyBtn", "data-mode")) === "lockdown", await page.getAttribute("#privacyBtn", "data-mode"));
+    check("the sign beside the gear shows the same mode", (await page.getAttribute("#privacyBtn", "data-mode")) === "lockdown", await page.getAttribute("#privacyBtn", "data-mode"));
 
     await page.click("#setupNext");
     await at(page, "background");
@@ -209,7 +209,7 @@ try {
     const m = await look(page);
     check("arriving by the shell draws the same page", m.row.length === 8 && m.pan <= 0 && m.row.every((b) => b.fits), m.row.map((b) => Math.round(b.w)));
     await page.click("#privacyBtn");
-    check("the bar's privacy button opens with one press", await page.locator("#privacyPop").isVisible(), "closed again");
+    check("the mode's sign opens Settings with one press", await page.locator('#bzSettings [data-bzs="mode"]').isVisible(), "closed again");
     check("no script error", !page.bzErrors.length, page.bzErrors);
     await page.close();
   }
