@@ -26,7 +26,7 @@
  * when someone opens the link, so what is public is what the window listed; later changes
  * stay private until they choose Update. Left out, and said so in the window: pictures,
  * music, 3D models, files and drawings (only their names show), the Memory and the Library,
- * and anything about the account.
+ * the "Who it serves" card, and anything about the account.
  *
  * The "Block searches" tick is on unless the request says `searchBlocked: false`. While it
  * is on the page is served `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` and says
@@ -44,7 +44,7 @@
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
-import { CONSUMER_HOST_LABEL } from "./openBoards";
+import { CONSUMER_HOST_LABEL, staysPrivate } from "./openBoards";
 import { isLocal, modeOf, whyStopped, yesCounts, type IncludeLine, type YesMode } from "./boardShareRules";
 
 export type { IncludeLine };
@@ -85,6 +85,7 @@ export interface PageSnapshot {
 export const NOT_INCLUDED = [
   "pictures, music, 3D models, files and drawings (only their names show)",
   "your Memory and your Library",
+  "the “Who it serves” card",
   "your account details",
 ];
 
@@ -125,15 +126,20 @@ export function includesOf(s: PageSnapshot): IncludeLine[] {
 
 type Built = { ok: true; snapshot: PageSnapshot } | { ok: false; status: number; code: string; error: string };
 
+/**
+ * Two cards stay with their owner whatever is shared: "Who it serves" (openBoards.ts), and BeeZilla's own
+ * "How it works" (kind "trace"), which tells its owner what their last commands did.
+ */
+const goesOut = (c: { kind?: unknown }) => !staysPrivate(c) && clip(c.kind, 24).trim().toLowerCase() !== "trace";
+
 /** The copy of what is in front of this person, from their own rows. */
 export async function buildSnapshot(sql: Sql, userId: string, boardId: string, now = new Date()): Promise<Built> {
   if (!BOARD_ID.test(boardId) || !(await ownsBoard(sql, userId, boardId))) {
     return { ok: false, status: 404, code: "not_your_conversation", error: "That conversation isn't on your account, so there is nothing of it to share." };
   }
   const stored = await getWhiteboard(sql, userId, boardId);
-  // BeeZilla's own "How it works" card (kind "trace") tells its owner what their last commands did. It isn't
-  // part of what they share: neither the card nor its lines go into the copy, or into the count of it.
-  const raw = (stored?.state?.cards ?? []).filter((c) => c.kind !== "trace");
+  // Neither the cards that stay with their owner nor their lines go into the copy, or into the count of it.
+  const raw = (stored?.state?.cards ?? []).filter(goesOut);
   const kept = new Set(raw.map((c) => String(c.id)));
   const lines = (stored?.state?.links ?? []).filter((l) => kept.has(String(l.from)) && kept.has(String(l.to)));
   const titleOf = new Map<string, string>();
@@ -413,7 +419,8 @@ function shell(title: string, searchBlocked: boolean, inner: string, badge = "Sh
  * only. `how`: a board shared inside BeeZilla (boardShare.ts) says who shared it and with whom.
  */
 export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean, how: { by?: string; badge?: string } = {}): string {
-  const cards = s.cards.map((c) =>
+  // Copies made before 23 December 2026 can still hold a card that stays with its owner: it is not drawn either.
+  const cards = s.cards.filter(goesOut).map((c) =>
     '<li class="card">' +
     `<span class="kind">${esc(c.kind)}</span>` +
     (c.title ? `<h3>${esc(c.title)}</h3>` : "") +

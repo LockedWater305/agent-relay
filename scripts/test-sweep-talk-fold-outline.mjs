@@ -21,7 +21,7 @@ for (const other of ["none", "polygon(14px 0px, calc(100% - 14px) 0px, 100% 50%,
 assert.match(css, /\.talk-bar > \.talk-btn \+ \.talk-field \{[^}]*var\(--tb-dent-h\)[^}]*\}/);
 assert.match(css, /--tb-dent-h: var\(--tb-h\)/);
 assert.match(css.slice(css.indexOf(".talk-bar { --tb-in: 0px; }") - 400), /forced-colors: active\) \{[\s\S]*?\.talk-bar > \.talk-btn \+ \.talk-field \{ clip-path: none !important; \}/);
-// The space it reaches back over is the bar's own gap, wherever a page sets one.
+// The space it reaches back over is the bar's own gap (the second of two, between things side by side), wherever a page sets one.
 for (const name of ["talk.html", "oneboard.css", "whiteboard.css"]) for (const rule of read(name).match(/\.talk-bar\s*\{[^}]*\}/g) || [])
-  assert.doesNotMatch(rule, /[\s;{](?:column-)?gap:\s*[\d.]/, `${name}: set --tb-gap, not gap, or the button and the box come apart: ${rule.slice(0, 80)}`);
+  assert.doesNotMatch(rule, /[\s;{]column-gap:\s*[\d.]|[\s;{]gap:\s*(?:[\d.]+\w*\s*[;}]|[\d.]+\w*\s+[\d.])/, `${name}: set --tb-gap, not gap, or the button and the box come apart: ${rule.slice(0, 80)}`);
 console.log("PASS talk-fold-outline");

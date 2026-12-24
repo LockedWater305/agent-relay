@@ -4,7 +4,7 @@
 #bzHive .bzx-views[hidden], #bzHive .bzx-live[hidden] { display: none; }
 #bzHive .bzx-view {
   all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  flex: 1 1 0; min-width: 0; min-height: 40px; cursor: pointer; text-align: center;
+  flex: 1 1 0; min-width: 0; min-height: 44px; cursor: pointer; text-align: center;
   background: #1d1d1d; color: #cfcfcf; font: 600 13px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 #bzHive .bzx-view > span:first-child { min-width: 0; overflow-wrap: anywhere; }
@@ -21,7 +21,7 @@
 
 .bzx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bzx-honey { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
-.bzx-btn { font: 600 13px/1.25 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 40px; padding-block: 6px; border: 0; background: #2a2a2a; color: #f2f2f2; cursor: pointer; }
+.bzx-btn { font: 600 13px/1.25 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 44px; padding-block: 6px; border: 0; background: #2a2a2a; color: #f2f2f2; cursor: pointer; }
 .bzx-btn:hover { background: #363636; }
 .bzx-btn.is-yes { background: var(--bz-accent); color: var(--bz-accent-ink); }
 .bzx-btn.is-yes:hover { background: color-mix(in srgb, var(--bz-accent) 85%, white); }
@@ -33,7 +33,7 @@
 .bzx-sure { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: #1d1d1d; border-left: 3px solid var(--bz-accent); }
 .bzx-sure p { margin: 0; font-size: 13px; line-height: 1.45; }
 .bzx-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #cfcfcf; }
-.bzx-field input, .bzx-field select { font: inherit; font-size: 16px; min-height: 40px; width: 100%; padding: 6px 10px; background: #121212; color: #f2f2f2; border: 1px solid #5a5a5a; }
+.bzx-field input, .bzx-field select { font: inherit; font-size: 16px; min-height: 44px; width: 100%; padding: 6px 10px; background: #121212; color: #f2f2f2; border: 1px solid #5a5a5a; }
 @media (pointer: coarse), (max-width: 700px) { .bzx-btn, #bzHive .bzx-view, .bzx-field input, .bzx-field select { min-height: 44px; } }
 @media (forced-colors: active) { #bzHive .bzx-view[aria-selected="true"], .bzx-btn.is-yes { outline: 2px solid Highlight; outline-offset: -4px; } }
 
@@ -104,7 +104,7 @@
 #bzHive .bzo-x { flex: 0 0 auto; width: 36px; height: 36px; min-height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 #bzHive .bzo-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; }
 #bzHive .bzo-pay { display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; min-width: 0; font-size: 13px; color: #cfcfcf; }
-#bzHive .bzo-choice { display: flex; align-items: center; gap: 10px; min-height: 36px; font-size: 14px; color: #f2f2f2; cursor: pointer; }
+#bzHive .bzo-choice { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; color: #f2f2f2; cursor: pointer; }
 #bzHive .bzo-bad { color: #ffb4a8; font-size: 13px; line-height: 1.4; }
 #bzHive .bzo-bad:empty { display: none; }
 @media (pointer: coarse), (max-width: 700px) {
@@ -128,7 +128,7 @@
 /* The steps: words, not buttons. The one it is at is the only one in the accent, and the line under the row says it too. */
 #bzHive .bzt-steps { list-style: none; }
 #bzHive .bzt-steps > li {
-  flex: 1 1 auto; min-height: 36px; display: flex; align-items: center; justify-content: center; text-align: center;
+  flex: 1 1 auto; min-height: 44px; display: flex; align-items: center; justify-content: center; text-align: center;
   padding: 4px 14px 4px 15px; background: #1d1d1d; color: #a5a5a5; font-size: 12px; font-weight: 600; line-height: 1.15;
 }
 #bzHive .bzt-steps > li:first-child { padding-left: 8px; }
@@ -147,7 +147,7 @@
 #bzHive .bzt-line .bzt-end { flex: 0 0 auto; margin-left: auto; font-size: 13px; color: #cfcfcf; font-variant-numeric: tabular-nums; }
 #bzHive .bzt-link { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
 #bzHive .bzt-ask { font-weight: 700; color: #fff; }
-#bzHive .bzt-pick { display: flex; align-items: center; gap: 8px; min-height: 40px; background: #2a2a2a; color: #f2f2f2; font-size: 14px; cursor: pointer; }
+#bzHive .bzt-pick { display: flex; align-items: center; gap: 8px; min-height: 44px; background: #2a2a2a; color: #f2f2f2; font-size: 14px; cursor: pointer; }
 #bzHive .bzt-pick:hover { background: #363636; }
 #bzHive .bzt-pick:has(input:checked) { font-weight: 800; background: #404040; }
 #bzHive .bzt-pick:has(input:focus-visible) { outline: 2px solid #fff; outline-offset: -4px; }

@@ -293,7 +293,7 @@ ok("everything on the board and its viewers that loads media by itself goes thro
     "code-monkey.js": [],
     "board-trace.js": [],
     "board-nodes.js": [/au\.src = f\.url;/, /img\.src = "data:image\/jpeg;base64," \+ b64;/],   // a Library file, checked below; bytes in hand
-    "open-boards.js": [/^\s*(?:img|au|v)\.src = u;$/],                   // open-boards addresses only, checked below
+    "open-boards.js": [/^\s*(?:img|au|v)\.src = u;$/, /^\s*node\.src = picture;$/, /^\s*node\.src = video \+ "#t=0\.1";$/],   // open-boards addresses only, checked below
   };
   const LOADS = /\.(?:src|srcset|poster)\s*=(?!=)|setAttribute\(\s*["'](?:src|srcset|poster)["']|<(?:img|video|audio|iframe|source|embed|object)\b[^>]*(?:src|data)=|BeeZillaWave\.(?:player|peaks)\(|new Audio\(|[bB]ackground(?:Image)?\s*=\s*["'`]url|url\(["']?\s*["'`]\s*\+/;
   for (const [name, fine] of Object.entries(FINE)) {
@@ -307,7 +307,10 @@ ok("everything on the board and its viewers that loads media by itself goes thro
     fine.forEach((r, i) => assert.ok(seen.has(i) || /mayLoad/.test(r.source), `${name}: ${r} is no longer there; take it off this list`));
   }
   assert.match(read("board-nodes.js"), /if \(!\/\^\\\/api\\\/buzzy\\\/assets\\\/\\d\+\$\/\.test\(String\(f\.url \|\| ""\)\)\) return;/);
-  assert.match(read("open-boards.js"), /if \(!\/\^\\\/api\\\/buzzy\\\/open-boards\\\/\[A-Za-z0-9_\/-\]\+\$\/\.test\(u\)\) return null;/);
+  const shared = read("open-boards.js");
+  assert.match(shared, /var SHARED_FILE = \/\^\\\/api\\\/buzzy\\\/open-boards\\\/\[A-Za-z0-9_\/-\]\+\$\/;/);
+  assert.match(shared, /if \(!SHARED_FILE\.test\(u\)\) return null;/);
+  assert.match(shared, /if \(SHARED_FILE\.test\(picture\)\) \{[^}]*node\.src = picture;[^}]*\} else if \(SHARED_FILE\.test\(video\)\) \{[^}]*node\.src = video/);
 });
 ok("the helper is on Talk before the board, and goes with Code Monkey to every page", () => {
   const talk = read("talk.html"), at = (n) => talk.indexOf(`<script src="/buzzy/${n}"></script>`);

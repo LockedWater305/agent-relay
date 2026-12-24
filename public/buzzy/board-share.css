@@ -1,6 +1,5 @@
 /* A board's Share (board-share.js): a strip between the board's tools and the board, so it covers
    nothing. The board keeps the height it had and moves down while the strip is open. */
-.wb-share-btn { border-color: #3a4a57; }
 .wb-panel.bzbs-on .wb-body { flex: 0 0 auto; height: var(--bzbs-body, 60vh); }
 #obBoard:has(> .wb-panel.bzbs-on) { height: auto !important; }
 
@@ -41,12 +40,12 @@
 .bzbs-small { color: #aeb6bf; font-size: 0.86rem; }
 .bzbs-acts { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
 .bzbs-btn {
-  box-sizing: border-box; min-height: 40px; padding: 0 1.1rem; display: inline-flex; align-items: center; justify-content: center;
+  box-sizing: border-box; min-height: 44px; padding: 0 1.1rem; display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid #4a525c; background: transparent; color: #e8ebef; font: inherit; font-weight: 600; text-align: center; text-decoration: none; cursor: pointer;
 }
 .bzbs-btn:hover { background: #22272e; }
 .bzbs-yes { background: var(--ob-yellow, #ffc107); border-color: var(--ob-yellow, #ffc107); color: var(--bz-accent-ink, #141414); }
-.bzbs-yes:hover { background: var(--ob-yellow, #ffc107); filter: brightness(1.12); }
+.bzbs-yes:hover { background: var(--ob-yellow, #ffc107); border-color: var(--bz-hover-line, #fff); }
 .bzbs-stop { color: #ff9e96; border-color: #7a3a3a; }
 .bzbs button:disabled { opacity: 0.55; cursor: progress; }
 .bzbs-btn:focus-visible, .bzbs-x:focus-visible { outline: 2px solid currentColor; outline-offset: -5px; }

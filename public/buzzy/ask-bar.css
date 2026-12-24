@@ -57,7 +57,7 @@ html.bz-focus #bzAsk { display: none; }
 #bzAsk .bzask-btn:hover { background: #3d3d3d; }
 #bzAsk .bzask-btn.is-yes { background: var(--bz-accent); color: var(--bz-accent-ink); }
 #bzAsk .bzask-btn.is-yes:hover { background: color-mix(in srgb, var(--bz-accent) 85%, white); }
-#bzAsk .bzask-btn.is-quiet { flex: 0 0 auto; margin: 0; min-height: 40px; background: #262626; }
+#bzAsk .bzask-btn.is-quiet { flex: 0 0 auto; margin: 0; min-height: 44px; background: #262626; }
 #bzAsk .bzask-btn.is-quiet:hover { background: #333; }
 #bzAsk .bz-fold { flex: 0 0 auto; }
 #bzAsk .bz-fold > * { min-width: 74px; }

@@ -29,7 +29,7 @@ check("the arrow keys walk in the order they stand", new RegExp(`var ORDER = \\[
 check("Talk has no mode control: no button, no choices, no question", !/privacyBtn|privacyPop|privacyChip|privacyConfirm|class="[^"]*privacy|data-mode="(advocate|lockdown|open)"/.test(talk));
 check("nothing styles or looks for the old pop-up and pill", readdirSync(at("public/buzzy")).filter((f) => /\.(css|js|html)$/.test(f)).every((f) => !/privacy-pop|privacyPop|privacy-chip|privacyChip|privacyMin|talk-privacy|pp-slider/.test(read("public/buzzy/" + f))));
 const extras = talk.slice(talk.indexOf('<span class="talk-extras">'), talk.indexOf('<p class="talk-drop-hint"'));
-check("Live voice and the paper clip stay on the Talk bar, and nothing else is beside them", [...extras.matchAll(/<button[^>]* id="(\w+)"/g)].map((m) => m[1]).join() === "liveBtn,paperToggle", extras.slice(0, 80));
+check("Live voice and the paper clip stay on the Talk bar, and nothing else is beside them", [...extras.matchAll(/<button[^>]* id="(\w+)"/g)].map((m) => m[1]).join() === "paperToggle,liveBtn", extras.slice(0, 80));
 check("the links under it: what each mode does, setting up, background help", ["/buzzy/setup#mode", "/buzzy/setup", "/buzzy/setup#background"].every((h) => setting.includes(`href="${h}"`)));
 check("a phone's sign is an icon with its word in its label", /classList\.toggle\("bz-hex-icon"/.test(setting) && /#privacyBtn\.bz-hex-icon \.pv-label \{ display: none; \}/.test(css) && /setAttribute\("aria-label", "Mode: " \+ m\.label/.test(setting));
 

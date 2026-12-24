@@ -114,7 +114,7 @@ body[data-bz-active="setup"] :is(#bzNav, .bz-navbar, #bzChrome .bz-co-wrap) { di
 .su-acts { display: flex; flex-wrap: wrap; gap: .6rem; }
 .su-after { margin: 1rem 0 0; max-width: 68ch; }
 /* What a chosen amount means, and why Next waits: inside the card, where the person is looking. */
-.su-strong { margin: 0 1rem 1rem; padding: .6rem .7rem; border-inline-start: 3px solid var(--su-c, #6A6A6A); background: #1D1D1D; color: #F4F4F4; }
+.su-strong { margin: 0 1rem 1rem; padding: .6rem .7rem; border-inline-start: 3px solid var(--su-c, #6A6A6A); background: #1D1D1D; color: #F4F4F4; scroll-margin-block: 4px; }
 .su-first { margin: 0; padding: .6rem 1rem; background: var(--su-c); color: #141414; font-weight: 700; scroll-margin-top: 1rem; }
 
 /* ── Connect an AI ─────────────────────────────────────────────────────────── */

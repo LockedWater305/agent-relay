@@ -20,7 +20,7 @@ const header = section('<div id="bzHead" class="bz-head">', "<!-- The brief is o
 const fit = section("(function wireTalkBar()", "(function wirePaperDrop()");
 const sheetNames = [...html.matchAll(/<link rel="stylesheet" href="\/buzzy\/([\w-]+\.css)"/g)].map(m => m[1]);
 // In the order they stand: Live voice and the paper clip, then the board's own. The Tab key follows it.
-const controls = ["#liveBtn", "#paperToggle", ".wb-new", ".wb-sell-btn", ".wb-fold"];
+const controls = ["#paperToggle", "#liveBtn", ".wb-new", ".wb-sell-btn", ".wb-fold"];
 const cases = [[1280, false], [1024, true], [768, true], [640, false], [390, true], [360, false], [360, true], [320, false], [320, true]];
 const origin = "http://127.0.0.1";
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, headless: true });

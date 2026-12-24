@@ -97,6 +97,8 @@ function measure() {
   const places = document.querySelector("#bzPlaces");
   return {
     tab: tr ? { l: +tr.left.toFixed(1), t: +tr.top.toFixed(1), w: +tr.width.toFixed(1), h: +tr.height.toFixed(1), display: getComputedStyle(tab).display } : null,
+    onRail: tab ? [...tab.querySelectorAll("img, .bz-co-mark")].map((el) => { const b = el.getBoundingClientRect(); return { what: el.tagName === "IMG" ? "face" : "company", l: +b.left.toFixed(1), r: +b.right.toFixed(1), w: +b.width.toFixed(1), h: +b.height.toFixed(1) }; }) : [],
+    railWidth: parseFloat(html.getPropertyValue("--bz-phone-rail")) || 0,
     hits,
     htmlPaddingLeft: html.paddingLeft,
     placesLines: places ? new Set([...places.querySelectorAll("a")].map((a) => Math.round(a.getBoundingClientRect().top))).size : null,
@@ -168,16 +170,22 @@ try {
     const net = rest.clientW === rest.innerW && rest.scrollW === rest.innerW;
     console.log(`${vp.w}x${vp.h} talk  handle ${rest.tab.l},${rest.tab.t} ${rest.tab.w}x${rest.tab.h} · html padding-left ${rest.htmlPaddingLeft} · places ${rest.placesLines} lines · ${rest.clientW}/${rest.scrollW}/${rest.innerW}`);
     if (!net) fail(`${vp.w}x${vp.h} talk: page is not the viewport width`);
+    // The face and the company both have to show, inside the rail: a second child once switched on the
+    // buttons' label padding, which squeezed the face to nothing and widened the rail (2026-12-23).
+    const face = rest.onRail.find((x) => x.what === "face");
+    if (rest.tab.w !== rest.railWidth) fail(`${vp.w}x${vp.h} talk: the rail is ${rest.tab.w}px wide, not ${rest.railWidth}`);
+    if (!face || face.w < 20 || rest.onRail.some((x) => x.w < 20 || x.h < 20 || x.l < -1 || x.r > rest.tab.w + 1)) fail(`${vp.w}x${vp.h} talk: something on the rail is squeezed or cut: ${JSON.stringify(rest.onRail)}`);
+    else console.log(`  ok   on the rail: ${rest.onRail.map((x) => `${x.what} ${x.w}x${x.h}`).join(", ")}`);
     if (rest.hits.length) fail(`${vp.w}x${vp.h} talk at rest: ${rest.hits.map((h) => `"${h.text}" left=${h.left} overlap=${h.overlapX}`).join(", ")}`);
     else console.log(`  ok   0 text boxes under the handle at rest`);
     // It is the only way to the agents and the Hive on a phone: BeeZilla's face shows at its top, and
     // it can be pressed there and all the way down (icon buttons are cut to hexagons, this one isn't).
-    const face = await page.evaluate(() => {
+    const pressed = await page.evaluate(() => {
       const tab = document.getElementById("bzAgentsTab"), i = tab.querySelector("img").getBoundingClientRect(), r = tab.getBoundingClientRect();
       const hit = (y) => tab.contains(document.elementFromPoint(r.left + r.width / 2, y));
       return { face: hit(i.top + i.height / 2), middle: hit(r.top + r.height / 2), low: hit(r.bottom - r.height / 5) };
     });
-    if (!face.face || !face.middle || !face.low) fail(`${vp.w}x${vp.h} talk: the handle is cut off: ${JSON.stringify(face)}`);
+    if (!pressed.face || !pressed.middle || !pressed.low) fail(`${vp.w}x${vp.h} talk: the handle is cut off: ${JSON.stringify(pressed)}`);
     else console.log("  ok   the handle shows BeeZilla's face and can be pressed there and all the way down");
     // The handle is fixed over long content: three scroll positions, same rule.
     for (const y of [320, 900, 1800]) {
@@ -249,6 +257,19 @@ try {
     await page.waitForTimeout(150);
 
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/talk${vp.w}.png` });
+
+    // A window that reaches to the left edge of a phone lies over the rail. As a solid strip above the
+    // page's bar the rail hid the left of the window the mode was chosen in (2026-12-23); that is Settings now.
+    await page.evaluate(() => document.querySelector("#privacyBtn")?.click());
+    await page.waitForSelector("#bzSettings:not([hidden])", { timeout: 5000 });
+    await page.waitForTimeout(300);
+    const pop = await page.evaluate(() => {
+      const p = document.getElementById("bzSettings"), b = p.getBoundingClientRect();
+      const on = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && p.contains(e); };
+      return { l: +b.left.toFixed(1), r: +b.right.toFixed(1), whole: [b.top + 6, (b.top + b.bottom) / 2, b.bottom - 6].every((y) => on(b.left + 6, y) && on(b.right - 6, y)) };
+    });
+    if (!pop.whole) fail(`${vp.w}x${vp.h} talk: something covers an edge of the open Settings window (${pop.l}..${pop.r})`);
+    else console.log(`  ok   the Settings window (${pop.l}..${pop.r}) lies over the rail, whole`);
     await ctx.close();
   }
 
