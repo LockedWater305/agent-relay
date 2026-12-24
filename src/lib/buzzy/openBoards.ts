@@ -165,6 +165,8 @@ export async function readMode(sql: Sql, userId: string): Promise<ModeState> {
 export async function setMode(sql: Sql, userId: string, body: unknown, env: Record<string, string | undefined> = process.env): Promise<Reply> {
   const b = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
   const mode = b.mode;
+  // A page that tries a Lockdown again says whose it is: somebody else may have signed in since.
+  if (b.owner !== undefined && b.owner !== userId) return reply(403, { ok: false, error: "That mode was chosen on another account.", code: "other_account" });
   if (mode !== "advocate" && mode !== "lockdown" && mode !== "open") {
     return reply(400, { ok: false, error: "mode must be advocate, lockdown or open", code: "bad_mode" });
   }
@@ -208,7 +210,7 @@ export async function getModeReply(sql: Sql, userId: string, env: Record<string,
   const m = await readMode(sql, userId);
   const openAvailable = !isLocal(env);
   return reply(200, {
-    ok: true, mode: m.mode, saved: m.saved, defaultMode: DEFAULT_MODE, sharing: m.sharing, openSince: m.openSince,
+    ok: true, owner: userId, mode: m.mode, saved: m.saved, defaultMode: DEFAULT_MODE, sharing: m.sharing, openSince: m.openSince,
     words: MODE_WORDS, confirm: CONFIRM_OPEN, openAvailable, ...(openAvailable ? {} : { openSays: OPEN_NOT_HERE }),
   });
 }

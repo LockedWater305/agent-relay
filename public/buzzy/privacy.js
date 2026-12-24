@@ -36,6 +36,11 @@
  * Lockdown that could not be saved is on in this browser only. The setting says so
  * (BeeZillaMode.unsaved(), event "bz:mode-unsaved"), and this file goes on trying, on the next pages
  * too ("bz.privacy.owed"), until the account has it or the person chooses something else.
+ *
+ * A browser can be shared, so both are kept with the account's id ("bz.privacy.for" and the value of
+ * "bz.privacy.owed"): the next person's account never gets the last one's mode, and a Lockdown that
+ * still waits is saved when its own account is back. Made while no account had answered, they go with
+ * the next one that does; signing out forgets them (nav.js, signOut).
  */
 (function () {
   "use strict";
@@ -70,16 +75,35 @@
     try { v = localStorage.getItem(KEY); } catch (_) { /* private mode */ }
     return MODES[v] ? v : fallback;
   }
+  function get(key) {
+    try { return localStorage.getItem(key) || ""; } catch (_) { return ""; }
+  }
+  function put(key, v) {
+    try { if (v) localStorage.setItem(key, v); else localStorage.removeItem(key); } catch (_) { /* best effort */ }
+  }
+  var account = ""; // the id of the account that answered this page, "" until one has
+  var FOR = "bz.privacy.for"; // whose mode KEY holds, when known
   function write(v) {
-    try { localStorage.setItem(KEY, v); } catch (_) { /* best effort */ }
+    put(KEY, v);
+    put(FOR, account);
   }
-  // Lockdown chosen here that the account does not have yet.
+  // Lockdown chosen here that the account does not have yet: that account's id, or "1" when it isn't known.
   var OWED = "bz.privacy.owed";
-  function owed() {
-    try { return localStorage.getItem(OWED) === "1" && read() === "lockdown"; } catch (_) { return false; }
+  function owedHere() {
+    var by = get(OWED);
+    return !!by && (by === "1" || !account || by === account);
   }
+  function owed() { return owedHere() && read() === "lockdown"; }
   function owe(yes) {
-    try { if (yes) localStorage.setItem(OWED, "1"); else localStorage.removeItem(OWED); } catch (_) { /* best effort */ }
+    if (yes) put(OWED, account || "1");
+    else if (owedHere()) put(OWED, "");
+  }
+  // The account has answered: what waited without a name is this account's.
+  function know(j) {
+    if (typeof j.owner !== "string" || !j.owner) return;
+    account = j.owner;
+    if (get(OWED) === "1") put(OWED, account);
+    if (chosen && get(KEY)) put(FOR, account);
   }
   window.bzPrivacy = read;
   var sure = false;
@@ -152,7 +176,9 @@
     setTimeout(function () {
       trying = false;
       if (!owed()) { sayUnsaved(false); return; }
-      save({ mode: "lockdown" }).then(function (res) {
+      var by = get(OWED);
+      save(by === "1" ? { mode: "lockdown" } : { mode: "lockdown", owner: by }).then(function (res) {
+        if (res.code === "other_account") { sayUnsaved(false); return; } // it waits for its own account
         if (res.ok) { accountHas = true; onAccount = "lockdown"; }
         if (!owed()) {
           // Advocate was chosen while this was on its way: the newer choice is the one that stands.
@@ -251,6 +277,7 @@
     setTimeout(function () {
       ask().then(function (j) {
         if (!j) { askAgain(left - 1); return; }
+        know(j);
         if (j.mode === "lockdown" && read() !== "lockdown") apply("lockdown");
         sure = true;
       }).catch(function () { askAgain(left - 1); });
@@ -258,6 +285,7 @@
   }
   api.ready = ask().then(function (j) {
       if (!j) { askAgain(5); if (owed()) keepTrying(5000); return; }
+      know(j);
       accountHas = j.saved === true;
       if (j.confirm) confirmSaid = j.confirm;
       if (j.openAvailable === false && j.openSays) openSays = String(j.openSays);
@@ -265,16 +293,19 @@
       if (j.mode === "open" && j.sharing === false) j.mode = "advocate";
       if (chosen) { sure = true; return; } // the person chose while this was on its way: their choice stands
       onAccount = j.mode;
-      var local = null;
-      try { local = localStorage.getItem(KEY); } catch (_) { /* best effort */ }
+      var shown = read();
+      if (account && get(FOR) && get(FOR) !== account) put(KEY, ""); // another account's
+      if (account && get(OWED) === account) write("lockdown"); // someone else was here in between
+      var local = get(KEY);
       if (j.mode === "lockdown") owe(false);
-      if (owed()) keepTrying(0); // chosen here and not saved yet: it stays, and goes up now
-      else if (j.saved) { if (j.mode !== read()) apply(j.mode); }
+      if (owed()) { if (shown !== "lockdown") apply("lockdown"); keepTrying(0); } // chosen here and not saved yet: it stays, and goes up now
+      else if (j.saved) { if (j.mode !== read() || j.mode !== shown) apply(j.mode); }
       else if (local === "open") { apply(j.mode); } // an Open kept only in this browser is not a yes
       else if (MODES[local]) { if (local !== j.mode) save({ mode: local }); }
       // A browser-only "open" is never carried up: Open needs a yes on its question.
       // Nothing chosen yet: show the default (Advocate), without saving it as a choice.
-      else if (j.mode !== read()) showDefault(j.mode);
+      else if (j.mode !== shown) showDefault(j.mode);
+      put(FOR, get(KEY) ? account : "");
       sure = true;
     })
     .catch(function () { askAgain(5); if (owed()) keepTrying(5000); });

@@ -251,6 +251,15 @@ await ok("Open is refused without a yes, and nothing changes", async () => {
   assert.equal((await setMode(sql, "ann", { mode: "public" })).status, 400);
 });
 
+await ok("a mode sent for another account is refused, and nothing changes on either", async () => {
+  assert.equal((await getModeReply(sql, "ann")).body.owner, "ann");
+  const r = await setMode(sql, "ann", { mode: "lockdown", owner: "bob" });
+  assert.deepEqual([r.status, r.body.code], [403, "other_account"]);
+  for (const who of ["ann", "bob"]) assert.deepEqual([(await readMode(sql, who)).mode, (await readMode(sql, who)).saved], ["advocate", false], who);
+  assert.equal((await setMode(sql, "cat", { mode: "advocate", owner: "cat" })).status, 200);
+  await sql.query("DELETE FROM buzzy_privacy_mode WHERE user_id = 'cat'");
+});
+
 await ok("with a yes, Open shares and gets a handle; leaving Open stops sharing at once", async () => {
   await goOpen("ann");
   let m = await readMode(sql, "ann");

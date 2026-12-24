@@ -1001,6 +1001,10 @@
       try {
         window.localStorage.removeItem("bz_plan");
         window.localStorage.removeItem("bz_honey");
+        // The mode (privacy.js) is kept with its account's id. Without one, nobody could tell later
+        // whose it was, so it isn't left for the next person who signs in here.
+        if (window.localStorage.getItem("bz.privacy.owed") === "1") window.localStorage.removeItem("bz.privacy.owed");
+        if (!window.localStorage.getItem("bz.privacy.for")) window.localStorage.removeItem("bz.privacy");
       } catch (err) { /* private mode: nothing was stored */ }
       window.location.href = "/buzzy/";
     }).catch(function () {
