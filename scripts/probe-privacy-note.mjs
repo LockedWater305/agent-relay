@@ -5,7 +5,8 @@
 //     outside the bounding box, joined to the Chat card by a red line with the word "Privacy";
 //   - it moves neither the view, the Chat card nor the focus, and the word covers nothing;
 //   - the word leads to it, whole on screen, and back; Esc puts it away; it comes up once;
-//   - it is in nothing the board saves or tells BeeZilla; Settings has the same words again.
+//   - it is in nothing the board saves or tells BeeZilla; Settings has the same words again;
+//   - a key typed into the chat is held, with its three answers in reach.
 // The arithmetic and the server's part are in test-sweep-privacy-note.ts.
 //
 //   node scripts/probe-privacy-note.mjs        CHROME_BIN=<a browser> SHOTS=<folder> (keeps pictures)
@@ -153,6 +154,26 @@ try {
       const s = await page.evaluate(() => { const p = document.getElementById("bzSettings"); document.getElementById("bzNotes").scrollIntoView({ block: "nearest" }); return { sideways: p.scrollWidth - p.clientWidth, open: document.getElementById("bzNotesBtn").getAttribute("aria-expanded") }; });
       await shot(page, `${w}-settings`);
       check(`${on} Settings has the same words, inside its own width`, s.sideways <= 0 && s.open === "true", s);
+    }
+    if (w === 1440 || w === 320) {
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.getElementById("chatInput").disabled);
+      const key = "my key is sk-" + "a1B2c3D4".repeat(5);
+      await page.fill("#chatInput", key);
+      await page.press("#chatInput", "Enter");
+      await page.waitForSelector("#keyHold", { state: "visible" });
+      await shot(page, `${w}-key`);
+      const k = await page.evaluate(() => {
+        const hit = (id) => { const n = document.getElementById(id), r = n.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!e && n.contains(e) && r.left >= 0 && r.right <= innerWidth && r.height >= 36; };
+        return { reach: ["keyHoldOpen", "keyHoldSend", "keyHoldX"].filter((id) => !hit(id)), focus: document.activeElement.id, value: document.getElementById("chatInput").value, chat: document.getElementById("chatMessages").textContent };
+      });
+      check(`${on} a key typed into the chat is held: every answer in reach, the words and the focus still in the box`, k.reach.length === 0 && k.focus === "chatInput" && k.value === key && !k.chat.includes("sk-"), k);
+      await page.keyboard.press("Escape");
+      check(`${on} Esc goes back to writing`, await page.evaluate(() => document.getElementById("keyHold").hidden && document.activeElement.id === "chatInput"), "");
+      await page.click("#chatInput");
+      await page.press("#chatInput", "Enter");
+      await page.click("#keyHoldOpen");
+      check(`${on} Open the key box opens it`, await page.locator("#obKeyTitle").isVisible(), "");
     }
     check(`${on} no page errors`, page.bzErrors.length === 0, page.bzErrors);
     await page.close();

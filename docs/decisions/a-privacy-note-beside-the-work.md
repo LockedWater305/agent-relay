@@ -40,7 +40,12 @@ Kingdom the rules for paid use also hold without billing. The line says so.
 **The quiet line.** Both places where a key is typed (the key box on Talk, and setup's Your AI step) show
 that line as soon as the address or the key's shape is Google's, before anything is saved.
 
-**In the code:** `src/lib/buzzy/privacyNotes.ts` (which kind, once), `migrations/0112_buzzy_privacy_notes.sql`,
+**A key typed into the chat** is held before it goes anywhere, because it would reach the AI and stay in
+the conversation. Talk keeps the words in the box, says that an AI key has its own box, and offers "Open the
+key box" and "Send anyway". It looks at the words in the page only (`looksLikeKey`), and can miss a key.
+Chats on a card of the board and Live voice aren't looked at.
+
+**In the code:** `holdsKey` in `talk.html`, `src/lib/buzzy/privacyNotes.ts` (which kind, once), `migrations/0112_buzzy_privacy_notes.sql`,
 `public/buzzy/privacy-note.js` and `.css`, `public/buzzy/key-check.js`, `board.beside` in `whiteboard.js` (the
 layer and the numbers it lends). Guarded by `scripts/test-sweep-privacy-note.ts` and the real-browser
 `scripts/probe-privacy-note.mjs`.

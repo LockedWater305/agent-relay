@@ -320,6 +320,48 @@ async function main() {
     assert.ok(read("public/buzzy/setup.html").indexOf("/buzzy/key-check.js") < read("public/buzzy/setup.html").indexOf("/buzzy/setup.js"));
   });
 
+  console.log("\nA key typed into the chat\n");
+  await ok("looksLikeKey: keys that name themselves, a long scrambled word on its own or beside the word key; nothing else", () => {
+    // Made up here, in pieces, so that no scanner takes one for real.
+    const x = (n: number) => "a1B2c3D4e5F6g7H8".repeat(8).slice(0, n), hex = "0f3a9c1e7b5d2846".repeat(4);
+    const keys = [
+      "sk-" + x(40), "sk-proj-" + x(60), "sk-ant-api03-" + x(60), "sk-or-v1-" + hex, "AIza" + x(35), "AQ." + x(40), "gsk_" + x(50), "xai-" + x(60), "hf_" + x(34), "r8_" + x(37),
+      "ghp_" + x(36), "github_pat_" + x(60), "AKIA" + "ABCDEFGH12345678", "sk_" + "live_" + x(24), "xoxb-" + "123456789012-" + x(24),
+      `here you go: sk-${x(40)} thanks`, `OPENAI_API_KEY=sk-${x(40)}`, `curl "https://generativelanguage.googleapis.com/v1beta/models?key=AIza${x(35)}"`, hex, `my key is ${hex}`, `The API key: ${x(40)}`,
+    ];
+    const not = [
+      "", "What's the weather like?", "Where do I put my API key?", "sk-8 is a road near here", "Write about the risk-free rate and task-based pricing", "How do I get an sk- key from OpenAI?",
+      "123e4567-e89b-12d3-a456-426614174000", "https://docs.google.com/document/d/1" + x(43) + "/edit", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "spring-sale-poster-final-version-2026-12-24.png",
+      "spring-sale-poster-final-version-2026-12-24", "Supercalifragilisticexpialidocious", "+1 306 555 0123 4567 8901 2345 6789", `Explain what this hash is: ${hex}`, "The key is to start early and finish on time", "4111 1111 1111 1111",
+    ];
+    assert.ok(keys.length + not.length >= 30);
+    for (const k of keys) assert.equal(K.looksLikeKey(k), true, k.slice(0, 24) + "…");
+    for (const t of not) assert.equal(K.looksLikeKey(t), false, t);
+  });
+  await ok("Talk holds it: nothing is sent, the words stay, and each answer does what it says", () => {
+    const talk = read("public/buzzy/talk.html"), from = talk.indexOf("    var keyAnyway = null;"), to = talk.indexOf("    function toggleMic() {");
+    assert.ok(from > 0 && to > from);
+    const el = (id: string) => ({ id, hidden: true, textContent: "", value: "", focused: 0, focus() { this.focused++; } }), els: any = {};
+    for (const id of ["chatInput", "keyHold", "keyHoldText"]) els[id] = el(id);
+    const sent: string[] = [], opened: number[] = [];
+    const ctx: any = vm.createContext({
+      window: { BeeZillaKeyCheck: K, bzOpenKeyDialog: () => opened.push(1) }, document: { getElementById: (id: string) => els[id] ?? null }, Promise,
+      voice: { turnSeq: 0, mic: true, sending: true }, quietWindow() {}, paintVoice() {}, rearmListening() { ctx.rearmed = true; },
+      sendChatMessage: () => { sent.push(els.chatInput.value); }, sendFromBox: () => ctx.sendNow(),
+    });
+    vm.runInContext(talk.slice(from, to), ctx);
+    const box = els.chatInput, row = els.keyHold, key = "use sk-" + "a1B2c3D4".repeat(5);
+    box.value = "Hello"; ctx.sendNow(); assert.deepEqual([sent.length, row.hidden], [1, true]);
+    box.value = key; ctx.voice.sending = true; ctx.sendNow();
+    assert.deepEqual([sent.length, row.hidden, box.value, ctx.rearmed, ctx.voice.sending], [1, false, key, true, false]);
+    assert.match(els.keyHoldText.textContent, /wasn't sent.*its own box/); assert.ok(!els.keyHoldText.textContent.includes("sk-"), "it isn't repeated");
+    ctx.sendNow(); assert.equal(sent.length, 1, "Enter again is not a yes");
+    ctx.keyHoldAnswer("open"); assert.deepEqual([opened.length, sent.length, row.hidden, box.value], [1, 1, true, key]);
+    ctx.sendNow(); ctx.keyHoldAnswer("back"); assert.deepEqual([box.focused, row.hidden, sent.length], [1, true, 1]);
+    ctx.sendNow(); ctx.keyHoldAnswer("send"); assert.deepEqual([sent.length, sent[1], row.hidden], [2, key, true]);
+    ctx.sendNow(); assert.deepEqual([sent.length, row.hidden], [2, false], "that yes was for one send");
+  });
+
   console.log("\nIt is no part of the board\n");
   await ok("the board lends its layer and keeps nothing: no card, no link, no stored word of it", () => {
     assert.doesNotMatch(noteJs, /addCard|state\.(?:cards|links)|localStorage|sessionStorage|persist|innerHTML/);
