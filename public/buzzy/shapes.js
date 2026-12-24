@@ -332,10 +332,10 @@
       // Controls that fold into each other (fold.css): the point and the dent, not two points.
       else if (el.matches('.fold > .fold-item')) {
         var fold = parseFloat(s.getPropertyValue('--fold-tip')) || 12;
-        var last = !el.nextElementSibling, x = Math.min(pad + 2, w / 4);
-        points = [[x, pad], last ? [w - pad, pad] : [w - fold - x / 2, pad]];
-        if (!last) points.push([w - pad, h / 2]);
-        points.push(last ? [w - pad, h - pad] : [w - fold - x / 2, h - pad], [x, h - pad]);
+        var end = !el.nextElementSibling, x = Math.min(pad + 2, w / 4);
+        points = [[x, pad], end ? [w - pad, pad] : [w - fold - x / 2, pad]];
+        if (!end) points.push([w - pad, h / 2]);
+        points.push(end ? [w - pad, h - pad] : [w - fold - x / 2, h - pad], [x, h - pad]);
         if (el.previousElementSibling) points.push([Math.min(w - pad, fold + pad / 2), h / 2]);
       }
       else {

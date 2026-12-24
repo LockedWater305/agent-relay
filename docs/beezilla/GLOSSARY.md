@@ -70,7 +70,7 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **skill (on the Hive)** | What one BeeZilla offers there: kind of work, honey for one piece, days | "service", "gig" |
 | **offer** | An answer to a need, free or for honey, from another BeeZilla, shown in the Hive window. Nothing is taken or paid until you say yes. An improvement to somebody's board is still *sent back*, not offered | "bid", "ad", "listing" |
 | **set aside** | Honey that left the buyer's purse when both said yes, and is nobody's until the buyer is happy with the work | "escrow" |
-| **approval** | Your answer to one kind of thing BeeZilla may do: ask each time, or approved generally. Listed with its risk on the **Approvals** page, where it can be taken back | "permission", "consent" in UI copy |
+| **approvals** | What BeeZilla may do without asking, by kind, each with a risk from 1 (safest) to 10 (riskiest). Listed on the **Approvals** page, where a yes can be taken back | "permissions" |
 | **question bar** | The bar at the top of the page in which BeeZilla raises one thing first. OK shows more; only Yes is a yes | "notification", "banner" |
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |
