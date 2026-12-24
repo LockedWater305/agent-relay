@@ -209,4 +209,6 @@ export async function leaveHive(sql: Sql, userId: string): Promise<void> {
   await sql.query(`UPDATE buzzy_hive_offers SET state = 'gone', updated_at = now() WHERE state = 'waiting' AND ${really}
     AND (buzzy_hive_offers.user_id = $1::text OR to_install IN (SELECT i.id FROM buzzy_hive_installs i WHERE i.user_id = $1::text))`, [userId]);
   await sql.query(`DELETE FROM buzzy_hive_asks WHERE buzzy_hive_asks.user_id = $1::text AND state = 'waiting' AND ${really}`, [userId]);
+  // What BeeZilla noticed in their work and hadn't asked about yet (notice.ts) goes too.
+  await sql.query(`DELETE FROM buzzy_notice_ideas WHERE buzzy_notice_ideas.user_id = $1::text AND ${really}`, [userId]);
 }

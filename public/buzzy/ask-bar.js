@@ -15,6 +15,9 @@
  *   X or Esc  puts it away. That isn't an answer, so nothing is sent: a small "1 question" button stays
  *             with BeeZilla, in the strip and (on a phone, where the strip is a drawer) beside the name.
  *
+ * What BeeZilla noticed in the person's own work (notice.ts) comes the same way. A yes to an offer opens
+ * the Hive's form, filled in, and sends nothing; a yes to a look tells here what came back.
+ *
  * It comes when somebody arrives, after a reply, when something changes in the Hive, and otherwise looks
  * once a minute; and it waits while BeeZilla is answering, and while the person types, talks, presses
  * something or has a window open.
@@ -198,7 +201,7 @@
     var acts = el("div", "bzask-acts");
     if (!talk) {
       acts.appendChild(fold("Say yes or no", [
-        button("Yes", "bzask-btn is-yes", function () { answer("ok"); }),
+        button(q.yes || "Yes", "bzask-btn is-yes", function () { answer("ok"); }),
         button("No", "bzask-btn", function () { answer("no"); }),
       ]));
     }
@@ -254,6 +257,8 @@
       tell("");
       setAway(null);
       if (what === "ok" && mine.kind === "talk") { mode = "told"; expand(true); return; }
+      if (r.back) { q = r.back; parts.line.textContent = q.line; mode = "told"; expand(true); announce(q.line); return; }
+      if (r.open && window.BeeZillaHive) { done(); window.BeeZillaHive.open({ view: "offers", offer: r.open }); return; }
       mode = "thanks";
       var had = parts.bar.contains(document.activeElement);
       parts.fold.remove();

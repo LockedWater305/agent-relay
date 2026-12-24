@@ -329,10 +329,10 @@ export async function deleteGraph(
   });
 }
 
-export async function listGraphs(userId: string, limit = 50): Promise<Array<{
+export async function listGraphs(userId: string, limit = 50, sqlIn?: Sql): Promise<Array<{
   id: string; title: string; version: number; updated_at: string; nodes: number;
 }>> {
-  const sql = await getSql();
+  const sql = sqlIn ?? await getSql();
   return sql`
     SELECT g.id, g.title, g.version, g.updated_at,
            (SELECT COUNT(*)::int FROM buzzy_graph_nodes n WHERE n.graph_id = g.id) AS nodes

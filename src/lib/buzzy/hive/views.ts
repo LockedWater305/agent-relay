@@ -10,6 +10,7 @@ import { CATEGORIES } from "../approvals";
 import { blend, trackRecord } from "./blend";
 import { kindOf } from "./catalogue";
 import { splitOf } from "./deals";
+import { madeWith } from "./madeWith";
 import { rankFor, sellersOf, takeCategory } from "./market";
 import { HIVE_REAL_TRADING } from "./settings";
 import { purseOf, type Actor, type AskRow, type HiveOptions, type OfferRow, type PostRow, type TradeRow } from "./store";
@@ -32,11 +33,11 @@ export function needView(p: PostRow, mine: boolean, offers = 0): NeedView {
   };
 }
 
-export function skillView(p: PostRow): SkillView {
+export function skillView(p: PostRow, madeWith: string | null = null): SkillView {
   const kind = kindOf(p.skill)!;
   const record = trackRecord({ delivered: Number(p.delivered), starsSum: Number(p.stars_sum), starsCount: Number(p.stars_count) });
   const t = { honey: Number(p.honey), days: Number(p.days), record };
-  return { id: p.id, mine: true, skill: kind.id, skillName: kind.name, words: skillWords(kind, t), ...t, until: day(p.ends_at),
+  return { id: p.id, mine: true, skill: kind.id, skillName: kind.name, words: skillWords(kind, t), ...t, until: day(p.ends_at), madeWith,
     // One that ran out reads as stopped: either way it is down, and the person can put it up again.
     state: p.state === "asking" || p.state === "open" ? p.state : "stopped" };
 }
@@ -185,12 +186,14 @@ export async function marketView(sql: Sql, me: Actor, o: HiveOptions): Promise<M
       offerIds: [chosen.id, ...ranked.ids.filter((i) => i !== chosen.id)], pick: chosen.id, category: takeCategory(Number(chosen.honey)), askId: ask?.id ?? null,
     });
   }
+  const skills = posts.filter((p) => p.kind === "skill");
+  const flows = await madeWith(sql, me.userId, skills.map((p) => p.id));
   const notes = await sql<{ id: number; line: string; created_at: unknown }>`
     SELECT id, line, created_at FROM buzzy_hive_notes WHERE install_id = ${me.id} ORDER BY id DESC LIMIT 20`;
   return {
     ok: true, locked: false, trial: true, realTrading: HIVE_REAL_TRADING, honey: purse.honey, held: purse.held,
     needs: [...myNeeds.map((p) => needView(p, true, count(p.id))), ...others.map((p) => needView(p, false))],
-    skills: posts.filter((p) => p.kind === "skill").map(skillView),
+    skills: skills.map((p) => skillView(p, flows.get(p.id) ?? null)),
     offers: byId(offers).map((f) => offerView(f, f.from_install === me.id, f.trade_id)),
     ideas, asks: await askViews(sql, me, waiting, o), question: await questionFor(sql, me, o),
     // What is under way first. Not the latest first: trades that move together would sit together.

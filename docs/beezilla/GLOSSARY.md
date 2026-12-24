@@ -73,6 +73,8 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **set aside** | Honey that left the buyer's purse when both said yes, and is nobody's until the buyer is happy with the work | "escrow" |
 | **approvals** | What BeeZilla may do without asking, by kind, each with a risk from 1 (safest) to 10 (riskiest). Listed on the **Approvals** page, where a yes can be taken back | "permissions" |
 | **question bar** | The bar at the top of the page in which BeeZilla raises one thing first. OK shows more; only Yes is a yes | "notification", "banner" |
+| **idea (from BeeZilla)** | What she noticed in your own finished work and brings up in the question bar: something you could offer in the Hive, or something others may do faster or for less. One waits at a time (`docs/decisions/she-notices-and-asks-once.md`) | "insight", "profile", "recommendation" |
+| **made with** | The person's own flow or recipe behind something they offer in the Hive. Only they see it | "package", "attachment" |
 | **brain** | The one tree everything lives in: `brain/knowledge`, `brain/systems`, `brain/assets` | "drive", "files" |
 | **budget** | The most a piece of work may cost, set by the person's own words or their answer to "How much should I spend on this, at most?"; it sizes the effort and is a hard ceiling | "quota", "limit" (those are the plan's) |
 | **brand kit** | Your logo (a picture already in the Library), one to four colours, and heading and body font names, saved once per account and used whenever BeeZilla writes a document (`src/lib/buzzy/profile.ts`) | "theme", "style guide", "brand profile" |

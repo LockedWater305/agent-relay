@@ -32,7 +32,12 @@ export interface SkillView {
   id: string; mine: true; skill: string; skillName: string; words: string;
   /** For one piece. */
   honey: number; days: number; record: TrackRecord | null; until: string; state: SkillState;
+  /** The name of the person's own flow it is made with. Theirs to see: nobody else gets a SkillView. */
+  madeWith: string | null;
 }
+
+/** One of the person's own flows, for the person: its name, its steps, and the kind of work it is about. */
+export interface FlowView { id: string; title: string; steps: string[]; skill: string | null }
 
 export interface OfferView {
   id: string; needId: string | null; who: string; install: string; mine: boolean;
@@ -57,7 +62,8 @@ export interface AskView {
   at: string;
 }
 
-export interface QuestionView { id: string; line: string; kind: "permission"; detail: string; offerId: string | null }
+/** kind "talk": something BeeZilla only wants to say, so there is nothing to say yes to. `yes`: other words on the yes. */
+export interface QuestionView { id: string; line: string; kind: "permission" | "talk"; detail: string; offerId: string | null; yes?: string }
 
 export interface Delivery { title: string; pieces: number; note: string }
 

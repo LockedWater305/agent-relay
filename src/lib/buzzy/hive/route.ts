@@ -8,22 +8,25 @@ import type { Sql } from "@/lib/db";
 import { lockdownState } from "../lockdown";
 import { CATALOGUE } from "./catalogue";
 import { accept, deliver, giveItBack } from "./deals";
-import { addNeed, addSkill, answerAsk, answerOffer, look, refuse, Refusal, stopPost, type Outcome } from "./market";
+import { addNeed, addSkill, answerAsk, answerOffer, look, refuse, Refusal, skillPreview, stopPost, type Outcome } from "./market";
+import { noticeAnswer, noticeQuestion } from "../notice";
+import { madeWith, myFlows } from "./madeWith";
 import { leaveHive, move } from "./move";
 import { isId } from "./numbers";
-import { myInstall, purseOf, type Actor, type HiveOptions } from "./store";
+import { myInstall, purseOf, type Actor, type HiveOptions, type PostRow } from "./store";
 import type { Reply } from "./types";
 import { askViews, emptyMarket, honeyLines, marketView, needView, offerView, questionFor, readOffer, readTrade, skillView } from "./views";
 import { RETURN_REASONS, SAYS } from "./words";
 
 const reply = (status: number, body: Record<string, unknown>): Reply => ({ status, body });
+const mySkill = async (sql: Sql, me: Actor, p: PostRow) => skillView(p, (await madeWith(sql, me.userId, [p.id])).get(p.id) ?? null);
 
 async function outcome(sql: Sql, me: Actor, did: Partial<Outcome>): Promise<Record<string, unknown>> {
   const purse = await purseOf(sql, me.id);
   return {
     ok: true, honey: purse.honey,
     ...(did.need ? { need: needView(did.need, true) } : {}),
-    ...(did.skill ? { skill: skillView(did.skill) } : {}),
+    ...(did.skill ? { skill: await mySkill(sql, me, did.skill) } : {}),
     ...(did.offerId ? { offer: await readOffer(sql, me, did.offerId) } : {}),
     trade: did.trade ? await readTrade(sql, me, did.trade.id) : null,
     ...(did.found ? { found: did.found.map((f) => offerView(f, false, null)) } : {}),
@@ -71,7 +74,10 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
     switch (what) {
       case "market": await move(sql, me, o); return reply(200, { ...(await marketView(sql, me, o)) });
       case "honey": { const p = await purseOf(sql, me.id); return reply(200, { ok: true, trial: true, ...p, lines: await honeyLines(sql, me) }); }
-      case "question": return reply(200, { ok: true, question: await questionFor(sql, me, o) });
+      // What waits in the Hive comes first. With nothing there, what BeeZilla noticed herself.
+      case "question": return reply(200, { ok: true, question: (await questionFor(sql, me, o)) ?? (await noticeQuestion(sql, me, o)) });
+      // The person's own flows, for the person: what an offer can be made with.
+      case "flows": return reply(200, { ok: true, flows: await myFlows(sql, userId) });
       default: throw refuse.notFound();
     }
   }
@@ -85,8 +91,9 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
     }
     if (what === "skills") {
       const r = await addSkill(sql, me, body, o);
-      return reply(200, { ok: true, skill: skillView(r.skill), ask: r.ask ? (await askViews(sql, me, [r.ask], o))[0] ?? null : null });
+      return reply(200, { ok: true, skill: await mySkill(sql, me, r.skill), ask: r.ask ? (await askViews(sql, me, [r.ask], o))[0] ?? null : null });
     }
+    if (what === "preview") return reply(200, { ok: true, words: await skillPreview(sql, me, body, o) });
     if (what === "look") {
       const r = await look(sql, me, body, o);
       return reply(200, { ok: true, ask: r.ask ? (await askViews(sql, me, [r.ask], o))[0] ?? null : null, found: r.found?.map((f) => offerView(f, false, null)) ?? null });
@@ -100,6 +107,8 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
   }
   if (what === "question" && !act) {
     const say = wordOf(body, "answer");
+    const mine = await noticeAnswer(sql, me, id, say, o);
+    if (mine) return reply(200, { ok: true, ...mine });
     if (say === "later") {
       const rows = await sql`UPDATE buzzy_hive_asks SET later_until = now() + interval '1 day' WHERE id = ${id} AND install_id = ${me.id} AND state = 'waiting' RETURNING id`;
       if (!rows.length) throw refuse.answered();
@@ -109,7 +118,7 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
     return reply(200, await answered(sql, me, id, { answer: say === "ok" ? "yes" : "no" }, o));
   }
   if (what === "needs" && act === "stop") return reply(200, { ok: true, need: needView(await stopPost(sql, me, "need", id), true) });
-  if (what === "skills" && act === "stop") return reply(200, { ok: true, skill: skillView(await stopPost(sql, me, "skill", id)) });
+  if (what === "skills" && act === "stop") return reply(200, { ok: true, skill: await mySkill(sql, me, await stopPost(sql, me, "skill", id)) });
   if (what === "trades") {
     if (!(await readTrade(sql, me, id))) throw refuse.notFound();
     const done = async (t: unknown) => {

@@ -119,7 +119,7 @@ await step("the other way round: a skill is offered, somebody says yes, and the 
 
 await step("every kind is listed with its risk, safest first, and an approval can be taken back", async () => {
   const items = (await D.approvals()).items;
-  assert.equal(items.length, 16);
+  assert.equal(items.length, 17);
   assert.deepEqual([items[0].risk, items[15].risk], [1, 10]);
   assert.equal((await D.setApproval("hive_buy", { answer: "ask" })).item.answer, "ask");
   assert.equal((await D.setApproval("send_file", { answer: "general" })).code, "always_ask");

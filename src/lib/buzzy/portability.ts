@@ -181,6 +181,17 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
       WHERE user_id = $1 AND category > $2 ORDER BY category LIMIT $3`, [""], ["category"], PAGE_ROWS, true),
     (a) => ({ what: a.category, answer: a.answer, honey_a_month: a.limit_honey ?? "", times_a_month: a.limit_count ?? "", decided_at: a.decided_at }), true);
 
+    // What BeeZilla noticed and brought up (0113): the one idea that waits, and the kinds of work they answered about.
+    yield* csv("ideas_from_beezilla.csv", (async function* () {
+      for await (const i of rows(`SELECT id, sort, skill, created_at FROM buzzy_notice_ideas
+        WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], PAGE_ROWS, true)) yield { ...i, state: "waiting", at: i.created_at };
+      for await (const s of rows(`SELECT skill, answer, said_at FROM buzzy_notice_said
+        WHERE user_id = $1 AND skill > $2 ORDER BY skill LIMIT $3`, [""], ["skill"], PAGE_ROWS, true)) yield { ...s, sort: "", state: s.answer, at: s.said_at };
+    })(), (i) => ({ work: i.skill, idea: i.sort, answer: i.state, at: i.at }), true);
+    yield* csv("hive_made_with.csv", rows(`SELECT m.skill_id, p.skill, m.flow, m.created_at FROM buzzy_hive_made_with m JOIN buzzy_hive_posts p ON p.id = m.skill_id
+      WHERE m.user_id = $1 AND m.skill_id > $2 ORDER BY m.skill_id LIMIT $3`, [""], ["skill_id"], PAGE_ROWS, true),
+    (m) => ({ work: m.skill, made_with: m.flow, chosen_at: m.created_at }), true);
+
     // CR-67 (#745): what their turns spent, newest first — numbers only: this table has no column
     // that could hold a message. An older database without the table exports no file at all,
     // rather than an empty one that would read as "you spent nothing".
@@ -402,6 +413,11 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_agent_starters: "DELETE FROM buzzy_agent_starters WHERE user_id = $1 RETURNING 1",
   // Trading in the practice Hive (0104), children first, and what BeeZilla may do without asking.
   // A trade goes when either side's account does.
+  // Before them: what BeeZilla noticed in their work and what they answered (0113), and the flows behind offers.
+  buzzy_notice: "DELETE FROM buzzy_notice WHERE user_id = $1 RETURNING 1",
+  buzzy_notice_ideas: "DELETE FROM buzzy_notice_ideas WHERE user_id = $1 RETURNING 1",
+  buzzy_notice_said: "DELETE FROM buzzy_notice_said WHERE user_id = $1 RETURNING 1",
+  buzzy_hive_made_with: "DELETE FROM buzzy_hive_made_with WHERE user_id = $1 RETURNING 1",
   buzzy_hive_notes: "DELETE FROM buzzy_hive_notes WHERE user_id = $1 RETURNING 1",
   buzzy_hive_asks: "DELETE FROM buzzy_hive_asks WHERE user_id = $1 RETURNING 1",
   buzzy_hive_honey: "DELETE FROM buzzy_hive_honey WHERE user_id = $1 RETURNING 1",

@@ -42,6 +42,7 @@ export function hiveStandIn() {
     question: { id: "a-free", line: "Take the free infographic starter?", kind: "permission", detail: "It turns your notes into one clear picture. It costs nothing, and people who used it rated it above 4.5. Nothing about you goes with it.", offerId: "o-free" },
     approvals: [
       ["cheaper_way", "Try a cheaper way", "Does the same job a cheaper way and shows you both results.", 1, true, false], ["hive_look", "Look on the Hive", "Looks once for a better way to do something you work on.", 2, true, true],
+      ["look_through", "Look through your work", "Looks through your finished work for things you could earn honey from, or get done for less.", 3, true, true],
       ["web_search", "Search the web", "Looks something up about your work.", 3, true, false], ["hive_take_free", "Take something free", "Takes a free skill or piece of work from the Hive, after a safety check.", 4, true, true],
       ["security_check", "Check for security problems", "Looks for old or unsafe parts on your computer.", 4, true, false], ["hive_seek", "Say what you're looking for", "Leaves a signal on the Hive so offers can come in.", 5, true, true],
       ["hive_buy", "Buy with honey", "Pays for something on the Hive with your honey.", 6, true, true], ["hive_offer", "Offer what you're good at", "Tells the Hive what you can do and makes offers with it.", 7, true, true],
@@ -49,9 +50,19 @@ export function hiveStandIn() {
       ["cloud_push", "Push to the cloud", "Sends files from this computer to your cloud account.", 9, false, false], ["share_board", "Share a board", "Lets other people see one of your boards.", 9, false, false],
       ["send_file", "Send a file", "Sends one of your files to somebody.", 9, false, false], ["open_mode", "Turn on Open", "Shares your boards with everyone.", 10, false, false],
       ["real_money", "Spend real money", "Pays with real money.", 10, false, false], ["anything_private", "Use something private", "Anything about your health, family, money or home.", 10, false, false],
-    ].map(([id, name, does, risk, canBeGeneral, here]) => ({ id, name, does, risk, canBeGeneral, here, answer: id === "hive_look" ? "general" : "ask", paused: false,
+    ].map(([id, name, does, risk, canBeGeneral, here]) => ({ id, name, does, risk, canBeGeneral, here, yesOrNo: id === "look_through", answer: id === "hive_look" ? "general" : "ask", paused: false,
       limit: id === "hive_buy" ? { honey: null, count: null, usedHoney: 0, usedCount: 0 } : id === "hive_work" ? { honey: null, count: null, usedHoney: 0, usedCount: 0 } : null,
       decidedAt: id === "hive_look" ? "2026-12-22T15:00:00Z" : null, lastUsedAt: id === "hive_look" ? "2026-12-23T18:00:00Z" : null })),
+  };
+  // What BeeZilla noticed in the person's own work (notice.ts): set by a check with s.notice(sort).
+  s.flows = [];
+  s.noticed = null;
+  s.notice = (sort) => {
+    const id = "nt_" + sort;
+    s.noticed = { sort, id };
+    s.question = sort === "first" ? { id, kind: "permission", offerId: null, line: "May I look through your work for things you could earn honey from, or get done for less?", detail: "I look at your finished work and at what you ask for often. What looks personal is left out first, though I can miss something. Nothing is sent anywhere." }
+      : sort === "offer" ? { id, kind: "permission", offerId: null, yes: "Show me the offer", line: "You\u2019ve finished several infographics. Want to offer that on the practice Hive?", detail: "I\u2019ll open the offer, filled in. It goes out only after your yes there." }
+      : { id, kind: "permission", offerId: null, line: "You often ask for logos. May I look on the practice Hive for someone who does them faster or for less?", detail: "What goes out: \u201cWho offers logos? Asked once, and nothing stays behind.\u201d" };
   };
   const ok = (json) => ({ status: 200, json: { ok: true, ...json } });
   const no = (status, code, error) => ({ status, json: { ok: false, code, error } });
@@ -91,6 +102,7 @@ export function hiveStandIn() {
     if (s.locked) return no(403, "lockdown", LOCKED);
     if (method === "GET" && path === "/api/buzzy/hive/market") return ok({ locked: false, trial: true, realTrading: s.realTrading, honey: s.honey, held: s.held, needs: s.needs, skills: s.skills, offers: s.offers, ideas: s.ideas, asks: s.asks, question: s.question, trades: s.trades, notes: s.notes });
     if (method === "GET" && path === "/api/buzzy/hive/catalogue") return ok({ skills: SKILLS });
+    if (method === "GET" && path === "/api/buzzy/hive/flows") return ok({ flows: s.flows });
     if (method === "GET" && path === "/api/buzzy/hive/honey") return ok({ trial: true, honey: s.honey, held: s.held, lines: s.lines });
     if (method === "GET" && path === "/api/buzzy/hive/question") return ok({ question: s.question });
     if (method === "PUT" && (r = m(/^\/api\/buzzy\/approvals\/([\w-]+)$/))) {
@@ -109,9 +121,21 @@ export function hiveStandIn() {
       s.asks.push(ask);
       return ok({ need: n, ask });
     }
+    if (path === "/api/buzzy/hive/preview") {
+      if (!skill) return no(400, "unknown_skill", "Pick a kind of work from the list.");
+      if (b.honey === 37) return no(409, "stands_out", "Few others ask that price, so someone could tell your offers belong together. These don't stand out: 10, 20.");
+      return ok({ words: `Offers ${skill.name.toLowerCase()}: ${b.honey ? b.honey + " honey for each" : "free"}, within ${b.days} days.` });
+    }
+    if (s.noticed && path === "/api/buzzy/hive/question/" + s.noticed.id) {
+      const { sort } = s.noticed;
+      s.question = s.noticed = null;
+      if (b.answer !== "ok" || sort === "first") return ok({});
+      if (sort === "offer") return ok({ open: { skill: "infographics", honey: 10, days: 7 } });
+      return ok({ back: { id: "nt_look", kind: "talk", line: "2 offers for logos came back from the practice Hive.", detail: "The lowest price is 18 trial honey. They stay in the Hive for a day.", offerId: "o-other" } });
+    }
     if (path === "/api/buzzy/hive/skills") {
       if (!skill) return no(400, "unknown_skill", "Pick a kind of work from the list.");
-      const k = { id: id("k"), skill: skill.id, skillName: skill.name, words: `${skill.name}, ${b.honey ? b.honey + " honey" : "free"}.`, honey: b.honey || 0, days: b.days || 7, record: null, state: "asking" };
+      const k = { id: id("k"), skill: skill.id, skillName: skill.name, words: `${skill.name}, ${b.honey ? b.honey + " honey" : "free"}.`, honey: b.honey || 0, days: b.days || 7, record: null, state: "asking", madeWith: s.flows.find((f) => f.id === b.madeWith)?.title ?? null };
       s.skills.unshift(k);
       const ask = { id: id("a"), category: "hive_offer", name: "Offer what you're good at", risk: 7, line: `Offer ${skill.name.toLowerCase()} on the Hive?`, words: k.words, honey: k.honey, canBeGeneral: true, needId: null, skillId: k.id, offerId: null, tradeId: null, at: "2026-12-24T01:00:00Z" };
       s.asks.push(ask);

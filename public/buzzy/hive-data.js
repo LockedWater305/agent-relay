@@ -12,7 +12,10 @@
  *   answerAsk(id, answer, limitHoney)     the same, for anything waiting for a yes
  *   trade(id, "deliver" | "accept" | "return", body)
  *   honeyLines()                          where the honey came from and went
- *   question() / answerQuestion(id, "ok" | "no" | "later")
+ *   question() / answerQuestion(id, "ok" | "no" | "later")   the answer may hold open (an offer form to
+ *                                         fill in: { skill, honey, days }) or back (what BeeZilla tells next)
+ *   flows()                               the person's own flows, which an offer can be made with
+ *   preview(fields)                       the words an offer would go out with. Sends nothing, asks nothing
  *   approvals() / setApproval(id, { answer, limitHoney, limitCount })
  *
  * Every call resolves, never throws: { ok: true, … } or { ok: false, code, error } with a sentence a person
@@ -66,7 +69,7 @@
   }
   function fromSkill(k) {
     return { id: ref(k.id), skill: text(k.skill, 80), skillName: text(k.skillName || k.skill, 80), words: text(k.words, 300), honey: amount(k.honey) || 0, days: amount(k.days),
-      record: record(k.record), state: one(k.state, ["asking", "open", "stopped"], "open") };
+      record: record(k.record), madeWith: text(k.madeWith, 80), state: one(k.state, ["asking", "open", "stopped"], "open") };
   }
   // A price that can't be read is never shown as free: such an offer is left out (market below).
   function fromOffer(o) {
@@ -93,13 +96,13 @@
   // 1 to 10 whatever arrives: a number that can't be read counts as the riskiest.
   function risk(v) { var n = Math.round(Number(v)); if (!(n >= 1 && n <= 10)) n = SAFEST_IS_ONE ? 10 : 1; return n; }
   function fromApproval(a) {
-    return { id: ref(a.id), name: text(a.name, 120), does: text(a.does, 300), risk: risk(a.risk), answer: one(a.answer, ["ask", "general", "dont_ask", "never"], "ask"), canBeGeneral: !!a.canBeGeneral,
+    return { id: ref(a.id), name: text(a.name, 120), does: text(a.does, 300), risk: risk(a.risk), answer: one(a.answer, ["ask", "general", "dont_ask", "never"], "ask"), canBeGeneral: !!a.canBeGeneral, yesOrNo: !!a.yesOrNo,
       limit: a.limit ? { honey: amount(a.limit.honey), count: amount(a.limit.count), usedHoney: amount(a.limit.usedHoney) || 0, usedCount: amount(a.limit.usedCount) || 0 } : null,
       here: a.here !== false, decidedAt: a.decidedAt || null, lastUsedAt: a.lastUsedAt || null, paused: !!a.paused };
   }
   function fromQuestion(q) {
     if (!q || !q.id || !q.line) return null;
-    return { id: ref(q.id), line: text(q.line, 160), kind: one(q.kind, ["permission", "talk"], "permission"), detail: text(q.detail, 1200), offerId: ref(q.offerId) };
+    return { id: ref(q.id), line: text(q.line, 160), kind: one(q.kind, ["permission", "talk"], "permission"), detail: text(q.detail, 1200), offerId: ref(q.offerId), yes: text(q.yes, 40) };
   }
   function empty(say) { return { ok: true, locked: true, say: say || LOCKED, trial: true, honey: null, held: null, needs: [], skills: [], offers: [], ideas: [], asks: [], trades: [], notes: [] }; }
 
@@ -118,6 +121,16 @@
       return r.ok ? { ok: true, skills: list(r.skills).map(function (k) { return { id: ref(k.id), name: text(k.name, 80), field: text(k.field, 80), about: text(k.about, 200) }; }) } : r;
     });
   }
+  function flows() {
+    if (locked()) return off();
+    return call("GET", HIVE + "flows").then(function (r) {
+      return r.ok ? { ok: true, flows: list(r.flows).map(function (f) { return { id: ref(f.id), title: text(f.title, 80), steps: list(f.steps).map(function (s) { return text(s, 160); }), skill: text(f.skill, 80) }; }) } : r;
+    });
+  }
+  function preview(fields) {
+    if (locked()) return off();
+    return call("POST", HIVE + "preview", fields).then(function (r) { return r.ok ? { ok: true, words: text(r.words, 300) } : r; });
+  }
   function honeyLines() {
     if (locked()) return off();
     return call("GET", HIVE + "honey").then(function (r) {
@@ -132,7 +145,8 @@
       changed("market");
       if (alsoApproval || r.approval) changed("approval");
       return { ok: true, honey: amount(r.honey), ask: r.ask ? fromAsk(r.ask) : null, need: r.need ? fromNeed(r.need) : null, skill: r.skill ? fromSkill(r.skill) : null,
-        offer: r.offer ? fromOffer(r.offer) : null, trade: r.trade ? fromTrade(r.trade) : null };
+        offer: r.offer ? fromOffer(r.offer) : null, trade: r.trade ? fromTrade(r.trade) : null,
+        open: r.open ? { skill: text(r.open.skill, 80), honey: amount(r.open.honey) || 0, days: amount(r.open.days) || 7 } : null, back: fromQuestion(r.back) };
     });
   }
   function answerBody(what, limitHoney) { var b = { answer: what }; if (limitHoney != null) b.limitHoney = limitHoney; return b; }
@@ -161,7 +175,7 @@
   }
 
   window.BeeZillaHiveData = {
-    market: market, catalogue: catalogue, honeyLines: honeyLines,
+    market: market, catalogue: catalogue, flows: flows, preview: preview, honeyLines: honeyLines,
     need: function (f) { return write("needs", f); },
     skill: function (f) { return write("skills", f); },
     stop: function (kind, which) { return write((kind === "skills" ? "skills/" : "needs/") + id(which) + "/stop"); },

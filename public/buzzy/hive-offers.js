@@ -5,7 +5,8 @@
  *
  * Everything it shows comes from hive-data.js by way of hive.js, and every answer goes back the same way.
  * Free and paid offers sit side by side, best first, each with its price and what it does. The forms have
- * fixed fields only: nothing the person could type in their own words leaves from here.
+ * fixed fields only: nothing the person could type in their own words leaves from here. The offer's form shows
+ * the exact words others would see while it is filled in, and keeps which of the person's own flows is behind it.
  *
  * The forms stay the same elements from one picture to the next, so nothing chosen in them is lost. What
  * was unfolded is remembered for as long as the page is open.
@@ -203,7 +204,7 @@
   function mineRow(kind, it) {
     var row = T.el("div", "bzo-row bzo-rowtop"), says = T.el("div", "bzo-says");
     var state = it.state === "asking" ? "Waiting for your yes" : kind === "needs" && it.offers ? it.offers + (it.offers === 1 ? " offer so far" : " offers so far") : "On the Hive now";
-    put(says, T.words("p", "", it.words), T.words("p", "bzo-small", state));
+    put(says, T.words("p", "", it.words), T.words("p", "bzo-small", state), it.madeWith && T.words("p", "bzo-small", "Made with your flow \u201c" + it.madeWith + "\u201d. Only you see that."));
     var b = T.button("Stop", "bzo-look", function () {
       b.disabled = true;
       sending(T.data().stop(kind, it.id)).then(function (r) {
@@ -236,7 +237,7 @@
     if (select.selectedIndex < 0) select.value = "";
   }
 
-  // spec: { key, title, fields(form) → { nodes, read() → { body } or { bad, at } }, send(body), sent(r) }
+  // spec: { key, title, fields(form, kind) → { nodes, read() → { body } or { bad, at } }, send(body), sent(r) }
   function makeForm(spec) {
     var form = T.el("form", "bzo-form", { novalidate: true, hidden: true }), top = T.el("div", "bzo-rowtop"), name = T.words("h3", "bzo-says", spec.title);
     var open = T.button(spec.title, "bzo-open", function () { if (form.hidden) show(); else shut(); }, { "data-key": "form:" + spec.key, "aria-expanded": "false" });
@@ -249,7 +250,7 @@
     var kind = T.el("select", "", { name: "skill", "data-key": spec.key + ":skill" });
     var again = T.button("Get the list again", "", load, { hidden: true, "data-key": spec.key + ":again" });
     var bad = T.el("p", "bzo-bad", { role: "alert" }), send = T.button("Send", "is-yes", function () {}, { type: "submit", "data-key": spec.key + ":send" });
-    var rest = spec.fields(form);
+    var rest = spec.fields(form, kind);
     put(form, put(top, name, x), field("Kind of work", kind), again);
     rest.nodes.forEach(function (n) { form.appendChild(n); });
     put(form, T.words("p", "bzx-hint", "Others in the Hive see only these choices and a new number. They can\u2019t see who you are, but could sometimes guess that two offers come from the same person."), bad, send);
@@ -263,7 +264,7 @@
       again.hidden = true;
       if (had) kind.focus({ preventScroll: true });
       T.data().catalogue().then(function (r) {
-        if (r.ok) { kinds = r.skills; fillKinds(kind); return; }
+        if (r.ok) { kinds = r.skills; fillKinds(kind); if (wanted) pick(wanted); return; }
         kind.options[0].textContent = "The list isn\u2019t here yet";
         bad.textContent = r.error;
         again.hidden = false;
@@ -273,6 +274,7 @@
       form.hidden = false;
       open.setAttribute("aria-expanded", "true");
       load();
+      if (rest.shown) rest.shown();
       kind.focus({ preventScroll: true });
       if (form.scrollIntoView) form.scrollIntoView({ block: "nearest" });
     }
@@ -308,7 +310,21 @@
       });
     });
     form.bzoShut = shut;
-    return { open: open, form: form };
+    // Opened for something BeeZilla noticed (ask-bar.js): the same form, filled in, and nothing sent.
+    var wanted = null;
+    function pick(offer) {
+      kind.value = offer.skill;
+      wanted = kind.value ? null : offer;               // the list isn't here yet: again when it is
+      if (!wanted && rest.shown) rest.shown();
+    }
+    function fill(offer) {
+      show();
+      form.setAttribute("data-dirty", "1");
+      rest.fill(offer);
+      pick(offer);
+      setTimeout(function () { if (form.isConnected && !form.hidden) { form.scrollIntoView({ block: "nearest" }); kind.focus({ preventScroll: true }); } }, 0);
+    }
+    return { open: open, form: form, fill: fill };
   }
   function whole(input, line) {
     var n = Number(input.value), min = Number(input.min), max = input.max ? Number(input.max) : Infinity;
@@ -344,14 +360,68 @@
   }
   function skillForm() {
     var each = number("honey", "skill:honey", 0, 0, 500), within = number("days", "skill:days", 7, 1, 30);
+    // What others would see, in the server's own words, while it is still being filled in.
+    var seen = T.el("div", "bzo-seen", { hidden: true }), words = T.words("p", "bzo-goes", ""), wait = 0, asked = 0;
+    put(seen, T.words("p", "bzo-label", "What others would see, word for word"), words);
+    // One of their own flows, to keep with the offer. Its steps are for them.
+    var flow = T.el("select", "", { name: "madeWith", "data-key": "skill:flow" }), flowBox = T.el("div", "bzo-made", { hidden: true }), flows = null;
+    var steps = T.el("ol", "bzo-steps", { hidden: true });
+    put(flowBox, field("Made with (optional)", flow), steps, T.words("p", "bzx-hint", "A flow or recipe you saved. It stays in your account, and others never see it. Ones that may hold something private aren\u2019t in this list."));
+    function look(kind) {
+      clearTimeout(wait);
+      var mine = ++asked;
+      if (!kind.value || whole(each, "-") || whole(within, "-")) { seen.hidden = true; return; }
+      wait = setTimeout(function () {
+        T.data().preview({ skill: kind.value, honey: Number(each.value), days: Number(within.value) }).then(function (r) {
+          if (mine !== asked) return;
+          words.textContent = r.ok ? r.words : r.error;
+          seen.hidden = !words.textContent;
+        });
+      }, 250);
+    }
+    function drawFlow() {
+      var f = (flows || []).filter(function (x) { return x.id === flow.value; })[0];
+      steps.textContent = "";
+      (f ? f.steps : []).forEach(function (s) { steps.appendChild(T.words("li", "", s)); });
+      steps.hidden = !steps.firstChild;
+    }
+    function loadFlows(kind) {
+      T.data().flows().then(function (r) {
+        if (!r.ok) return;
+        var was = flow.value, first = !flows;
+        flows = r.flows;
+        flow.textContent = "";
+        [{ id: "", title: "Nothing" }].concat(flows).forEach(function (f) { var o = T.words("option", "", f.title); o.value = f.id; flow.appendChild(o); });
+        flow.value = was;
+        if (flow.selectedIndex < 0) flow.value = "";
+        flowBox.hidden = !flows.length;
+        if (first) suggest(kind);
+        drawFlow();
+      });
+    }
+    // The only one that is about this kind of work is picked already; they see it, and can change it. With
+    // another kind of work it goes again, unless they picked it themselves.
+    var picked = "";
+    function suggest(kind) {
+      var fit = (flows || []).filter(function (f) { return f.skill && f.skill === kind.value; });
+      if (picked && flow.value === picked && !fit.some(function (f) { return f.id === picked; })) flow.value = picked = "";
+      if (!flow.value && fit.length === 1) flow.value = picked = fit[0].id;
+      drawFlow();
+    }
     return makeForm({
       key: "skill", title: "Offer something you\u2019re good at", sent: "It\u2019s on the Hive now.",
       send: function (body) { return T.data().skill(body); },
-      fields: function () {
+      fields: function (form, kind) {
+        form.addEventListener("input", function () { look(kind); });
+        kind.addEventListener("change", function () { look(kind); suggest(kind); });
+        flow.addEventListener("change", function () { picked = ""; drawFlow(); });
         return {
-          nodes: [field("Honey for each one (0 is free)", each), field("Within how many days", within)],
+          nodes: [field("Honey for each one (0 is free)", each), field("Within how many days", within), flowBox, seen],
+          shown: function () { loadFlows(kind); look(kind); suggest(kind); },
+          fill: function (offer) { each.value = String(offer.honey); within.value = String(offer.days); },
+          reset: function () { seen.hidden = true; picked = ""; drawFlow(); },
           read: function () {
-            return whole(each, "Put in the honey for each one, from 0 to 500.") || whole(within, "Put in how many days, from 1 to 30.") || { body: { honey: Number(each.value), days: Number(within.value) } };
+            return whole(each, "Put in the honey for each one, from 0 to 500.") || whole(within, "Put in how many days, from 1 to 30.") || { body: flow.value ? { honey: Number(each.value), days: Number(within.value), madeWith: flow.value } : { honey: Number(each.value), days: Number(within.value) } };
           },
         };
       },
@@ -375,6 +445,7 @@
     parts = {};
     ["line", "ideas", "asks", "post", "lists"].forEach(function (k) { parts[k] = T.el("div", "bzo-part bzo-" + k, { hidden: true }); box.appendChild(parts[k]); });
     var need = needForm(), skill = skillForm();
+    parts.fillSkill = skill.fill;
     put(parts.post, T.fold("Your side", [need.open, skill.open]), need.form, skill.form);
     box.addEventListener("dragstart", onDrag);
   }
@@ -428,6 +499,7 @@
         .concat(m.skills.filter(on).map(function (k) { return mineRow("skills", k); }))),
     ]);
 
+    if (goTo && goTo.offer) parts.fillSkill(goTo.offer);
     if (goTo && goTo.offerId) want = { id: String(goTo.offerId), until: Date.now() + WANT_FOR };
     if (want) find(box);
     else if (answered && lost()) box.focus({ preventScroll: true });

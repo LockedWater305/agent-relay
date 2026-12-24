@@ -97,6 +97,8 @@
 
 #bzHive .bzo-open[aria-expanded="true"] { background: #3d3d3d; color: #fff; }
 #bzHive .bzo-form { display: flex; flex-direction: column; gap: 12px; padding: 12px; background: #181818; border-top: 3px solid var(--bz-accent); }
+#bzHive .bzo-seen, #bzHive .bzo-made { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#bzHive .bzo-steps { margin: 0; padding: 8px 10px 8px 30px; background: #0f0f0f; border-left: 3px solid #5a5a5a; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 #bzHive .bzo-x { flex: 0 0 auto; width: 36px; height: 36px; min-height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 #bzHive .bzo-x svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; }
 #bzHive .bzo-pay { display: flex; flex-direction: column; margin: 0; padding: 0; border: 0; min-width: 0; font-size: 13px; color: #cfcfcf; }

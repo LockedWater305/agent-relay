@@ -31,7 +31,7 @@ console.log("\nApprovals: the deciding\n");
 
 ok("the categories, their risks and what is possible for each", () => {
   const want: [string, number, boolean, boolean, string | null][] = [
-    ["cheaper_way", 1, false, true, null], ["hive_look", 2, true, true, null], ["web_search", 3, false, true, null],
+    ["cheaper_way", 1, false, true, null], ["hive_look", 2, true, true, null], ["look_through", 3, true, true, null], ["web_search", 3, false, true, null],
     ["hive_take_free", 4, true, true, null], ["security_check", 4, false, true, null], ["hive_seek", 5, true, true, null],
     ["hive_buy", 6, true, true, "honey"], ["hive_offer", 7, true, true, null], ["hive_work", 8, true, true, "count"],
     ["security_fix", 8, false, false, null], ["cloud_push", 9, false, false, null], ["share_board", 9, false, false, null],
@@ -57,7 +57,7 @@ ok("every answer in every category, in Lockdown and out of it", () => {
     assert.equal(mayDo(c.id, stored, { locked, honey: 10, now: NOW }), want, `${c.id} by its id`);
     n++;
   }
-  assert.equal(n, 16 * 5 * 2);
+  assert.equal(n, 17 * 5 * 2);
 });
 
 ok("real money, sending things out and anything private can never go, whatever is stored", () => {

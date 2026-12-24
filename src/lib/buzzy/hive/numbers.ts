@@ -8,7 +8,7 @@ import { randomBytes, randomInt } from "node:crypto";
 export const oneTimeNumber = (): string => String(randomInt(1_000_000, 10_000_000));
 
 /** An id that can be handed out: "of_4f1c…". Random, so two of them can't be put in order. */
-export const freshId = (kind: "in" | "nd" | "sk" | "of" | "tr" | "ak"): string => `${kind}_${randomBytes(12).toString("hex")}`;
+export const freshId = (kind: "in" | "nd" | "sk" | "of" | "tr" | "ak" | "nt"): string => `${kind}_${randomBytes(12).toString("hex")}`;
 
 export const isId = (v: unknown): v is string => typeof v === "string" && /^[a-z]{2}_[0-9a-f]{24}$/.test(v);
 

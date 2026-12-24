@@ -1,14 +1,14 @@
 // The Hive's screens in a real browser: offers and answers, trades, the approvals page and the bar in
-// which BeeZilla asks something. Serves the pages from this checkout with a stubbed account and a made-up
+// which BeeZilla asks something, also about what she noticed in the person's own work. Serves the pages from this checkout with a stubbed account and a made-up
 // Hive (scripts/fixtures), so no build, server, sign-in or model is needed.
 //
-// usage: node scripts/probe-hive-screens.mjs [offers|trades|approvals|ask-bar …]
+// usage: node scripts/probe-hive-screens.mjs [offers|trades|approvals|ask-bar|notice …]
 //   SHOTS=<folder>   keep pictures of each screen
 import { createRequire } from "node:module";
 import { checker } from "./fixtures/hive-page.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const ALL = ["offers", "trades", "approvals", "ask-bar"];
+const ALL = ["offers", "trades", "approvals", "ask-bar", "notice"];
 const asked = process.argv.slice(2).filter((a) => ALL.includes(a));
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined, args: ["--no-sandbox"] });
 const c = checker();

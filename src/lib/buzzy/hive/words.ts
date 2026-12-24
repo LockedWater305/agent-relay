@@ -6,6 +6,7 @@
 import type { SkillKind } from "./catalogue";
 import type { Pay, TrackRecord } from "./types";
 
+const many = (s: SkillKind): string => `${s.piece}s`;
 const oneOrMore = (n: number, one: string): string => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
 const inDays = (d: number): string => (d === 1 ? "within a day" : `within ${d} days`);
 
@@ -57,6 +58,29 @@ export function doneLine(category: string, s: SkillKind | null, honey: number): 
   }
 }
 
+// ── what BeeZilla brings up herself (notice.ts) ──────────────────────────
+// Only the person reads these. None of them says what somebody is bad at, and none of it goes out.
+
+/** Asked once, before anything is looked through. */
+export const LOOK_THROUGH = {
+  line: "May I look through your work for things you could earn honey from, or get done for less?",
+  detail: "I look at your finished work and at what you ask for often. What looks personal is left out first, though I can miss something. Nothing is sent anywhere, and I keep only the one idea I want to ask you about. You can change your answer in Approvals.",
+};
+export const offerIdea = (s: SkillKind): { line: string; detail: string; yes: string } => ({
+  line: `You\u2019ve finished several ${many(s)}. Want to offer that on the practice Hive?`,
+  detail: `I\u2019ll open the offer, filled in, so you can see what others would see and what it costs them. It says only that you make ${many(s)}, nothing else about you or your work, and it goes out only after your yes there. ${PRACTICE_ASK}`,
+  yes: "Show me the offer",
+});
+export const lookIdea = (s: SkillKind): { line: string; detail: string } => ({
+  line: `You often ask for ${many(s)}. May I look on the practice Hive for someone who does them faster or for less?`,
+  detail: `What goes out: \u201c${lookWords(s)}\u201d It doesn\u2019t say why, or who asks. ${PRACTICE_ASK}`,
+});
+/** What a look brought back. `lowest` in trial honey for one piece. */
+export const foundLine = (s: SkillKind, n: number): string =>
+  (n ? `${n === 1 ? "1 offer" : `${n} offers`} for ${s.name} came back from the practice Hive.` : `Nobody offers ${s.name} on the practice Hive right now.`);
+export const foundDetail = (n: number, lowest: number): string =>
+  (n ? `The lowest price is ${lowest ? `${lowest} trial honey` : "free"}. ${n === 1 ? "It stays" : "They stay"} in the Hive for a day, and nothing is taken unless you say yes. ${PRACTICE_ASK}` : "You can say what you need in the Hive, and offers can come in later.");
+
 export const PRACTICE_NOTE = "This is practice, so there is no file.";
 /** After words that would go out, where a question shows them outside the Hive's window. */
 export const PRACTICE_ASK = "This is practice: everybody else there is made up.";
@@ -89,6 +113,7 @@ export const SAYS = {
   tooMany: "That's as many as you can have open at once. Stop one first.",
   tooManyToday: "That's enough for one day. Try again tomorrow.",
   honey: "You don't have enough honey for that.",
+  flowGone: "That flow can't be used here. Pick another one, or none. Nothing went out.",
   never: "You chose \"never\" for this in Approvals. Change it there first.",
   always: "BeeZilla asks about this one each time.",
   crowd: "Too few others offer this kind of work, so an offer would stand out. Nothing went out.",
