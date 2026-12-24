@@ -17,9 +17,12 @@ import { getBundle } from "@/lib/private/registry";
 import type { RecipeManifest } from "@/lib/recipe-seal/bundle";
 import { grant, ledger, ownedHashes, purchase, salesSummary, walletSummary } from "./wallet";
 
-function headersFromEvent(event: { node?: { req?: { headers?: Record<string, string | string[] | undefined> } } }): Headers {
+// As the other handlers read them: from Node's request, or from the web request when there is none.
+function headersFromEvent(event: { req: { headers: Headers }; node?: { req?: { headers?: Record<string, string | string[] | undefined> } } }): Headers {
+  const raw = event.node?.req?.headers;
+  if (!raw) return event.req.headers;
   const h = new Headers();
-  for (const [k, v] of Object.entries(event.node?.req?.headers ?? {})) {
+  for (const [k, v] of Object.entries(raw)) {
     if (typeof v === "string") h.set(k, v);
     else if (Array.isArray(v)) h.set(k, v.join(","));
   }
