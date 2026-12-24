@@ -59,6 +59,7 @@ import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
+import { pauseShares } from "./boardShareRules";
 
 export type PrivacyMode = "advocate" | "lockdown" | "open";
 export const MODES: readonly PrivacyMode[] = ["advocate", "lockdown", "open"];
@@ -143,6 +144,12 @@ export async function readMode(sql: Sql, userId: string): Promise<ModeState> {
 /**
  * PUT /api/buzzy/privacy. Open asks first: without `confirm: true` it is refused and
  * nothing changes. Any other mode stops sharing at once (open_since is cleared).
+ *
+ * Lockdown also stops every link and every board shared on its own (boardShare.ts), before the
+ * mode is written, and they stay off afterwards until a new yes. If that fails, Lockdown is
+ * written all the same: a shared page checks the mode too, so it is closed either way. Leaving
+ * Lockdown stops them once more first, and if that fails the person stays in Lockdown, so no
+ * failure on either side can open anything.
  */
 export async function setMode(sql: Sql, userId: string, body: unknown, env: Record<string, string | undefined> = process.env): Promise<Reply> {
   const b = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
@@ -156,6 +163,7 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
     if (b.confirm !== true) {
       return reply(409, { ok: false, error: SAYS.confirm, code: "confirm_needed", confirm: CONFIRM_OPEN, mode: now.mode });
     }
+    if (now.mode === "lockdown") await pauseShares(sql, userId);
     const handle = "oh_" + hex(10);
     await sql`
       INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, open_handle, updated_at)
@@ -166,6 +174,12 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
         updated_at = now()`;
     const after = await readMode(sql, userId);
     return reply(200, { ok: true, mode: "open", sharing: after.sharing, openSince: after.openSince });
+  }
+  if (mode === "lockdown") {
+    try { await pauseShares(sql, userId); }
+    catch (e) { console.error("[privacy] shares could not be paused; Lockdown keeps them closed:", (e as Error).message); }
+  } else if ((await readMode(sql, userId)).mode === "lockdown") {
+    await pauseShares(sql, userId);
   }
   await sql`
     INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, updated_at) VALUES (${userId}, ${mode}, NULL, now())

@@ -179,6 +179,9 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
       WHERE user_id = $1 AND session_id > $2 ORDER BY session_id LIMIT $3`, [""], ["session_id"], 1));
     yield* jsonLines("idea_board_versions.jsonl", rows(`SELECT id::text AS id, session_id, rev, state, titles, reason, started_at, saved_at FROM buzzy_whiteboard_versions
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1));
+    // The boards they shared with their team or with everyone (0111), with the copy each one holds.
+    yield* jsonLines("board_shares.jsonl", rows(`SELECT id, board_id, audience, title, snapshot, made_in, yes_at, paused_at, revoked_at, created_at, updated_at
+      FROM buzzy_board_shares WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1, true));
     yield* jsonLines("jobs.jsonl", rows(`SELECT id, company_id, title, status, data, created_at, updated_at FROM buzzy_jobs
       WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1));
     for await (const j of rows(`SELECT id, title, data FROM buzzy_jobs
@@ -307,6 +310,8 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_share_links: "DELETE FROM buzzy_share_links WHERE user_id = $1 RETURNING 1",
   // Pages the person shared by link (0064): the copies go with the account.
   buzzy_page_shares: "DELETE FROM buzzy_page_shares WHERE user_id = $1 RETURNING 1",
+  // One board shared with the team or with everyone (0111): the copies go with the account.
+  buzzy_board_shares: "DELETE FROM buzzy_board_shares WHERE user_id = $1 RETURNING 1",
   // Open boards (0065): the boards this person built on (their copies are their own
   // conversations, deleted with buzzy_sessions/buzzy_whiteboards below) and every change
   // they sent or were sent.

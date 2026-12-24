@@ -33,16 +33,21 @@
  * so in a robots meta tag too; a crawler can read both because /robots.txt does not shut
  * /buzzy/p/ out. Unticked, the page says `index, follow`.
  *
- * Privacy modes keep their word: only Open shares ("Your boards and work are shared with
- * everyone", owner 2026-11-28). Advocate (the person's work stays theirs; BeeZilla looks
- * out for them) and Lockdown ("goes the extra mile to protect your data") refuse and say
- * how to switch. The desktop app has no public address, so it refuses too. Nobody has a
- * row until they choose, and then the mode is Advocate (openBoards.ts DEFAULT_MODE).
+ * Privacy modes keep their word. Open and Advocate may share one page, each time after its own
+ * yes; in Advocate everything else stays private. Lockdown shares nothing: it stops every link
+ * at once, and they stay off until a new yes (openBoards.ts setMode). A link works only while
+ * its yes still counts in the owner's mode (boardShareRules.ts yesCounts): one made in Open,
+ * which is every link from before migration 0111, stays off in Advocate until the person says
+ * yes there. The desktop app has no public address, so it refuses. Nobody has a mode row until
+ * they choose, and then the mode is Advocate (openBoards.ts DEFAULT_MODE).
  */
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
 import { getWhiteboard, ownsBoard, SCRATCH_BOARD } from "./whiteboards";
-import { CONSUMER_HOST_LABEL, DEFAULT_MODE } from "./openBoards";
+import { CONSUMER_HOST_LABEL } from "./openBoards";
+import { isLocal, modeOf, whyStopped, yesCounts, type IncludeLine, type YesMode } from "./boardShareRules";
+
+export type { IncludeLine };
 
 /** Live links one person may hold at once: a public host is not free storage. */
 export const MAX_LIVE_SHARES = 20;
@@ -75,7 +80,6 @@ export interface PageSnapshot {
   /** More messages existed than the copy keeps (the latest MAX_MESSAGES are kept). */
   messagesCut: boolean;
 }
-export interface IncludeLine { key: "board" | "conversation"; label: string; detail: string }
 
 /** Said in the window, word for word, and held true by test-page-share.ts. */
 export const NOT_INCLUDED = [
@@ -187,41 +191,54 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
 
 // ── who may share, and where ─────────────────────────────────────────────
 
-type Gate = { ok: true } | { ok: false; code: string; error: string };
-/** Open shares; the desktop app has no public address; Advocate and Lockdown keep their word. */
+type Gate = { ok: true; mode: YesMode } | { ok: false; code: string; error: string };
+/** Open and Advocate share; Lockdown refuses; the desktop app has no public address. */
 export async function mayShare(sql: Sql, userId: string, env: Record<string, string | undefined> = process.env): Promise<Gate> {
-  const local = (env.BZ_RUNTIME ?? "").trim().toLowerCase() === "local";
-  if (local) {
+  if (isLocal(env)) {
     return { ok: false, code: "not_available_here", error: `Sharing a page works on ${CONSUMER_HOST_LABEL}. The desktop app has no public address to share from.` };
   }
   const rows = await sql<{ mode: string }>`SELECT mode FROM buzzy_privacy_mode WHERE user_id = ${userId} LIMIT 1`;
-  const mode = rows[0]?.mode ?? DEFAULT_MODE;
-  if (mode === "advocate") {
-    return { ok: false, code: "privacy_advocate", error: "Privacy is set to Advocate, so your pages stay private. Switch to Open (the privacy button on the Talk bar) if you want to share this page." };
-  }
+  const mode = modeOf(rows[0]?.mode);
   if (mode === "lockdown") {
-    return { ok: false, code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing leaves BeeZilla. Switch to Open (the privacy button on the Talk bar) if you want to share this page." };
+    return { ok: false, code: "privacy_lockdown", error: "Privacy is set to Lockdown, so nothing can be shared. Switch to Advocate or Open in Settings if you want to share this page." };
   }
-  return { ok: true };
+  if (mode === null) {
+    return { ok: false, code: "mode_unread", error: "Your privacy mode couldn't be read, so nothing is shared right now. Try again in a moment." };
+  }
+  return { ok: true, mode };
 }
+/** What stops the link by itself, said beside the yes. */
+const STOPS: Record<YesMode, string> = {
+  advocate: "Only this page is shared; the rest of your work stays private. Switching to Lockdown stops the link.",
+  open: "The link stops when you leave Open or switch to Lockdown.",
+};
 
 // ── the person's own side: preview, share, turn off ──────────────────────
 
-interface Row { id: string; token: string; search_blocked: boolean; created_at: unknown; updated_at: unknown; title: string; board_id: string }
-const iso = (v: unknown) => (v ? new Date(String(v)).toISOString() : "");
-const shareOf = (r: Row) => ({
+export interface LinkRow {
+  id: string; token: string; search_blocked: boolean; created_at: unknown; updated_at: unknown; title: string; board_id: string;
+  made_in?: string; paused_at?: unknown; yes_at?: unknown; snapshot?: unknown;
+}
+export const iso = (v: unknown) => (v ? new Date(String(v)).toISOString() : "");
+/** One whole and readable copy, or null: a damaged one is never shown. */
+export function snapshotOf(stored: unknown): PageSnapshot | null {
+  let s: PageSnapshot | null = null;
+  try { s = (typeof stored === "string" ? JSON.parse(stored) : stored) as PageSnapshot; } catch { return null; }
+  return s && s.v === 1 && Array.isArray(s.cards) && Array.isArray(s.messages) ? s : null;
+}
+const shareOf = (r: LinkRow) => ({
   id: r.id,
   /** A path on this site; the page that asked adds its own origin. */
   url: "/buzzy/p/" + r.token,
   title: r.title,
   searchBlocked: r.search_blocked === true,
-  sharedAt: iso(r.created_at),
+  sharedAt: iso(r.yes_at || r.created_at),
   updatedAt: iso(r.updated_at),
 });
 
-async function liveFor(sql: Sql, userId: string, boardId: string): Promise<Row | null> {
-  const rows = await sql<Row>`
-    SELECT id, token, search_blocked, created_at, updated_at, title, board_id FROM buzzy_page_shares
+export async function liveFor(sql: Sql, userId: string, boardId: string): Promise<LinkRow | null> {
+  const rows = await sql<LinkRow>`
+    SELECT id, token, search_blocked, created_at, updated_at, title, board_id, made_in, paused_at, yes_at, snapshot FROM buzzy_page_shares
     WHERE user_id = ${userId} AND board_id = ${boardId} AND revoked_at IS NULL LIMIT 1`;
   return rows[0] ?? null;
 }
@@ -249,15 +266,20 @@ export async function pageShareRoute(
     const boardId = boardOf(query.get("board"));
     const live = await liveFor(sql, userId, boardId);
     const gate = await mayShare(sql, userId, env);
-    if (!gate.ok) return reply(200, { ok: true, canShare: false, code: gate.code, message: gate.error, active: live ? shareOf(live) : null });
+    const mode = gate.ok ? gate.mode : gate.code === "privacy_lockdown" ? "lockdown" : null;
+    // `on`: others can open it right now. An earlier link that stopped is shown as off, with why.
+    const on = !!live && yesCounts(mode, live.made_in, live.paused_at);
+    const active = live ? { ...shareOf(live), on, stopped: on ? "" : whyStopped(mode, live.made_in, live.paused_at) } : null;
+    if (!gate.ok) return reply(200, { ok: true, canShare: false, code: gate.code, message: gate.error, active });
     const built = await buildSnapshot(sql, userId, boardId);
-    if (!built.ok) return reply(200, { ok: true, canShare: false, code: built.code, message: built.error, active: live ? shareOf(live) : null });
+    if (!built.ok) return reply(200, { ok: true, canShare: false, code: built.code, message: built.error, active });
     return reply(200, {
       ok: true,
       canShare: true,
       includes: includesOf(built.snapshot),
       notIncluded: NOT_INCLUDED,
-      active: live ? shareOf(live) : null,
+      stops: STOPS[gate.mode],
+      active,
     });
   }
 
@@ -286,13 +308,19 @@ export async function pageShareRoute(
     const token = "ps_" + randomBytes(32).toString("base64url");
     const id = "pgs_" + randomBytes(8).toString("hex");
     // One live link per person and board: a second share updates it and keeps its address.
-    const rows = await sql<Row & { created: boolean }>`
-      INSERT INTO buzzy_page_shares (id, user_id, board_id, token, title, search_blocked, snapshot, bytes)
-      VALUES (${id}, ${userId}, ${boardId}, ${token}, ${built.snapshot.title}, ${searchBlocked}, ${json}::jsonb, ${json.length})
+    // The yes takes a pause away and is remembered with the mode it was given in. A yes from
+    // Advocate already covers Open, so an update made in Open leaves it as it is.
+    const rows = await sql<LinkRow & { created: boolean }>`
+      INSERT INTO buzzy_page_shares (id, user_id, board_id, token, title, search_blocked, snapshot, bytes, made_in, yes_at)
+      VALUES (${id}, ${userId}, ${boardId}, ${token}, ${built.snapshot.title}, ${searchBlocked}, ${json}::jsonb, ${json.length}, ${gate.mode}, now())
       ON CONFLICT (user_id, board_id) WHERE revoked_at IS NULL DO UPDATE
         SET title = EXCLUDED.title, search_blocked = EXCLUDED.search_blocked,
-            snapshot = EXCLUDED.snapshot, bytes = EXCLUDED.bytes, updated_at = now()
-      RETURNING id, token, search_blocked, created_at, updated_at, title, board_id, (xmax = 0) AS created`;
+            snapshot = EXCLUDED.snapshot, bytes = EXCLUDED.bytes, updated_at = now(),
+            yes_at = CASE WHEN buzzy_page_shares.paused_at IS NULL AND (buzzy_page_shares.made_in = 'advocate' OR EXCLUDED.made_in = 'open')
+              THEN COALESCE(buzzy_page_shares.yes_at, buzzy_page_shares.created_at) ELSE now() END,
+            made_in = CASE WHEN buzzy_page_shares.paused_at IS NULL AND buzzy_page_shares.made_in = 'advocate' THEN 'advocate' ELSE EXCLUDED.made_in END,
+            paused_at = NULL
+      RETURNING id, token, search_blocked, created_at, updated_at, title, board_id, made_in, paused_at, yes_at, (xmax = 0) AS created`;
     const row = rows[0]!;
     return reply(row.created ? 201 : 200, {
       ok: true,
@@ -317,7 +345,7 @@ export async function pageShareRoute(
 // ── the public page ──────────────────────────────────────────────────────
 
 export interface PublicRead {
-  status: 200 | 404 | 410;
+  status: 200 | 401 | 404 | 410 | 503;
   searchBlocked: boolean;
   html: string;
 }
@@ -360,9 +388,10 @@ h2{margin:2rem 0 .6rem;font-size:1rem;letter-spacing:.08em;text-transform:upperc
 .note{margin:2rem 0 0;padding-top:1rem;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem}
 .state{padding:3rem 0;text-align:center;color:var(--muted)}
 .state strong{display:block;margin-bottom:.4rem;color:var(--text);font-size:1.2rem}
+.state p{margin:1rem 0 0}.state a{color:var(--accent)}
 `.replace(/\n/g, "");
 
-function shell(title: string, searchBlocked: boolean, inner: string): string {
+function shell(title: string, searchBlocked: boolean, inner: string, badge = "Shared · read only"): string {
   const robots = searchBlocked ? "noindex, nofollow, noarchive, nosnippet" : "index, follow";
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
@@ -371,13 +400,16 @@ function shell(title: string, searchBlocked: boolean, inner: string): string {
     '<meta name="referrer" content="no-referrer">' +
     `<title>${esc(title)} · shared from BeeZilla</title>` +
     `<style>${STYLE}</style></head><body>` +
-    '<div class="top"><a class="brand" href="/"><span class="dot" aria-hidden="true"></span>BeeZilla</a><span class="badge">Shared · read only</span></div>' +
+    '<div class="top"><a class="brand" href="/"><span class="dot" aria-hidden="true"></span>BeeZilla</a><span class="badge">' + esc(badge) + "</span></div>" +
     `<main>${inner}</main></body></html>`
   );
 }
 
-/** A shared page as HTML. Every word from the person goes through esc(); links are web addresses only. */
-export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean): string {
+/**
+ * A shared page as HTML. Every word from the person goes through esc(); links are web addresses
+ * only. `how`: a board shared inside BeeZilla (boardShare.ts) says who shared it and with whom.
+ */
+export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean, how: { by?: string; badge?: string } = {}): string {
   const cards = s.cards.map((c) =>
     '<li class="card">' +
     `<span class="kind">${esc(c.kind)}</span>` +
@@ -393,13 +425,19 @@ export function renderSharedPage(s: PageSnapshot, searchBlocked: boolean): strin
   const date = when(s.sharedAt);
   const inner =
     `<h1>${esc(s.title)}</h1>` +
-    `<p class="meta">Shared${date ? " on " + esc(date) : ""}. This is a copy of the owner's page as it was then; anything changed since is not shown here.</p>` +
+    `<p class="meta">Shared${how.by ? " by " + esc(how.by) : ""}${date ? " on " + esc(date) : ""}. This is a copy of the owner's page as it was then; anything changed since is not shown here.</p>` +
     (cards ? `<h2>Idea Board</h2><ul class="cards">${cards}</ul>` : "") +
     (chat ? `<h2>Conversation${s.messagesCut ? " (the latest " + MAX_MESSAGES + " messages)" : ""}</h2><div class="chat">${chat}</div>` : "") +
     `<p class="note">${esc(NOT_INCLUDED_PUBLIC)} BeeZilla did not write or check what is on this page.</p>`;
-  return shell(s.title, searchBlocked, inner);
+  return shell(s.title, searchBlocked, inner, how.badge);
 }
 const NOT_INCLUDED_PUBLIC = "Pictures, music, 3D models, files and drawings are not part of this copy.";
+
+/** A page with nothing of anyone's in it: a heading and one sentence, both our own words. */
+export function statePage(title: string, heading: string, sentence: string, link?: { href: string; text: string }): string {
+  return shell(title, true, `<div class="state"><strong>${esc(heading)}</strong>${esc(sentence)}` +
+    (link ? `<p><a href="${esc(link.href)}">${esc(link.text)}</a></p>` : "") + "</div>", "Read only");
+}
 
 function gonePage(status: 404 | 410): string {
   return shell(
@@ -414,16 +452,21 @@ function gonePage(status: 404 | 410): string {
 /** What anyone with the link gets. No sign-in; the token is the only key. */
 export async function readPublicPage(sql: Sql, token: string): Promise<PublicRead> {
   if (!TOKEN_RE.test(token)) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  const rows = await sql<{ snapshot: unknown; search_blocked: boolean; revoked_at: unknown; mode: string | null }>`
-    SELECT s.snapshot, s.search_blocked, s.revoked_at, p.mode FROM buzzy_page_shares s
-    LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id WHERE s.token = ${token} LIMIT 1`;
-  const r = rows[0];
-  if (!r) return { status: 404, searchBlocked: true, html: gonePage(404) };
-  if (r.revoked_at || r.mode !== "open") return { status: 410, searchBlocked: true, html: gonePage(410) };
-  const snap = (typeof r.snapshot === "string" ? JSON.parse(r.snapshot) : r.snapshot) as PageSnapshot;
-  if (!snap || snap.v !== 1 || !Array.isArray(snap.cards) || !Array.isArray(snap.messages)) {
-    return { status: 410, searchBlocked: true, html: gonePage(410) };
+  let r: { snapshot: unknown; search_blocked: boolean; revoked_at: unknown; paused_at?: unknown; made_in?: string; mode: string | null } | undefined;
+  try {
+    const rows = await sql<NonNullable<typeof r>>`
+      SELECT s.snapshot, s.search_blocked, s.revoked_at, s.paused_at, s.made_in, p.mode FROM buzzy_page_shares s
+      LEFT JOIN buzzy_privacy_mode p ON p.user_id = s.user_id WHERE s.token = ${token} LIMIT 1`;
+    r = rows[0];
+  } catch (e) {
+    // The link or its owner's mode can't be read: closed, and said so without a guess.
+    console.error("[page-share] could not be read:", (e as Error).message);
+    return { status: 503, searchBlocked: true, html: statePage("Not right now", "This page can't be shown right now.", "Try again in a moment.") };
   }
+  if (!r) return { status: 404, searchBlocked: true, html: gonePage(404) };
+  if (r.revoked_at || !yesCounts(modeOf(r.mode), r.made_in ?? "open", r.paused_at)) return { status: 410, searchBlocked: true, html: gonePage(410) };
+  const snap = snapshotOf(r.snapshot);
+  if (!snap) return { status: 410, searchBlocked: true, html: gonePage(410) };
   const blocked = r.search_blocked !== false;
   return { status: 200, searchBlocked: blocked, html: renderSharedPage(snap, blocked) };
 }
