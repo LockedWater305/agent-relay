@@ -150,7 +150,7 @@ for (const stream of [child.stdout, child.stderr]) stream.on("data", (b) => log.
 
 /** Code in the app's main process, where Electron itself can be asked. */
 let main;
-const inMain = (code) => main.run(`const { app, Menu, BrowserWindow } = process.getBuiltinModule("node:module")
+const inMain = (code) => main.run(`const { app, Menu, BrowserWindow, safeStorage } = process.getBuiltinModule("node:module")
   .createRequire(process.resourcesPath + "/app.asar/main.mjs")("electron"); ${code}`);
 
 /** Settings as a person opens it, from the menu, whole and with everything already listening. */
@@ -227,6 +227,9 @@ try {
   });
 
   await step("an own AI key saved in Settings answers the next message in the same window", async () => {
+    // A Linux test machine has no keyring, and the app rightly keeps no key without one. Windows and
+    // a Mac use their own vault: that is on the list for a person (docs/beezilla/DESKTOP-TEST-SHEET.md).
+    if (process.platform === "linux") await inMain("safeStorage?.setUsePlainTextEncryption?.(true);");
     const settings = await openSettings();
     const cfg = { provider: "byok", key: theirKey, baseUrl: model.url, model: "own-model" };
     const saved = await settings.run(`const r = await window.beezilla.settings.saveInference(${JSON.stringify(cfg)}); return { ok: r.ok, error: r.error, up: !!(r.data?.restarted || r.data?.started), reason: r.data?.reason, port: r.data?.port, whole: JSON.stringify(r).includes(${JSON.stringify(theirKey)}) };`, { ms: 120_000 });
@@ -247,7 +250,8 @@ try {
   });
 
   await step("closing the window ends the app, and nothing of it stays", async () => {
-    await inMain("setTimeout(() => BrowserWindow.getAllWindows().forEach((w) => w.close()), 1000);");
+    // On a Mac an app stays when its last window closes, as Mac apps do: there it is quit.
+    await inMain(`setTimeout(() => { BrowserWindow.getAllWindows().forEach((w) => w.close()); if (process.platform === "darwin") app.quit(); }, 1000);`);
     main.socket.close(); // Node waits for a debugger to leave before it ends
     await until("the program to end", () => ended, 45_000);
     must(ended.code === 0, "it ended badly", ended);

@@ -30,7 +30,13 @@ if (!APP || !existsSync(join(APP, "scripts/beezilla-local.mjs"))) {
 }
 // The copy inside the installer when this Node can read it, else the one it was packed from.
 const shipped = found?.app === APP ? join(found.resources, "app.asar", "supervisor.mjs") : "";
-const { RuntimeSupervisor } = await import(pathToFileURL(process.versions.electron && existsSync(shipped) ? shipped : join(HERE, "supervisor.mjs")).href);
+const { RuntimeSupervisor } = await (async () => {
+  if (process.versions.electron && existsSync(shipped)) {
+    try { return await import(pathToFileURL(shipped).href); }
+    catch (err) { console.log(`NOTE  the installed supervisor can't be read from here (${err.message}); using the one it was packed from`); }
+  }
+  return import(pathToFileURL(join(HERE, "supervisor.mjs")).href);
+})();
 
 const work = mkdtempSync(join(tmpdir(), "bz-features-"));
 const data = join(work, "data");
