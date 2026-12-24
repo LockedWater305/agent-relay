@@ -101,6 +101,42 @@ export const foundLine = (s: SkillKind, n: number): string =>
 export const foundDetail = (n: number, lowest: number): string =>
   (n ? `The lowest price is ${lowest ? `${lowest} trial honey` : "free"}. ${n === 1 ? "It stays" : "They stay"} in the Hive for a day, and nothing is taken unless you say yes. ${PRACTICE_ASK}` : "You can say what you need in the Hive, and offers can come in later.");
 
+// ── the web, on BeeZilla's own idea (webLook.ts) ──
+const MADE_BY: Record<string, string> = { headlines: "write", product_text: "write", research: "do" };
+/** Everything that goes out in such a search: fixed words, and none of them the person's. */
+export const webWords = (s: SkillKind): string => `faster ways to ${MADE_BY[s.id] ?? "make"} ${s.name}`;
+export const webIdea = (s: SkillKind): { line: string; detail: string } => ({
+  line: `Search the web for ${webWords(s)}?`,
+  detail: `You ask for ${s.name} often. Only these words go to the search service: \u201c${webWords(s)}\u201d. They\u2019re fixed words, and none of them are yours. I\u2019ll show you the first few results, and I do this once a day at most. Yes is for this one search; in Approvals you can say yes to all of them, or never. What you ask me to look up yourself doesn\u2019t wait for this.`,
+});
+export const webFoundLine = (s: SkillKind): string => `I searched the web for ${webWords(s)}.`;
+/** `hits` is cleaned text from outside (webLook.ts). It is marked as that, and shown as plain text only. */
+export const webFoundDetail = (hits: readonly { title: string; url: string }[]): string =>
+  `These come from the web, and I haven\u2019t opened or checked the pages. Copy what you want to keep: I forget this within a day. ${hits.map((h, i) => `${i + 1}. \u201c${h.title}\u201d ${h.url}`).join(" ")}`;
+export const webNothing = (s: SkillKind): { line: string; detail: string } => ({
+  line: `I found nothing useful on the web about ${webWords(s)}.`, detail: "Nothing was kept.",
+});
+export const WEB_FAILED = { line: "The web search didn\u2019t work this time.", detail: "Nothing was kept. I\u2019ll ask you again another day." };
+
+// ── a recipe from their own finished pieces (madeWith.ts) ──
+export const recipeName = (s: SkillKind): string => (s.id === "research" ? "How I make market research pages" : `How I ${MADE_BY[s.id] ?? "make"} ${s.name}`);
+const numbered = (steps: readonly string[]): string => steps.map((t, i) => `${i + 1}. ${t}.`).join(" ");
+export const draftIdea = (s: SkillKind, steps: readonly string[]): { line: string; detail: string; yes: string } => ({
+  line: `Keep the usual steps behind your ${many(s)} as a recipe?`,
+  detail: `I put this together from the tools used for ${many(s)} you finished: ${numbered(steps)} It\u2019s only the kinds of steps, with no words, names or files of yours. If you keep it, it\u2019s one of your own recipes, to use, delete, or add to an offer. Nothing goes out.`,
+  yes: "Keep",
+});
+export const draftKept = (s: SkillKind): { line: string; detail: string } => ({
+  line: `It\u2019s with your recipes now: \u201c${recipeName(s)}\u201d.`, detail: "You can use it on a board, delete it, or pick it under \u201cMade with\u201d when you offer that work. Others never see it.",
+});
+/** How it reads in the offer's list of flows, where it isn't theirs yet. */
+export const draftTitle = (s: SkillKind): string => `BeeZilla\u2019s draft: ${recipeName(s)}`;
+
+/** Told to somebody whose offer a made-up buyer passed over. `why` only when it is true of the offer that was picked. */
+export const passedOver = (s: SkillKind): string => `A made-up buyer looked at your offer for ${s.name} and picked another one.`;
+export const passedOverWhy = (why: { less: boolean; rated: boolean }): string =>
+  (why.less && why.rated ? " The other one asked for less, and is rated higher." : why.less ? " The other one asked for less." : why.rated ? " The other one is rated higher." : "");
+
 export const PRACTICE_NOTE = "This is practice, so there is no file.";
 /** After words that would go out, where a question shows them outside the Hive's window. */
 export const PRACTICE_ASK = "This is practice: everybody else there is made up.";
@@ -137,6 +173,7 @@ export const SAYS = {
   tooMany: "That's as many as you can have open at once. Stop one first.",
   tooManyToday: "That's enough for one day. Try again tomorrow.",
   honey: "You don't have enough honey for that.",
+  recipesFull: "You have 100 recipes. Delete one to make room, then try again.",
   flowGone: "That flow can't be used here. Pick another one, or none. Nothing went out.",
   never: "You chose \"never\" for this in Approvals. Change it there first.",
   always: "BeeZilla asks about this one each time.",

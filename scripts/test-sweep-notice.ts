@@ -198,10 +198,10 @@ await ok("nothing like a profile: one line with a kind of work, and no words, nu
   await approve("kim", "look_through", "general");
   await question("kim");
   const [row] = await run("SELECT * FROM buzzy_notice_ideas WHERE user_id = 'kim'", []);
-  assert.deepEqual(Object.keys(row!).sort(), ["created_at", "id", "later_until", "offer_id", "skill", "sort", "user_id"]);
-  assert.deepEqual([row!.sort, row!.skill], ["offer", "infographics"]);
+  assert.deepEqual(Object.keys(row!).sort(), ["created_at", "id", "later_until", "offer_id", "says", "skill", "sort", "user_id"]);
+  assert.deepEqual([row!.sort, row!.skill, row!.says], ["offer", "infographics", null], "it says something only for a draft or after a web search (test-sweep-notice-more.ts)");
   assert.equal(await count("buzzy_notice_said", "kim"), 0);
-  assert.deepEqual(Object.keys((await run("SELECT * FROM buzzy_notice WHERE user_id = 'kim'", []))[0]!).sort(), ["later_until", "looked_at", "raised", "raised_on", "user_id"]);
+  assert.deepEqual(Object.keys((await run("SELECT * FROM buzzy_notice WHERE user_id = 'kim'", []))[0]!).sort(), ["later_until", "looked_at", "raised", "raised_on", "searched_at", "user_id"]);
   const words = (await run("SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_name LIKE 'buzzy_notice%' AND data_type IN ('jsonb', 'json', 'ARRAY')", []));
   assert.deepEqual(words, []);
 });
@@ -411,9 +411,11 @@ await ok("their own recipes for a kind of work count too, next to what was finis
 });
 
 // ── its place in the account ──
+// The one search, after its own yes, is in webLook.ts: test-sweep-notice-more.ts.
 await ok("no AI and no web: noticing is fixed rules on this server", () => {
   const src = [read("src/lib/buzzy/notice.ts"), read("src/lib/buzzy/hive/madeWith.ts")].join("\n").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
   assert.doesNotMatch(src, /\bfetch\(|from "[^"]*(?:llm|search|webpage|researchBrief|honcho|browser)[^"]*"|console\./);
+  assert.deepEqual([...read("src/lib/buzzy/notice.ts").matchAll(/lookOnWeb\(/g)].length, 2, "after a press, and after a standing yes");
 });
 await ok("it goes with the account and is in its export", async () => {
   const port = read("src/lib/buzzy/portability.ts");

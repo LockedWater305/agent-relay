@@ -8,8 +8,8 @@ import type { Sql } from "@/lib/db";
 import { lockdownState } from "../lockdown";
 import { CATALOGUE } from "./catalogue";
 import { accept, deliver, giveItBack } from "./deals";
-import { noticeAnswer, noticeQuestion } from "../notice";
-import { madeWith, myFlows } from "./madeWith";
+import { draftFlows, draftIn, noticeAnswer, noticeQuestion } from "../notice";
+import { keepMadeWith, madeWith, myFlows } from "./madeWith";
 import { addNeed, addSkill, answerAsk, answerOffer, askForLess, look, refuse, Refusal, skillPreview, stopPost, type Outcome } from "./market";
 import { leaveHive, move } from "./move";
 import { isId } from "./numbers";
@@ -77,8 +77,8 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
       case "honey": { const p = await purseOf(sql, me.id); return reply(200, { ok: true, trial: true, ...p, lines: await honeyLines(sql, me) }); }
       // What waits in the Hive comes first. With nothing there, what BeeZilla noticed herself.
       case "question": return reply(200, { ok: true, question: (await questionFor(sql, me, o)) ?? (await noticeQuestion(sql, me, o)) });
-      // The person's own flows, for the person: what an offer can be made with.
-      case "flows": return reply(200, { ok: true, flows: await myFlows(sql, userId) });
+      // The person's own flows, for the person: what an offer can be made with. Then BeeZilla's drafts.
+      case "flows": { const flows = await myFlows(sql, userId); return reply(200, { ok: true, flows: [...flows, ...(await draftFlows(sql, me, flows))] }); }
       default: throw refuse.notFound();
     }
   }
@@ -91,7 +91,10 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
       return reply(200, { ok: true, need: needView(r.need, true), ask: r.ask ? (await askViews(sql, me, [r.ask], o))[0] ?? null : null });
     }
     if (what === "skills") {
-      const r = await addSkill(sql, me, body, o);
+      // Picking BeeZilla's draft keeps it: it becomes one of their own recipes once the offer is made.
+      const draft = await draftIn(sql, me, wordOf(body, "madeWith"));
+      const r = await addSkill(sql, me, draft ? { ...(body as object), madeWith: null } : body, o);
+      if (draft) await keepMadeWith(sql, userId, r.skill.id, await draft.keep());
       return reply(200, { ok: true, skill: await mySkill(sql, me, r.skill), ask: r.ask ? (await askViews(sql, me, [r.ask], o))[0] ?? null : null });
     }
     if (what === "preview") return reply(200, { ok: true, words: await skillPreview(sql, me, body, o) });

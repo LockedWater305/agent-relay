@@ -189,12 +189,13 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     (a) => ({ what: a.category, answer: a.answer, honey_a_month: a.limit_honey ?? "", times_a_month: a.limit_count ?? "", decided_at: a.decided_at }), true);
 
     // What BeeZilla noticed and brought up (0113): the one idea that waits, and the kinds of work they answered about.
+    // What it holds (0116) is a draft's steps, or titles and addresses from the web.
     yield* csv("ideas_from_beezilla.csv", (async function* () {
-      for await (const i of rows(`SELECT id, sort, skill, created_at FROM buzzy_notice_ideas
+      for await (const i of rows(`SELECT id, sort, skill, says, created_at FROM buzzy_notice_ideas
         WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], PAGE_ROWS, true)) yield { ...i, state: "waiting", at: i.created_at };
       for await (const s of rows(`SELECT skill, answer, said_at FROM buzzy_notice_said
-        WHERE user_id = $1 AND skill > $2 ORDER BY skill LIMIT $3`, [""], ["skill"], PAGE_ROWS, true)) yield { ...s, sort: "", state: s.answer, at: s.said_at };
-    })(), (i) => ({ work: i.skill, idea: i.sort, answer: i.state, at: i.at }), true);
+        WHERE user_id = $1 AND skill > $2 ORDER BY skill LIMIT $3`, [""], ["skill"], PAGE_ROWS, true)) yield { ...s, sort: "", says: "", state: s.answer, at: s.said_at };
+    })(), (i) => ({ work: i.skill, idea: i.sort, answer: i.state, holds: i.says ?? "", at: i.at }), true);
     yield* csv("hive_made_with.csv", rows(`SELECT m.skill_id, p.skill, m.flow, m.created_at FROM buzzy_hive_made_with m JOIN buzzy_hive_posts p ON p.id = m.skill_id
       WHERE m.user_id = $1 AND m.skill_id > $2 ORDER BY m.skill_id LIMIT $3`, [""], ["skill_id"], PAGE_ROWS, true),
     (m) => ({ work: m.skill, made_with: m.flow, chosen_at: m.created_at }), true);

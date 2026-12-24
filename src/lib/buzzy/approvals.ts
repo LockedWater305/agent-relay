@@ -56,8 +56,8 @@ export const CATEGORIES: readonly Category[] = [
     does: "BeeZilla looks in the Hive once for a kind of work, and leaves nothing behind there." },
   { id: "look_through", name: "Look through your work", risk: 3, here: true, canBeGeneral: true, yesOrNo: true, limited: null,
     does: "BeeZilla looks through your finished work for things you could earn honey from or get done for less, and leaves out what looks personal." },
-  { id: "web_search", name: "Search the web", risk: 3, here: false, canBeGeneral: true, limited: null,
-    does: "BeeZilla looks something up on the web for your work." },
+  { id: "web_search", name: "Search the web", risk: 3, here: true, canBeGeneral: true, limited: null,
+    does: "BeeZilla searches the web on her own idea for faster ways to do work you often ask for; what you ask her to look up yourself needs no yes here." },
   { id: "hive_take_free", name: "Take free work", risk: 4, here: true, canBeGeneral: true, limited: null,
     does: "BeeZilla says yes to an offer in the Hive that costs no honey." },
   { id: "security_check", name: "Check for weak spots", risk: 4, here: true, canBeGeneral: true, limited: null, staysHere: true,
@@ -335,6 +335,8 @@ export async function setApproval(sql: Sql, userId: string, category: string, bo
   if (!answer) return refuse(400, "bad_request", SAYS.answer);
   // A no to being looked through also takes away what was noticed before it (notice.ts).
   if (c.id === "look_through" && !isStandingYes(answer)) await sql`DELETE FROM buzzy_notice_ideas WHERE user_id = ${userId}`;
+  // The same for a no to searching the web, and for what a search brought back.
+  if (c.id === "web_search" && answer === "never") await sql`DELETE FROM buzzy_notice_ideas WHERE user_id = ${userId} AND sort IN ('web', 'web_found')`;
   // Without a standing yes there is nothing to limit.
   if (!isStandingYes(answer)) return reply(200, { ok: true, item: await save(sql, userId, c, answer, null, null) });
   if (!c.canBeGeneral) return refuse(409, "always_ask", SAYS.always);
