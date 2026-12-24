@@ -8,6 +8,7 @@
 import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
+import { refuseOtherSite } from "./sameOrigin";
 import { setupRoute } from "./setup";
 
 // Matches openBoards.nitro.ts: h3 hands us node headers, and the auth helper wants a Headers.
@@ -22,7 +23,10 @@ function headersFromEvent(event: any): Headers {
 
 export default defineEventHandler(async (event) => {
   const method = getMethod(event);
-  const user = await getSessionUserFromHeaders(headersFromEvent(event));
+  const headers = headersFromEvent(event);
+  const refused = refuseOtherSite(method, headers);
+  if (refused) return refused;
+  const user = await getSessionUserFromHeaders(headers);
   let body: unknown = null;
   if (user && method === "PUT") {
     try { body = await event.req.json(); } catch { /* setupRoute answers 400 in words */ }

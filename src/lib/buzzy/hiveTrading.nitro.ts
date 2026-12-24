@@ -9,6 +9,7 @@ import { defineEventHandler, getMethod } from "h3";
 import { getSessionUserFromHeaders } from "@/lib/auth/verify.server";
 import { getSql } from "@/lib/db";
 import { hiveRoute } from "./hive/route";
+import { refuseOtherSite } from "./sameOrigin";
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -26,14 +27,6 @@ function headersFromEvent(event: any): Headers {
   return new Headers(init);
 }
 
-/** Matches boardNodes.nitro.ts. */
-function sameOrigin(headers: Headers): boolean {
-  const origin = headers.get("origin");
-  if (!origin) return true;
-  const host = (headers.get("x-forwarded-host") || headers.get("host") || "").split(",")[0]!.trim().toLowerCase();
-  try { return new URL(origin).host.toLowerCase() === host; } catch { return false; }
-}
-
 export default defineEventHandler(async (event) => {
   const method = getMethod(event);
   const path = ((event.path ?? "").split("?")[0] ?? "").replace(/\/+$/, "");
@@ -41,7 +34,8 @@ export default defineEventHandler(async (event) => {
   if (!rest) return json(404, { ok: false, error: "Not found", code: "not_found" });
 
   const headers = headersFromEvent(event);
-  if (method !== "GET" && !sameOrigin(headers)) return json(403, { ok: false, error: "That request came from another site.", code: "bad_origin" });
+  const refused = refuseOtherSite(method, headers);
+  if (refused) return refused;
   const user = await getSessionUserFromHeaders(headers);
   if (!user) return json(401, { ok: false, error: "Sign in required", code: "signed_out" });
 
