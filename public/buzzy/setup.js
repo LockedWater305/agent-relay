@@ -276,7 +276,9 @@
     slot.textContent = "";
     var p = el("p", "su-tip", "BeeZilla suggests this one. Nothing changes until you press the button.");
     var b = button("Use this", "su-main", act);
-    b.setAttribute("aria-label", "Use this: " + name);
+    // In the button's own words, not an aria-label: shapes.css takes a label with "close" in it
+    // ("A close look") for an icon button.
+    b.appendChild(el("span", "su-hid", ": " + name));
     slot.appendChild(p);
     slot.appendChild(b);
   }

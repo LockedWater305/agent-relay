@@ -268,7 +268,8 @@ async function main() {
     assert.equal(p.api().at(), "background");
     assert.equal(p.checked(), 0);
     await settle(); assert.deepEqual(p.puts(), [{ step: "background" }]);
-    p.press("Use this: 7 percent, A regular look"); await settle();
+    const use = p.press("Use this: 7 percent, A regular look"); await settle();
+    assert.equal(use.getAttribute("aria-label"), null, "a label holding \"close\" (10 percent) would be cut to an icon's shape");
     assert.deepEqual(p.puts().at(-1), { level: 7 });
     assert.equal(p.api().suggest({ mode: "lockdown" }), true);
     p.api().clearSuggestion();

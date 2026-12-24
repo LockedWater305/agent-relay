@@ -95,6 +95,7 @@ body { font-family: var(--bz-font); color: #E8E8E8; background: var(--bz-black);
 .su-more li { margin: .3rem 0; }
 .su-aware { margin: auto 0 0; padding: .6rem .7rem; background: #1D1D1D; border-inline-start: 3px solid #8A8A8A; color: #E4E4E4; font-size: .95rem; }
 .su-slot:not(:empty) { padding: 0 1rem 1rem; }
+.su-hid { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .su-tip { margin: 0 0 .6rem; }
 .su-ask { cursor: default; padding: .8rem; background: #0E0E0E; border: 1px solid var(--su-c); }
 .su-ask h2 { margin: 0 0 .4rem; font-size: 1.05rem; color: #fff; }
@@ -115,6 +116,7 @@ body { font-family: var(--bz-font); color: #E8E8E8; background: var(--bz-black);
 .su-says { margin: 1.4rem 0 0; min-height: 1.6em; font-weight: 600; color: #F4F4F4; }
 .su-foot { display: flex; flex-wrap: wrap; gap: .7rem; margin: .5rem 0 0; }
 .su-btn { font: inherit; font-weight: 700; min-height: 46px; background: #1D1D1D; color: #F4F4F4; border: 1px solid #6A6A6A; cursor: pointer; }
+a.su-btn { display: inline-flex; align-items: center; text-decoration: none; }
 .su-btn:hover { background: #2A2A2A; }
 .su-btn.su-main { background: var(--su-accent, #FFC107); border-color: var(--su-accent, #FFC107); color: #141414; }
 .su-btn.su-main:hover { background: color-mix(in srgb, var(--su-accent, #FFC107) 82%, white); }
