@@ -841,7 +841,14 @@ await ok("makers can't work out the most somebody would pay", async () => {
 });
 
 await ok("a buyer's list of trades isn't in the order things happened", async () => {
-  const h = await plain("order", ["logos", "icons"]);
+  // Four random ids are in any one order one time in 24, so once proves nothing: three times over would.
+  let said = "";
+  for (let i = 0; i < 3; i++) { const same = await inOrder(`order${i}`); if (!same) return; said = same; }
+  assert.fail(said);
+});
+/** Two makers' trades, as a buyer reads them. Says so when they stand in the order they were last touched. */
+async function inOrder(name: string): Promise<string | null> {
+  const h = await plain(name, ["logos", "icons"]);
   const p = new Person(h.o), jobs: Array<{ t: TradeView; maker: Person }> = [];
   // Two trades with each of two makers, begun crosswise.
   const lists = [await p.need(WISH), await p.need({ ...WISH, skill: "icons" }), await p.need(WISH), await p.need({ ...WISH, skill: "icons" })];
@@ -860,8 +867,9 @@ await ok("a buyer's list of trades isn't in the order things happened", async ()
   }
   const order = (await p.market()).trades.map((t) => jobs.find((j) => j.t.id === t.id)!.maker);
   const [last] = await run("SELECT array_agg(id ORDER BY updated_at DESC) AS ids FROM buzzy_hive_trades WHERE hive = $1", [h.o.hive]);
-  assert.notDeepEqual((await p.market()).trades.map((t) => t.id), last!.ids, `the last one touched is on top, so ${order[0] === order[1] && order[2] === order[3] ? "each maker's two trades stand together" : "it tells"}`);
-});
+  const inTurn = JSON.stringify((await p.market()).trades.map((t) => t.id)) === JSON.stringify(last!.ids);
+  return inTurn ? `the last one touched is on top, so ${order[0] === order[1] && order[2] === order[3] ? "each maker's two trades stand together" : "it tells"}` : null;
+}
 
 console.log(`\n${pass} passed, ${fail} failed, ${still} still open`);
 await db.close();
