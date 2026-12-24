@@ -130,8 +130,10 @@ In the code there are two helpers, and both work: the class `bz-fold` on the row
 `fold` with `fold-item` (`public/buzzy/fold.css`). `shapes.js` draws the keyboard's focus line along
 either. Built so far: the mode, in Settings (`public/buzzy/mode-setting.js`, with `fold`); the Hive
 window's three views, the answers to an offer and the steps of a trade, the approvals page and the
-question bar (with `bz-fold`). Not built yet: the Talk button and the state beside it still have the
-shape every button has, with a point at both ends.
+question bar (with `bz-fold`); and the Talk button with the box beside it, where BeeZilla says how the talk
+stands ("Paused. Press Continue when you're ready."). That pair has a rule of its own in `shapes.css`, because
+the box grows and the button doesn't: the dent stays as tall as the button, and on a phone, where the button is
+a hexagon on its point, the dent is half a hexagon. `scripts/probe-talk-fold.mjs` measures it.
 
 ## The website's header, on every page
 

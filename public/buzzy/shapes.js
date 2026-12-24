@@ -164,6 +164,23 @@
       return [name, [p[1]].concat(own.map(function (_, i) { return list[i % list.length]; })).join(', ')];
     });
   }
+  // A box with a dent (the Talk box, where the Talk button's point goes in) has more corners than a
+  // button's six: its line follows the corners of its own clip. Anything this can't read keeps the six.
+  function dented(clip, w, h) {
+    var corners = (/^polygon\((.*)\)$/.exec(clip) || ['', ''])[1].split(',');
+    if (corners.length < 7) return null;
+    var points = corners.map(function (corner) {
+      var at = corner.trim().match(/calc\([^()]*\)|\S+/g) || [];
+      return at.length === 2 ? [length(at[0], w), length(at[1], h)] : [NaN, NaN];
+    });
+    return points.every(function (p) { return isFinite(p[0]) && isFinite(p[1]); }) ? points : null;
+  }
+  // "14px", "50%" or "calc(100% - 14px)", as a computed clip gives them.
+  function length(text, whole) {
+    var parts = text.replace(/^calc\(|\)$/g, '').match(/[+-]?\s*[\d.]+(?:px|%)/g);
+    if (!parts) return parseFloat(text) === 0 ? 0 : NaN;
+    return parts.reduce(function (n, part) { var v = parseFloat(part.replace(/\s/g, '')); return n + (/%$/.test(part) ? v * whole / 100 : v); }, 0);
+  }
   // A box of its own: a line above and below, or a fill unlike what it sits on. An underline is not a box.
   function drawsBox(el, s) {
     return (edge(s, 'Top') && edge(s, 'Bottom')) || (seen(s.backgroundColor) && s.backgroundColor !== opaqueBackground(el));
@@ -197,7 +214,7 @@
       var accent = s.getPropertyValue('--bz-accent').trim();
       var color = focused && accent && el.getAttribute('aria-invalid') !== 'true' ? accent : s.borderTopColor;
       var line = focused ? Math.max(2, bw) : bw, i = job.paint ? line / 2 : 0;   // painted: the whole line inside the box
-      var points = [[tip,i],[w-tip,i],[w-i,h/2],[w-tip,h-i],[tip,h-i],[i,h/2]].map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
+      var points = (dented(s.clipPath, w, h) || [[tip,i],[w-tip,i],[w-i,h/2],[w-tip,h-i],[tip,h-i],[i,h/2]]).map(function (p) { return r2(p[0]) + ',' + r2(p[1]); }).join(' ');
       var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><polygon points="' + points + '" fill="' + (job.paint ? s.getPropertyValue('--bz-fill').trim() || opaqueBackground(el) : 'none') +
         '" stroke="' + color + '" stroke-width="' + (job.paint ? line : 2 * line) + '" stroke-linejoin="miter"/></svg>';
       job.color = color;

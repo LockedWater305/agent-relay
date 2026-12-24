@@ -74,6 +74,9 @@
     listening: "Live. Just talk.", hearing: "Listening…", thinking: "Thinking…",
     speaking: "BeeZilla is talking. Talk over it any time.", held: "Go ahead.", muted: "Muted.",
   };
+  // A phone's Talk button is a sign without its word (talk.html), so nothing there says "Continue" or
+  // "Pause", and the box is about half as wide: shorter hints, which fit it whole at 320.
+  function signOnly() { var label = micBtn.querySelector(".tb-label"); return !!label && !label.getClientRects().length; }
   var restingPlaceholder = null;
   function paintWords() {
     if (!input) return;
@@ -86,12 +89,13 @@
       return;
     }
     if (restingPlaceholder === null) restingPlaceholder = input.getAttribute("placeholder") || "";
+    var short = signOnly();
     var words = v.note ? v.note
-      : v.live ? (v.liveCaption ? "“" + v.liveCaption + "”" : LIVE_HINTS[v.liveState] || "")
-      : v.speaking ? "BeeZilla is talking. Press Pause to stop it."
+      : v.live ? (v.liveCaption ? "“" + v.liveCaption + "”" : short && v.liveState === "speaking" ? "BeeZilla is talking." : LIVE_HINTS[v.liveState] || "")
+      : v.speaking ? (short ? "BeeZilla is talking." : "BeeZilla is talking. Press Pause to stop it.")
         : v.sending ? "Thinking…"
-          : v.paused ? "Paused. Press Continue when you're ready."
-            : "Listening — speak, then tap Send.";
+          : v.paused ? (short ? "Paused. Tap the mic." : "Paused. Press Continue when you're ready.")
+            : short ? "Speak, then tap Send." : "Listening — speak, then tap Send.";
     if (input.getAttribute("placeholder") !== words) input.setAttribute("placeholder", words);
   }
 

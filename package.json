@@ -81,7 +81,7 @@
     "test:cite-guard": "node scripts/probe-cite-guard.mjs",
     "posttest:cite-guard": "node scripts/probe-privacy-note.mjs && node scripts/probe-checkup.mjs",
     "pretest:brand-export": "node scripts/probe-setup.mjs && node scripts/probe-setup-talk.mjs",
-    "posttest:brand-export": "node scripts/probe-board-share.mjs",
+    "posttest:brand-export": "node scripts/probe-board-share.mjs && node scripts/probe-talk-fold.mjs",
     "test:brand-export": "node scripts/probe-brand-export.mjs",
     "test:board-wheel": "node scripts/probe-board-wheel.mjs",
     "posttest:ci": "npm run test:board-nodes && npm run test:page-share && npm run test:cloud-sync && npm run test:first-question-seed",
