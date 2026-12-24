@@ -56,6 +56,14 @@ Most pages styled their own.
 8. **A colour to pick** is the same small hexagon. The chosen one has a white line with a dark one inside it, so
    that it shows on white and on yellow too.
 
+9. **The Hive's pages follow it too** (joined 2026-12-24). A row whose parts interlock (`bz-chain`), a row of a
+   list and a card you pick are not buttons: they are named in the list "Not buttons" and shaped in `shapes.css`.
+   The pages that promise big letters (the Hive, Privacy and approvals, the first steps, the question bar, the
+   Share window, the private notes) have the same button in the finger's size: one line in `buttons.css` sets
+   `--btn-h`, `--btn-words` and `--btn-icon` for all of them. "Yes" is the green of Open there, by `--btn-tone`,
+   which only `privacy.css` may set. Some class names on buttons (`yes`, `no`, `bsh-go`, `is-skip`) have no look
+   any more: the browser checks find the button by them.
+
 `settings.html` keeps its own button styles as well: the desktop app opens that page by itself, without the
 shared sheets.
 

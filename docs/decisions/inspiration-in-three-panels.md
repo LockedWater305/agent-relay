@@ -30,6 +30,10 @@ I feel like the end product should be there."
 5. **Your team means people who joined the same company.** Work people share with everyone is the community, and
    seeing it joins you to nothing.
 6. Lockdown still hides Inspiration.
+7. **With the Hive's sharing** (joined 2026-12-24), a single board can be shared with your business or with the
+   world. What your business shares stands under From your team and nowhere else; a single board shared with the
+   world stands under the greater community and never says who made it. One call brings both parts
+   (`sharedRows` in `openBoards.ts`).
 
 **In the code:** `public/buzzy/inspiration.js` (the panels), `open-boards.js` (the cards of what others share),
 `src/lib/buzzy/openBoards.ts` (`team`, `kinds`, `song`, `?before=`), `songNames.ts`, `fileNames.ts`. Guarded by

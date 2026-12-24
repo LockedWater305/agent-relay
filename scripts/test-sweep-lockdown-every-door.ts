@@ -499,6 +499,23 @@ try {
     } finally { delete process.env.BZ_MAIL_DELIVERY; delete process.env.RESEND_API_KEY; }
   });
 
+  await ok("a flow that runs by itself at a set time looks on the web outside Lockdown; in Lockdown nothing goes out", async () => {
+    const p = await person("flows");
+    const fire = async () => {
+      await sql`UPDATE buzzy_scheduled_jobs SET next_run_at = now() + interval '1 day'`; // only the flow is due
+      await sql`INSERT INTO buzzy_scheduled_jobs (id, user_id, name, prompt, next_run_at, graph_id)
+        VALUES (${`flow-${p.id}`}, ${p.id}, 'Look it up', 'Run the flow', now() - interval '1 minute', ${p.web})
+        ON CONFLICT (id) DO UPDATE SET next_run_at = EXCLUDED.next_run_at`;
+      went = [];
+      const r = await call(null, "GET", "/api/buzzy/scheduled/run?secret=cron");
+      await settle();
+      return { ran: r.json.results?.length, run: Boolean(r.json.results?.[0]?.runId), to: [...new Set(went.map((w) => w.host))] };
+    };
+    assert.deepEqual(await fire(), { ran: 1, run: true, to: ["api.search.brave.com"] });
+    await setMode(p.id, "lockdown");
+    assert.deepEqual(await fire(), { ran: 1, run: false, to: [] }); // it does not even start
+  });
+
   await ok("Code Monkey hands nothing new to the agents that build in Lockdown, and says so", async () => {
     const p = await person("builder");
     const start = () => call(p.token, "POST", "/api/buzzy/code", {
