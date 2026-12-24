@@ -24,7 +24,14 @@ export interface SetupFacts {
   ownKey: boolean;
 }
 
-export interface SetupPoint { name: string; text: string; /** Not there yet: shown with the words "Being built". */ building?: boolean }
+export interface SetupPoint {
+  name: string;
+  text: string;
+  /** Not there yet: shown with the words "Being built". */
+  building?: boolean;
+  /** The part of it that isn't there yet, said under the text with the same words. */
+  later?: string;
+}
 export interface SetupStep {
   id: StepId;
   /** One or two words on the arrow. */
@@ -55,11 +62,13 @@ export interface LevelChoice { level: Level; name: string; text: string; warning
 /** Shown wherever a part is described that isn't there yet. */
 export const BEING_BUILT = "Being built";
 
+const WHAT_IT_IS = "BeeZilla is an AI agent that works for you. You say what you want, by voice or in writing, and it does the work on a board where you can follow every step.";
+
 export function setupSteps(facts: SetupFacts): SetupStep[] {
   return [
     {
       id: "what", short: "Welcome", title: "Meet BeeZilla",
-      lead: "BeeZilla is an AI agent that works for you. You say what you want, by voice or in writing, and it does the work on a board where you can follow every step.",
+      lead: WHAT_IT_IS,
       points: [
         { name: "It remembers", text: "Pick up tomorrow where you stopped today." },
         { name: "It makes things", text: "Documents, pictures, music, 3D models and plans, depending on the mode you choose." },
@@ -72,7 +81,7 @@ export function setupSteps(facts: SetupFacts): SetupStep[] {
       lead: "We design BeeZilla as if somebody were looking for a way to use your information against you. So the first question is what it doesn't need to know.",
       points: [
         { name: "Yours until you share it", text: "Your boards and conversations stay in your account unless you share them or choose Open." },
-        { name: "None of its business", text: "Health, faith, family, politics and where you live: BeeZilla is meant to leave these alone unless you bring them up. It already skips conversations that look private when it looks for shared work that fits yours. The rest of that sorting is on its way.", building: true },
+        { name: "None of its business", text: "Health, faith, family, politics and where you live: BeeZilla is meant to leave these alone unless you bring them up. It skips conversations that look personal when it looks for ways to help you, though it can miss some." },
         { name: "What does go out", text: "Whatever you write goes to the AI that answers you. You choose which AI that is in step 6." },
       ],
     },
@@ -90,17 +99,18 @@ export function setupSteps(facts: SetupFacts): SetupStep[] {
       lead: "BeeZilla is meant to earn a share when people sell to each other through it. That's a reason to be careful, so here is what we aim for.",
       points: [
         { name: "The better fit wins", text: "When a free way suits you better than a paid one, our aim is for BeeZilla to tell you, even though we'd earn nothing from it." },
-        { name: "Side by side", text: "The plan is to show free and paid offers together, so you can judge for yourself.", building: true },
+        { name: "Side by side", text: "The Hive, where offers come in, shows free and paid ones together, so you can judge for yourself. It's practice for now, with made-up people." },
+        { name: "Why we build it", text: "We want people who run BeeZilla on their own computers to be stronger than big corporations." },
       ],
       note: "This is an aim we build toward, not a guarantee.",
     },
     {
-      id: "pillars", short: "For you", title: "Three things it's being built to do for you",
+      id: "pillars", short: "For you", title: "Three things it does for you",
       lead: "Privacy and control are the ground floor. These three stand on it.",
       points: [
-        { name: "Efficiency", text: "Look for ways to get the same result with less work and less AI use.", building: true },
-        { name: "Security", text: "Check what you've built for weak spots, once you say it may.", building: true },
-        { name: "Opportunity", text: "Notice what you're good at, and help you offer it to others for money or honey, BeeZilla's own currency.", building: true },
+        { name: "Efficiency", text: "Look for ways to get the same result with less work and less AI use. Checkup, in Settings, shows where your AI use goes.", later: "Looking for those ways between conversations." },
+        { name: "Security", text: "Check how your account is set up for weak spots, once you say it may.", later: "A check of your own projects and your computer." },
+        { name: "Opportunity", text: "Notice what you're good at, and offer it to others for honey, BeeZilla's own currency, once you've said yes. It's practice for now, with made-up people and trial honey." },
       ],
     },
     {
@@ -158,14 +168,16 @@ export function modeChoices(facts: SetupFacts): ModeChoice[] {
       line: "For most people. Your work stays yours, and BeeZilla looks out for you.",
       does: [
         "Web lookups and the makers are on, as far as your plan goes.",
+        "It looks for better ways to do what you already do, and asks before it follows one up.",
+        "It offers what you're good at to others, once you've said yes. That's in the practice Hive for now, with made-up people.",
         "It looks through boards other people chose to share, for work that could help you.",
         "Nobody sees a board of yours unless you share that board.",
       ],
-      building: [
-        "Finding better ways to do what you already do.",
-        "Offering what you're good at to others, once you've said yes.",
-      ],
-      aware: "Web lookups and makers send what they need to the companies that run them.",
+      building: [],
+      aware: "Choosing Advocate here is your yes to BeeZilla looking through your finished work and what you often ask for, " +
+        "to find things you could earn honey from or get done for less. " +
+        "It leaves out what looks personal, but it can miss something. You can switch this off in Approvals. " +
+        "Web lookups and makers send what they need to the companies that run them.",
     },
     {
       mode: "open", name: "Open", recommended: false,
@@ -178,9 +190,32 @@ export function modeChoices(facts: SetupFacts): ModeChoice[] {
       building: [],
       aware: facts.local
         ? "The app on your computer has no one to share with, so Open works on the website only."
-        : "Keep client work and private matters out of it. A second account is a good place for it.",
+        : "Keep client work and private matters out of it. A separate computer or a second account is a good place for it.",
     },
   ];
+}
+
+/**
+ * What BeeZilla answers when somebody asks one of these while setting up by talking. setup-match.js
+ * knows which question is which. What Google's terms say isn't here: those words stand in key-check.js.
+ */
+export function setupAnswers(facts: SetupFacts): Record<"beezilla" | "money" | "sell" | "stored" | "subscription" | "pick", string> {
+  return {
+    beezilla: WHAT_IT_IS,
+    money: "Today, from paid plans: some things, like music, are part of those. In the practice Hive, BeeZilla also keeps a part of each sale, " +
+      "in trial honey, which isn't money.",
+    sell: "No part of BeeZilla sells it. Some of it does go out: what you write goes to the AI that answers you, and outside Lockdown, " +
+      "web lookups and makers send what they need to the companies that run them" +
+      (facts.local ? "." : ", and a visitor counter gets the address and title of the pages you open."),
+    stored: facts.local
+      ? "On this computer. It goes up to your cloud account only when you say so, and in Lockdown not at all. What you write also goes to the AI that answers you."
+      : "In your BeeZilla account, with the website. What you write also goes to the AI that answers you.",
+    subscription: "Not here. This box takes an API key, which AI companies sell separately from a subscription like ChatGPT's. " +
+      (facts.local ? "You can also use a model that runs on this computer." : "You can also start with BeeZilla's AI."),
+    pick: facts.local
+      ? "If you have an API key, use that. If you run a model on this computer, choose \"Another provider\" and give its address."
+      : "If you have an API key, use that: BeeZilla then answers on your own account. If you don't, go on with BeeZilla's AI and add a key later.",
+  };
 }
 
 /** No level is recommended. Every line describes what the choice will allow, never what it brings in. */
@@ -196,8 +231,8 @@ export const LEVEL_CHOICES: readonly LevelChoice[] = [
   { level: 15, name: "Going all in", text: "For complicated workflows, and for people who want to get the most out of what they make." },
   {
     level: 20, name: "Generous mode",
-    text: "Everything at 15, and a part is meant to help new people get started with AI.",
-    thanks: "Thank you. That's how more people get to use this.",
+    text: "Everything at 15, and a part is meant for a fourth thing beside the three: helping new people get started with AI.",
+    thanks: "Thank you. That's how more people get to use this. We want BeeZilla and the Hive to become a main way the world uses AI.",
   },
 ];
 

@@ -16,8 +16,8 @@ again. Why it works the way it does: `docs/decisions/setup-in-eight-steps.md`.
 
 ## API
 
-`GET /api/buzzy/setup` answers `{ ok, facts: { local, ownKey }, steps, modes, levels, building, at, level,
-finished, mode: { mode, saved }, openAvailable, openSays?, keysOff? }`. It saves nothing, so a look is not a start.
+`GET /api/buzzy/setup` answers `{ ok, facts: { local, ownKey }, steps, modes, levels, building,
+answers, at, level, finished, mode: { mode, saved }, openAvailable, openSays?, keysOff? }`. It saves nothing, so a look is not a start.
 
 `PUT /api/buzzy/setup` takes `{ step?, level?, finished?: true, later?: true }`, at least one of them, and
 answers like GET. What isn't named stays as it was. Anything else is refused with 400 and a plain sentence;
@@ -30,6 +30,14 @@ else. The page never keeps a key: the box is emptied once it is saved.
 Until someone new has chosen a mode or finished setup, Advocate looks through none of their work and says
 to choose one first (`opportunities` in `openBoards.ts`), also after Later. Who had a conversation before
 they started setup is not made to wait.
+
+**Choosing Advocate here is a yes.** Saved on this step, it is also the yes to BeeZilla looking through finished
+work (`setMode` in `openBoards.ts`, approval `look_through`). The card says so under "Good to know", with what is
+left out, that this can miss something, and that Approvals switches it off. Those words are also what a screen
+reader ties to the choice and what is said before a spoken yes, so they belong in `aware`. When what the yes
+covers changes, change them with it.
+
+A point that is there, but for a part of it, has that part in `later`, shown under it with "Being built".
 
 `window.BeeZillaSetup` lets another part of the page lead someone through (its contract is at the top of
 `setup.js`): it can show a step, suggest a choice without saving it, and save one. Open still needs a yes.

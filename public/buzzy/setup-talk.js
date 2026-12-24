@@ -68,7 +68,7 @@
   function openSays() { return data().openSays || "Open isn't available here."; }
   function savedMode() { var m = data().mode; return m && m.saved ? m.mode : ""; }
 
-  function sayPoint(p) { return join([p.name, p.text, p.building ? being() : ""]); }
+  function sayPoint(p) { return join([p.name, p.text, p.building ? being() : "", p.later ? being() + ": " + p.later : ""]); }
   function sayMode(m) {
     return join([m.name + (m.recommended ? ", the one we recommend" : ""), m.line].concat(arr(m.does),
       arr(m.building).map(function (b) { return being() + ": " + b; }), ["Good to know: " + m.aware]));
@@ -93,9 +93,12 @@
     parts.push(s.note);
     return join(parts);
   }
-  /** Only ever the page's own sentences about it. */
+  /** Only ever BeeZilla's own written sentences: the page's, or the short answers that come with it. */
   function explanation(about) {
     var s = step(), m, l;
+    if (about.answer === "google") return window.BeeZillaKeyCheck ? window.BeeZillaKeyCheck.GOOGLE : "Google's terms for its AI say what it does with what you send.";
+    if (about.answer) return data().answers[about.answer];
+    if (about.part && s) return join(about.part === "note" ? [s.note] : [s.lead]);
     if (about.about === "this" && pending) about = pending;
     if (about.mode && (m = modeOf(about.mode))) return sayMode(m);
     if (about.level !== undefined && (l = levelOf(about.level))) return sayLevel(l);
@@ -451,6 +454,12 @@
     if (misses >= MISSES) { pause("I'm having trouble making out what you mean. Press Continue to try again." + BUTTONS_WORK); return; }
     answer(text + " " + hint());
   }
+  /** On every step: a key by its shape (key-check.js), one spelled out, or words that go on after "my key is". */
+  function keyLike(text, unclear) {
+    var K = window.BeeZillaKeyCheck;
+    return !!(K && K.looksLikeKey(text)) || /(?:^|\s)(?:sk|gsk|xai|hf|r8|ghp|AIza)[-_]?[A-Za-z0-9_-]{8,}/.test(text) && /\d/.test(text) ||
+      unclear && /\b(?:key|password|passcode|token|secret)\s*(?:is|:|=)\s*\S|\bs[\s.-]?k[\s,-]+(?:dash|hyphen|minus)\b|(?:\b[a-z0-9]\b[\s,.-]*){6,}/i.test(text);
+  }
   function act(text) {
     if (!text) {
       // Sound with no words in it. It doesn't count as talking, so the minute goes on.
@@ -460,6 +469,11 @@
       return;
     }
     var s = step(), id = s ? s.id : "", m = match.matchSay(id, text, data());
+    if (keyLike(text, m.kind === "none")) {
+      heard("");
+      missed("That sounded like part of a key or a password, so I'm not showing it. Never say one out loud here.");
+      return;
+    }
     if (id === "ai" && m.kind === "none") {
       heard("");
       missed("I didn't follow that, and I'm not showing it, in case it was part of a key.");

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
-  BEING_BUILT, LEVELS, LEVEL_CHOICES, STEP_IDS, isLevel, isStep, modeChoices, setupSteps, type SetupFacts,
+  BEING_BUILT, LEVELS, LEVEL_CHOICES, STEP_IDS, isLevel, isStep, modeChoices, setupAnswers, setupSteps, type SetupFacts,
 } from "../src/lib/buzzy/setupSteps";
 import { cleanChange, firstVisitOn, goesToSetup, mayBeFirstVisit, setupRoute, type FirstVisitFacts } from "../src/lib/buzzy/setup";
 import { openBoardsRoute } from "../src/lib/buzzy/openBoards";
@@ -46,7 +46,7 @@ async function main() {
 
   await ok("every sentence keeps the two rules", () => {
     for (const f of FACTS) {
-      for (const [at, s] of strings({ steps: setupSteps(f), modes: modeChoices(f), levels: LEVEL_CHOICES, BEING_BUILT })) {
+      for (const [at, s] of strings({ steps: setupSteps(f), modes: modeChoices(f), levels: LEVEL_CHOICES, answers: setupAnswers(f), BEING_BUILT })) {
         if (/\.(id|mode)$/.test(at)) continue;
         assert.doesNotMatch(s, /\balways\b/i, `${at}: ${s}`);
         assert.doesNotMatch(s, /guarantee[^,.]*you/i, `${at}: ${s}`);
@@ -61,7 +61,9 @@ async function main() {
   await ok("what isn't there yet is marked as being built", () => {
     assert.equal(BEING_BUILT, "Being built");
     const pillars = setupSteps(FACTS[0]!).find((s) => s.id === "pillars")!;
-    assert.ok(pillars.points.length === 3 && pillars.points.every((p) => p.building), "efficiency, security and opportunity");
+    assert.ok(pillars.points.length === 3 && pillars.points.every((p) => !p.building), "the three things are there now");
+    assert.ok(pillars.points[0]!.later && pillars.points[1]!.later, "what is missing of them is said beside them");
+    assert.ok(setupSteps(FACTS[0]!)[0]!.points.some((p) => p.building && /between conversations/.test(p.text)), "work between conversations isn't");
     const background = setupSteps(FACTS[0]!).find((s) => s.id === "background")!;
     assert.match(background.note ?? "", /nothing spends it yet/);
   });
@@ -149,6 +151,7 @@ async function main() {
     assert.deepEqual(web.facts, { local: false, ownKey: false });
     assert.deepEqual(web.mode, { mode: "advocate", saved: false });
     assert.deepEqual([web.steps.length, web.modes.length, web.levels.length, web.building], [8, 3, 6, "Being built"]);
+    assert.deepEqual(web.answers, setupAnswers(web.facts), "the answers to ordinary questions come with it");
     assert.ok(web.openAvailable === true && !("openSays" in web));
     const app = (await setupRoute(sql, "u", "GET", null, { BZ_RUNTIME: "local" })).body as any;
     assert.ok(app.openAvailable === false && /no one to share with/.test(app.openSays) && app.facts.local === true);

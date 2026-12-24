@@ -3,23 +3,18 @@
  *
  * test-sweep-setup-steps.ts holds how setup may speak (nothing promised, nothing half-built passed off as
  * done). This one holds WHAT it says, one check per planned item, by what a sentence is about and not by its
- * exact words: a better sentence passes, a missing one doesn't. A planned item that isn't in the words yet is
- * printed as OPEN. It doesn't fail the run, and becomes a check the moment the words are there.
+ * exact words: a better sentence passes, a missing one doesn't.
  *
  * Run: npx tsx scripts/test-sweep-setup-says-what-was-asked.ts   (CI runs every test-sweep-* by name)
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { LEVELS, LEVEL_CHOICES, modeChoices, setupSteps, type SetupFacts, type StepId } from "../src/lib/buzzy/setupSteps";
+import { LEVELS, LEVEL_CHOICES, modeChoices, setupAnswers, setupSteps, type SetupFacts, type StepId } from "../src/lib/buzzy/setupSteps";
 
-let pass = 0, fail = 0, open = 0;
+let pass = 0, fail = 0;
 const ok = (name: string, fn: () => void) => {
   try { fn(); pass++; console.log(`  ok   ${name}`); }
   catch (e) { fail++; console.log(`  FAIL ${name}: ${(e as Error).message}`); }
-};
-/** Planned, and not said yet. */
-const later = (name: string, there: boolean) => {
-  if (there) { pass++; console.log(`  ok   ${name}`); } else { open++; console.log(`  OPEN ${name}`); }
 };
 
 const FACTS: SetupFacts[] = [false, true].flatMap((local) => [false, true].map((ownKey) => ({ local, ownKey })));
@@ -77,6 +72,7 @@ ok("what you want comes before what BeeZilla's makers want, said as an aim", () 
   ["BeeZilla is meant to earn a share", /earn a share/i],
   ["the better free way is told, even with nothing earned", /free[^.]*even though we'd earn nothing/i],
   ["it is an aim", /aim/i], ["and no guarantee", /not a guarantee/i],
+  ["the mission: people on their own computers, stronger than big corporations", /own computers[^.]*stronger than big corporations/i],
 ]));
 ok("the three things it does for you: efficiency, security, opportunity", () => {
   for (const f of FACTS) {
@@ -112,11 +108,38 @@ ok("Advocate: looks out for you, finds better ways, and offers what you're good 
     for (const re of [/most people/i, /looks out for you/i, /better ways/i, /good at to others, once you've said yes/i, /nobody sees a board of yours/i]) assert.match(all, re);
   }
 });
+// Picking it on this page is kept as the yes to being looked through (setMode, openBoards.ts). `aware` is the
+// part a screen reader ties to the choice and the part that is said out loud before a spoken yes.
+ok("Advocate: choosing it here is the yes to BeeZilla looking through finished work, and it says so", () => {
+  for (const f of FACTS) {
+    const { aware } = mode(f, "advocate");
+    assert.match(aware, /cho(?:osing|ice|ose)[^.]*yes[^.]*look(?:ing)? through your finished work/i, `${label(f)}: the yes`);
+    assert.match(aware, /leaves out what looks personal/i, "what is left out");
+    assert.match(aware, /can miss something/i, "and that this can go wrong");
+    assert.match(aware, /Approvals[^.]*(?:switch|turn)[^.]*off|(?:switch|turn)[^.]*off[^.]*Approvals/i, "and how to stop it");
+  }
+});
+ok("what is there is not called being built, and the Hive says that it is practice with made-up people", () => {
+  for (const f of FACTS) {
+    const adv = mode(f, "advocate"), hive = adv.does.filter((d) => /Hive/.test(d)).join(" ");
+    assert.deepEqual(adv.building, [], label(f));
+    assert.match(hive, /practice/i); assert.match(hive, /made-up people/i);
+    const side = step(f, "first").points.find((p) => p.name === "Side by side")!;
+    assert.ok(!side.building && /practice/i.test(side.text) && /made-up people/i.test(side.text), "side by side");
+    const [efficiency, security, opportunity] = step(f, "pillars").points;
+    for (const p of [efficiency!, security!, opportunity!]) assert.ok(!p.building, p.name);
+    assert.match(security!.text, /how your account is set up/i, "the check is of the account");
+    assert.match(security!.later ?? "", /projects/i); assert.match(security!.later ?? "", /computer/i);
+    assert.match(efficiency!.later ?? "", /between conversations/i);
+    assert.match(opportunity!.text, /practice/i); assert.match(opportunity!.text, /made-up people/i);
+    assert.ok(step(f, "what").points.some((p) => p.building && /between conversations/i.test(p.text)), "work in the background isn't there");
+  }
+});
 ok("Open: shared with everyone, others build on it, changes come back, and not for private work", () => {
   for (const f of FACTS) {
     const m = mode(f, "open"), all = wordsOf(m);
     for (const re of [/everyone signed in/i, /build on your boards and send you changes/i, /quick experiments/i]) assert.match(all, re);
-    if (!f.local) { assert.match(m.aware, /client work and private matters out/i); assert.match(m.aware, /second account/i); }
+    if (!f.local) { assert.match(m.aware, /client work and private matters out/i); assert.match(m.aware, /second account/i); assert.match(m.aware, /separate computer/i); }
   }
 });
 ok("there is no way past the mode without picking one, and Later picks nothing", () => {
@@ -147,8 +170,10 @@ ok("3 is the basics, 7 names all three things, 10 goes deeper, 15 is for complic
 });
 ok("20 is Generous mode: it helps new people start, and says thank you", () => {
   assert.equal(level(20).name, "Generous mode");
-  assert.match(level(20).text, /help new people get started/i);
+  assert.match(level(20).text, /fourth/i, "a fourth thing, beside the three");
+  assert.match(level(20).text, /help(?:ing)? new people get started/i);
   assert.match(level(20).thanks ?? "", /thank you/i);
+  assert.match(level(20).thanks ?? "", /\b(?:want|hope|aim)\b[^.]*BeeZilla and the Hive[^.]*the world uses AI/i, "the mission, as an aim");
   for (const n of [0, 3, 7, 10, 15]) assert.ok(!level(n).thanks && !(n && level(n).warning), String(n));
 });
 ok("the page shows the warning and the thanks of the amount that is chosen", () => {
@@ -158,25 +183,45 @@ ok("the page shows the warning and the thanks of the amount that is chosen", () 
 
 console.log("\nTalking about it\n");
 
+interface Heard { kind: string; answer?: string; part?: string; point?: number }
 await import("../public/buzzy/setup-match.js" as string);
-const { matchSay } = (globalThis as unknown as { BeeZillaSetupMatch: { matchSay(step: string, words: string, data: unknown): { kind: string } } }).BeeZillaSetupMatch;
-const answers = (id: StepId, question: string) => {
-  const f = FACTS[0]!;
-  return matchSay(id, question, { steps: setupSteps(f), modes: modeChoices(f), levels: LEVEL_CHOICES }).kind === "explain";
-};
+const { matchSay } = (globalThis as unknown as { BeeZillaSetupMatch: { matchSay(step: string, words: string, data: unknown): Heard } }).BeeZillaSetupMatch;
+const heard = (id: StepId, question: string, f = FACTS[0]!): Heard =>
+  matchSay(id, question, { steps: setupSteps(f), modes: modeChoices(f), levels: LEVEL_CHOICES, answers: setupAnswers(f) });
+const answers = (id: StepId, question: string) => heard(id, question).kind === "explain";
 ok("every page has questions she can answer from its own words", () => {
   const asked: [StepId, string][] = [["what", "What does that mean?"], ["privacy", "Who can see my boards?"], ["control", "Where do the warnings show up?"],
     ["first", "What if something free is better?"], ["pillars", "What does efficiency mean?"], ["ai", "What is an API key?"], ["mode", "What does Lockdown do?"], ["background", "What is generous mode?"]];
   for (const [id, q] of asked) assert.ok(answers(id, q), `${id}: ${q}`);
 });
 
-const web = FACTS[0]!;
-later("Open says to use a separate computer as well as a second account", /separate computer|another computer|second computer/i.test(wordsOf(mode(web, "open"))));
-later("20 names helping newcomers as a fourth thing beside the three", /fourth/i.test(wordsOf(level(20))));
-later("20 says what it is for: BeeZilla and the Hive as the way the world uses AI", /\bworld\b/i.test(wordsOf(level(20))));
-later("she answers a question about a page's title or first lines: \"What is BeeZilla?\"", answers("what", "What is BeeZilla?"));
-later("\"How does BeeZilla make money?\"", answers("first", "How does BeeZilla make money?"));
-later("\"What are the three things?\"", answers("pillars", "What are the three things?"));
+ok("the ordinary questions have a short answer of their own, on any page", () => {
+  const asked: [string, string][] = [["What is BeeZilla?", "beezilla"], ["How does BeeZilla make money?", "money"], ["Do you take a cut?", "money"],
+    ["Do you sell my data?", "sell"], ["Where is my data stored?", "stored"], ["Can I use my ChatGPT subscription?", "subscription"], ["Does Google train on my data?", "google"]];
+  for (const id of ["what", "privacy", "ai", "mode"] as StepId[]) for (const [q, want] of asked) assert.equal(heard(id, q).answer, want, `${id}: ${q}`);
+  assert.equal(heard("ai", "Which one should I pick?").answer, "pick");
+  for (const f of FACTS) for (const [name, text] of Object.entries(setupAnswers(f))) assert.ok(text.length > 20 && text.length < 420, `${label(f)} ${name}: ${text.length}`);
+});
+ok("those answers say what is so today", () => {
+  for (const f of FACTS) {
+    const a = setupAnswers(f);
+    assert.match(a.money, /plan/i); assert.match(a.money, /practice Hive/i); assert.match(a.money, /trial honey/i);
+    assert.match(a.sell, /goes to the AI/i, "what does go out is said with it");
+    assert.match(a.stored, f.local ? /on this computer/i : /BeeZilla account/i, label(f));
+    assert.match(a.subscription, /API key/i);
+    assert.match(a.pick, f.local ? /computer/i : /BeeZilla's AI/i, label(f));
+  }
+  // Google's terms stand in one place (key-check.js); a second copy here could go stale by itself.
+  assert.doesNotMatch(wordsOf(setupAnswers(FACTS[0]!)), /Gemini|billing turned on/i);
+  assert.match(file("public/buzzy/setup-talk.js"), /BeeZillaKeyCheck\b[^;]*\.GOOGLE/);
+});
+ok("a page's title, first lines and last line are answered from too", () => {
+  assert.equal(heard("pillars", "What are the three things?").kind, "explain");
+  assert.equal(heard("privacy", "Who would use my information against me?").part, "lead");
+  assert.equal(heard("what", "Can I leave and do this from Settings?").part, "note");
+  assert.equal(heard("control", "Will you always warn me?").point, 0);
+  assert.equal(heard("what", "What can you make?").point, 1);
+});
 
-console.log(`\n${pass} passed, ${fail} failed, ${open} open`);
+console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -22,7 +22,7 @@ if (typeof nodeModule.stripTypeScriptTypes === "function") {
   words = await import("../src/lib/buzzy/setupSteps.ts"); // under tsx
 }
 const facts = { local: false, ownKey: false };
-const data = { steps: words.setupSteps(facts), modes: words.modeChoices(facts), levels: words.LEVEL_CHOICES };
+const data = { steps: words.setupSteps(facts), modes: words.modeChoices(facts), levels: words.LEVEL_CHOICES, answers: words.setupAnswers(facts) };
 
 let failures = 0, ran = 0;
 const show = (o) => Object.entries(o).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`).sort().join(" ");
@@ -95,13 +95,25 @@ say("background", "No.", { kind: "no" });
 each("mode", ["What does Advocate mean?", "what's advocate", "Tell me about Advocate", "Why advocate", "Is Advocate private?", "should I take Advocate"], { kind: "explain", mode: "advocate" });
 each("mode", ["What does open do?", "Can people see my boards in open?", "Explain open mode"], { kind: "explain", mode: "open" });
 say("mode", "what about lockdown", { kind: "explain", mode: "lockdown" });
-each("mode", ["Is my stuff private there?", "what does that mean", "can I change it later?"], { kind: "explain", about: "this" });
+each("mode", ["Is my stuff private there?", "what does that mean"], { kind: "explain", about: "this" });
+say("mode", "can I change it later?", { kind: "explain", part: "lead" });   // that line says where
 each("mode", ["What's the difference between Lockdown and Advocate?", "What are my options?", "what are the modes"], { kind: "explain", about: "all" });
 each("mode", ["which one do you recommend?", "which one is best"], { kind: "explain", about: "recommended" });
 say("background", "What does ten percent get me?", { kind: "explain", level: 10 });
 say("background", "what is generous mode", { kind: "explain", level: 20 });
 say("privacy", "What do you do with my health and religion?", { kind: "explain", point: 1 });
 say("ai", "what is my own key", { kind: "explain", point: 0 });
+// The ordinary questions, however they are put, and what they are not taken for.
+each("privacy", ["How do you make money?", "how does BeeZilla earn money", "Do you take a cut?", "What's your business model?"], { kind: "explain", answer: "money" });
+each("mode", ["Do you sell my data?", "is my information sold to anyone", "Are you selling our data?"], { kind: "explain", answer: "sell" });
+each("what", ["Where is my data stored?", "where are my boards kept", "Where do you keep my stuff?"], { kind: "explain", answer: "stored" });
+each("ai", ["Can I use my ChatGPT subscription?", "Does it work with Claude Pro?"], { kind: "explain", answer: "subscription" });
+each("ai", ["Does Google train on my data?", "will Gemini learn from what I write?"], { kind: "explain", answer: "google" });
+each("ai", ["Which one should I pick?", "what do you recommend I use", "which is best"], { kind: "explain", answer: "pick" });
+say("mode", "Which one should I pick?", { kind: "explain", about: "recommended" });
+say("pillars", "How do I earn money with this?", { kind: "explain", point: 2 });
+say("ai", "Do some companies train on what I send?", { kind: "explain", part: "note" });
+say("privacy", "What happens to my address?", { kind: "none" });
 each("what", ["what time does the shop open", "who won the game last night", "how old is the queen"], none);
 
 // Whatever is said about Open with a no in it, Open is never what comes out.

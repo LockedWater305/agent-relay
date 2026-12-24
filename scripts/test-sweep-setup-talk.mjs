@@ -10,7 +10,7 @@ import * as nodeModule from "node:module";
 import vm from "node:vm";
 
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-const talkSrc = read("public/buzzy/setup-talk.js"), matchSrc = read("public/buzzy/setup-match.js");
+const talkSrc = read("public/buzzy/setup-talk.js"), matchSrc = read("public/buzzy/setup-match.js"), keySrc = read("public/buzzy/key-check.js");
 const words = typeof nodeModule.stripTypeScriptTypes === "function"
   ? await import("data:text/javascript," + encodeURIComponent(nodeModule.stripTypeScriptTypes(read("src/lib/buzzy/setupSteps.ts"), { mode: "strip" })))
   : await import("../src/lib/buzzy/setupSteps.ts");
@@ -90,7 +90,7 @@ function page(opts = {}) {
 
   const win = new Target();
   const steps = words.setupSteps(facts), d = {
-    facts, steps, modes: words.modeChoices(facts), levels: words.LEVEL_CHOICES, building: words.BEING_BUILT,
+    facts, steps, modes: words.modeChoices(facts), levels: words.LEVEL_CHOICES, building: words.BEING_BUILT, answers: words.setupAnswers(facts),
     at: opts.at || "what", level: null, mode: { mode: opts.mode || "advocate", saved: !!opts.saved }, openAvailable: opts.openAvailable !== false, openSays: "Open works on the website only.",
   };
   const order = steps.map((s) => s.id);
@@ -112,6 +112,9 @@ function page(opts = {}) {
 
   // What privacy.js says: why Lockdown leaves this person no voice, or "".
   win.bzPrivacy = () => d.mode.mode;
+  // The real key-check.js looks; its Google words are swapped for some that can't come from anywhere else.
+  vm.runInNewContext(keySrc, { window: win, URL, String, document: doc });
+  win.BeeZillaKeyCheck.GOOGLE = "GOOGLE'S TERMS, AS KEY-CHECK HAS THEM.";
   win.bzVoiceOff = () => (d.mode.mode === "lockdown" && opts.voiceOff) || "";
 
   class Ctx {
@@ -364,6 +367,23 @@ await run("the key step", { at: "ai" }, async (p) => {
   check("it says never to say a key", /Never say a key out loud/.test(p.said()));
   await p.say("s k dash a b c one two three");
   check("words that could be a key are not shown", !p.root().textContent.includes("a b c") && /part of a key/.test(p.reply()), p.root().textContent);
+});
+for (const at of ["what", "privacy", "mode", "background"]) await run("a key said on " + at, { at }, async (p) => {
+  await p.start();
+  const said = ["my key is sk-proj-abcdef123456", "AIza" + "SyD4x9Q2".repeat(5), "s k dash proj dash a b c one", "A I z a S y D 4 5", "the password is hunter two"];
+  for (const t of said) {
+    await p.say(t);
+    check(`[${at}] "${t.slice(0, 12)}…" is not shown, and nothing is done with it`, !p.root().textContent.includes(t) && !/You said/.test(p.root().textContent) && /sounded like part of a key/.test(p.reply()) && p.d.at === at && !p.log.chosen.length, p.root().textContent);
+    if (p.state() === "paused") await p.press("toggle"); else { await p.say("What does that mean?"); check(`[${at}] a plain question is still shown`, /You said: What does that mean/.test(p.root().textContent), p.root().textContent); }
+  }
+});
+await run("ordinary questions", { at: "ai" }, async (p) => {
+  await p.start();
+  for (const [q, re] of [["How does BeeZilla make money?", /plans.*trial honey/s], ["Do you sell my data?", /No part of BeeZilla sells it/], ["Where is my data stored?", /In your BeeZilla account/],
+    ["Can I use my ChatGPT subscription?", /API key/], ["Does Google train on my data?", /GOOGLE'S TERMS, AS KEY-CHECK HAS THEM/], ["What is BeeZilla?", /works for you/], ["Which one should I pick?", /BeeZilla's AI/]]) {
+    await p.say(q);
+    check(`"${q}" gets its answer`, re.test(p.reply()), p.reply());
+  }
   await p.listening();
   const sent = p.log.fetches.length;
   p.doc.emit("input", { target: p.keyBox });

@@ -14,7 +14,7 @@
  */
 import type { Sql } from "@/lib/db";
 import { OPEN_NOT_HERE, readMode, type Reply } from "./openBoards";
-import { BEING_BUILT, LEVEL_CHOICES, STEP_IDS, isLevel, isStep, modeChoices, setupSteps, type Level, type SetupFacts, type StepId } from "./setupSteps";
+import { BEING_BUILT, LEVEL_CHOICES, STEP_IDS, isLevel, isStep, modeChoices, setupAnswers, setupSteps, type Level, type SetupFacts, type StepId } from "./setupSteps";
 import { canSeal, keySummary, noSealWords } from "./userKeys";
 
 type Env = Record<string, string | undefined>;
@@ -43,7 +43,7 @@ export async function getSetup(sql: Sql, userId: string, env: Env = process.env)
   const facts: SetupFacts = { local: isLocal(env), ownKey: key.saved };
   return reply(200, {
     ok: true, facts,
-    steps: setupSteps(facts), modes: modeChoices(facts), levels: LEVEL_CHOICES, building: BEING_BUILT,
+    steps: setupSteps(facts), modes: modeChoices(facts), levels: LEVEL_CHOICES, building: BEING_BUILT, answers: setupAnswers(facts),
     at: state.step, level: state.level, finished: state.finished,
     mode: { mode: mode.mode, saved: mode.saved },
     openAvailable: !facts.local, ...(facts.local ? { openSays: OPEN_NOT_HERE } : {}),

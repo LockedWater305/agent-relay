@@ -33,9 +33,14 @@ says is already on the screen. A route that says one setup sentence through `rea
   gets the question again. "Not", "maybe" and leftover words never choose.
 - **Open needs a press.** A spoken yes gets a sentence that asks for one; this file never sends
   Open to be saved.
-- **A key is never spoken.** The step says so. Words it can't place on that step aren't shown,
-  in case they were part of a key. No text box is ever read.
-- **Explanations are the page's own words** (`GET /api/buzzy/setup`), never a model's.
+- **A key is never spoken.** The step says so. On every step, words that look like a key (`key-check.js`), one
+  spelled out, or what follows "my key is" aren't shown and nothing is done with them; on the AI step no words it
+  can't place are shown. No text box is ever read.
+- **Explanations are written sentences, never a model's:** the page's own (`GET /api/buzzy/setup`: points first,
+  then its title, first lines and last line), or a short answer to an ordinary question, on any step
+  (`setupAnswers` in `setupSteps.ts`: what BeeZilla is, how it makes money, whether it sells data, where data is
+  kept, a chat subscription, which AI to pick). They say what is so today and have to change when that does.
+  "Does Google train on my data?" gets the words in `key-check.js`, which stand nowhere else.
 - **A mode has to be picked,** as on the page: "next" on that step says so, and there is no way past it by voice.
 - **"Later" isn't guessed.** It could mean this step or all of setup, so it says which button leaves.
 - **When something fails** there is one plain sentence, and the buttons go on working.

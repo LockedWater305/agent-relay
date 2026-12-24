@@ -16,7 +16,8 @@
  *     yes / no  { soft: true } for "okay", which may only mean "I heard you"; no may carry
  *               { mode } or { level }: the one they turned down
  *     repeat    say it again
- *     explain   { mode | level | id | point | about: "all" | "recommended" | "this" }
+ *     explain   { answer: "money" | "sell" | … (setupAnswers, setupSteps.ts) | mode | level | point |
+ *               part: "lead" | "note" | about: "all" | "recommended" | "this" }
  *     stop      stop talking
  *     none      not sure; { why: "doubt" } when they aren't sure either
  *
@@ -157,12 +158,35 @@
     return "";
   }
 
-  var DULL = /^(?:what|whats|which|with|this|that|there|here|they|them|does|have|from|your|yours|about|when|will|would|could|should|beezilla|thing|things|step|page|mean|means|like|more|tell|explain|work|works|first|the|and|you|can|how|who|why|for|are|was|but|not|its|has|had|get|got|our|out|any|all|one|did|say|see|use|new|now|own)$/;
-  function big(text) { return plain(text).split(" ").filter(function (w) { return w.length > 2 && !DULL.test(w); }); }
+  // The ordinary questions, which have an answer of their own on every step. "google" is answered with
+  // the words in key-check.js, "pick" is only a question about the AI.
+  var MINE = "(?:data|information|info|boards?|work|stuff|conversations?|chats?|files?|things)";
+  var TOPICS = [
+    ["beezilla", /^(?:what|whats|who|whos)(?: exactly)?(?: is| are)? (?:beezilla|you)(?: exactly)?$/],
+    ["money", /\bhow (?:do|does|will|would|can) (?:you|beezilla|it|this) (?:guys )?(?:make|earn|get) (?:its |your |any )?(?:money|paid)\b|\bbusiness model\b|\b(?:take|takes|get|keep|keeps) (?:a|any|your) (?:cut|share|fee|commission|percentage)\b/],
+    ["sell", new RegExp("\\b(?:sell|sells|selling|sold)\\b.*\\b" + MINE + "\\b|\\b" + MINE + "\\b.*\\b(?:sell|sells|selling|sold)\\b")],
+    ["stored", new RegExp("\\bwhere\\b.*\\b" + MINE + "\\b.*\\b(?:stored|kept|saved|held|live|lives)\\b|\\bwhere (?:do|does|will) (?:you|beezilla|it) (?:store|keep|save)\\b")],
+    ["subscription", /\b(?:subscription|chatgpt|chat gpt|claude pro|claude max)\b/],
+    ["google", /\b(?:google|googles|gemini)\b.*\b(?:train|trains|training|learn|learns|read|reads|use|uses|keep|keeps|see|sees|improve)\b/],
+  ];
+  function topic(t, stepId) {
+    for (var i = 0; i < TOPICS.length; i++) if (TOPICS[i][1].test(t)) return TOPICS[i][0];
+    return stepId === "ai" && /\b(?:which|what|who)\b.*\b(?:pick|choose|use|take|best|recommend)\b/.test(t) && /\b(?:should|best|recommend)\b/.test(t) ? "pick" : "";
+  }
+
+  var DULL = /^(?:what|whats|which|where|with|this|that|there|here|they|them|does|have|from|your|yours|about|when|will|would|could|should|beezilla|thing|things|step|page|mean|means|like|more|tell|explain|work|works|first|the|and|you|can|how|who|why|for|are|was|but|not|its|has|had|get|got|our|out|any|all|one|did|say|see|use|new|now|own)$/;
+  // Another word for one that is on the page.
+  var SAME = { warn: "note", warned: "note", warning: "note", alert: "note", train: "learn", trained: "learn", money: "honey" };
+  function big(text) {
+    return plain(text).split(" ").filter(function (w) { return /^\d+$/.test(w) || w.length > 2 && !DULL.test(w); })
+      .map(function (w) { w = w.length > 3 ? w.replace(/s$/, "") : w; return SAME[w] || w; });
+  }
 
   // What the question is about, or null when nothing on this page answers it.
   function subject(t, step, stepId, data) {
     var modes = modesIn(data), levels = levelsIn(data), i;
+    var known = topic(t, stepId);
+    if (known && (known === "google" || data && data.answers && data.answers[known])) return { answer: known };
     var named = modes.filter(function (m) {
       // "open" is an everyday word: as a name only on the mode step, or said as "open mode".
       return modeName(m.mode, t) && (m.mode !== "open" || stepId === "mode" || /\bopen mode\b/.test(t));
@@ -184,6 +208,11 @@
         if (n > most) { most = n; best = at; }
       });
       if (best >= 0 && most > 0) return { point: best };
+      // Not in a point: the title is what the whole page is about, the lines above and below are said alone.
+      var has = function (text) { var there = big(text); return asked.some(function (w) { return there.indexOf(w) >= 0; }); };
+      if (has(step.title)) return { about: "this" };
+      if (has(step.lead)) return { part: "lead" };
+      if (step.note && has(step.note)) return { part: "note" };
     }
     return POINTING.test(t) ? { about: "this" } : null;
   }
