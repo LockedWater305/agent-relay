@@ -320,6 +320,25 @@ async function main() {
     p.press("Remove my key"); await settle();
     assert.match(form.textContent, /No key of yours is saved/);
   });
+  await ok("a saved or removed key is told to the page: what Lockdown does to voice may change with it", async () => {
+    const p = open({ hash: "#ai" }); await settle();
+    const told = () => p.events.filter(([t]) => t === "bz:ai-key").length;
+    p.root.all().find((x) => x.getAttribute("name") === "apiKey").value = "sk-test-1234";
+    p.root.all().find((x) => x.nodeName === "form").fire("submit"); await settle();
+    assert.equal(told(), 1);
+    p.press("Remove my key"); await settle();
+    assert.equal(told(), 2);
+  });
+  await ok("where no key can be kept, none is asked for: it says why, and the way on is there", async () => {
+    const why = "Keys can't be saved here yet: this BeeZilla has no secret of its own to lock them with.";
+    const p = open({ hash: "#ai", answer: { keysOff: why } }); await settle();
+    const named = (n: string) => p.root.all().find((x) => x.getAttribute("name") === n), form = p.root.all().find((x) => x.nodeName === "form");
+    assert.ok(form.textContent.includes(why));
+    for (const n of ["provider", "baseUrl", "apiKey", "model"]) assert.ok(up(named(n)).some((x: any) => x.hidden), `${n} isn't asked for`);
+    named("apiKey").value = "sk-test-1234"; form.fire("submit"); await settle();
+    assert.equal(p.calls.filter((c) => c.method === "PUT" && c.url === "/api/buzzy/ai-key").length, 0);
+    p.press("Skip for now"); assert.equal(p.api().at(), "mode");
+  });
   await ok("a refused key is said, not saved", async () => {
     const p = open({ hash: "#ai" }); await settle();
     p.failing.add("PUT /api/buzzy/ai-key");

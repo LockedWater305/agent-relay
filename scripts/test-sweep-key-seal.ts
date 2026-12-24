@@ -11,7 +11,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Sql } from "../src/lib/db";
 import { checkLink, startLink } from "../src/lib/buzzy/cloudSyncLocal";
-import { NoSealSecret, canSeal, openSecret, saveKey, sealSecret } from "../src/lib/buzzy/userKeys";
+import { getSetup } from "../src/lib/buzzy/setup";
+import { NoSealSecret, canSeal, noSealWords, openSecret, saveKey, sealSecret } from "../src/lib/buzzy/userKeys";
 
 // One of the processes the "two at once" test starts: lock a word at the given moment, say it.
 if (process.argv[2] === "seal-at") {
@@ -61,6 +62,12 @@ async function refused() {
 test("with no secret, a key is refused before anything is stored, and the answer names the setting", async () => {
   await having({}, async () => { assert.match(await refused(), /BZ_KEY_SEAL_SECRET/); });
   await having({ BZ_KEY_SEAL_SECRET: "  ", BETTER_AUTH_SECRET: "" }, refused);
+});
+
+test("setup says so before it asks for a key, and only then", async () => {
+  const nothing = (async () => []) as unknown as Sql;
+  await having({}, async () => { assert.equal((await getSetup(nothing, "u1", {})).body.keysOff, noSealWords()); });
+  await having({ BZ_KEY_SEAL_SECRET: "a-long-secret-of-this-install-0123456789" }, async () => { assert.ok(!("keysOff" in (await getSetup(nothing, "u1", {})).body)); });
 });
 
 test("a secret printed in this repo is no secret", async () => {

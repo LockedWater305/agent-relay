@@ -7,13 +7,15 @@ understood, and waits for a yes. The step's own buttons stay where they are and 
 
 | | |
 |---|---|
-| Listening | The page records one piece of speech (16 kHz WAV) and posts it to `POST /api/buzzy/transcribe`, the route the Talk page's recorder uses. That route sends it to the model in `BZ_ASR_MODEL` (Gemini Flash Lite unless changed) through `BZ_CHAT_BASE_URL`, on BeeZilla's key. BeeZilla stores neither the sound nor the words, only how long it took. The AI company has rules of its own |
+| Listening | The page records one piece of speech (16 kHz WAV) and posts it to `POST /api/buzzy/transcribe`, the route the Talk page's recorder uses. That route sends it to the model in `BZ_ASR_MODEL` (Gemini Flash Lite unless changed) through `BZ_CHAT_BASE_URL`, on BeeZilla's key (in Lockdown with an own key: on that key). BeeZilla stores neither the sound nor the words, only how long it took. The AI company has rules of its own |
 | The browser's speech recognition | Never used, in any mode: it sends sound to the browser's maker. So Lockdown needs no exception, and a mode that can't be read is no risk |
 | Reading aloud | A voice on the device (`speechSynthesis`, only voices with `localService: true`). With none, the words stay on screen and it listens straight away |
 | Cost | On the website the route needs a sign-in and has no daily count. In the app on a computer, a call counts toward the account's daily AI use (the inference gateway) |
 
 The notice before the first use says this in plain words, and in Lockdown it adds that talking still
-sends the voice out while the buttons don't.
+sends the voice out while the buttons don't. In Lockdown with an AI key of their own, the sound goes to
+that key's account, or nowhere: with a key that can't do voice, the page says why and never opens the
+microphone (`src/lib/buzzy/voiceAccount.ts`, `window.bzVoiceOff()`).
 
 **Why a voice on the device (implementation choice).** No route reads a given text aloud: BeeZilla's
 own voice only comes with a chat turn, which would write words of its own, keep a conversation and

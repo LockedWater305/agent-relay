@@ -147,7 +147,11 @@ export function modeChoices(facts: SetupFacts): ModeChoice[] {
           : "Your work here is still kept in your BeeZilla account, because this is the website.",
       ],
       building: [],
-      aware: "An outside AI you plug in still receives what you write, because that's how it answers you. What you say out loud goes to an AI too, to be written down. BeeZilla can also do much less for you in this mode.",
+      aware: "An outside AI you plug in still receives what you write, because that's how it answers you. " +
+        (facts.ownKey
+          ? "What you say out loud goes to that AI company too if BeeZilla can use it for voice, or voice is off. "
+          : "What you say out loud goes to BeeZilla's speech AI, to be written down. ") +
+        "BeeZilla can also do much less for you in this mode.",
     },
     {
       mode: "advocate", name: "Advocate", recommended: true,

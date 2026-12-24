@@ -55,7 +55,7 @@ class El extends Target {
 }
 
 function page(opts = {}) {
-  const facts = { local: false, ownKey: false };
+  const facts = { local: false, ownKey: !!opts.ownKey };
   const log = { fetches: [], suggested: [], chosen: [], spoken: [], streams: [], recognisers: 0, finished: 0, valueReads: 0, cleared: 0 };
   const doc = new Target();
   Object.assign(doc, { loads: [], hidden: false, links: [] });
@@ -107,6 +107,10 @@ function page(opts = {}) {
       return { ok: true };
     },
   };
+
+  // What privacy.js says: why Lockdown leaves this person no voice, or "".
+  win.bzPrivacy = () => d.mode.mode;
+  win.bzVoiceOff = () => (d.mode.mode === "lockdown" && opts.voiceOff) || "";
 
   class Ctx {
     constructor() { this.sampleRate = 48000; this.state = "running"; this.destination = {}; log.ctx = this; }
@@ -199,6 +203,30 @@ await run("before", { mode: "lockdown" }, async (p) => {
   check("no microphone while the notice is up", !p.log.streams.length && !p.log.spoken.length);
   await p.press("no");
   check("Not now goes back to the button, focus with it", p.state() === "off" && p.doc.activeElement === p.el("open") && !p.log.streams.length);
+});
+// ── Lockdown and an AI key of their own ────────────────────────────────────
+const NO_VOICE = "With your own AI key in Lockdown voice is off. Typing works.";
+await run("lockdown, own key without voice", { mode: "lockdown", ownKey: true, voiceOff: NO_VOICE }, async (p) => {
+  await p.press("open");
+  check("where Lockdown leaves no voice, a press says why and nothing opens", p.state() === "off" && p.root().textContent.includes(NO_VOICE) && !p.el("notice").shown && !p.log.streams.length && !p.log.fetches.length, p.root().textContent);
+});
+await run("lockdown, own key with voice", { mode: "lockdown", ownKey: true }, async (p) => {
+  await p.press("open");
+  check("the notice says the sound goes to their own AI company", /to your own AI company/.test(p.el("notice").textContent) && !/words for us/.test(p.el("notice").textContent), p.el("notice").textContent);
+  await p.press("go"); await p.say("stop");
+  check("the clip says it was Lockdown, also when the account doesn't know yet", p.log.fetches[0]?.url === "/api/buzzy/transcribe?privacy=lockdown", p.log.fetches[0]?.url);
+});
+await run("lockdown while listening", { ownKey: true, voiceOff: NO_VOICE }, async (p) => {
+  await p.start();
+  check("outside Lockdown it listens", p.live() === 1);
+  p.d.mode = { mode: "lockdown", saved: true };
+  p.win.emit("bz:privacy", { detail: { mode: "lockdown" } });
+  check("Lockdown lets the microphone go at once and says why", p.live() === 0 && p.state() === "off" && p.root().textContent.includes(NO_VOICE), p.root().textContent);
+});
+await run("the server knows first", { ownKey: true }, async (p) => {
+  await p.start();
+  await p.say({ reply: { status: 403, error: NO_VOICE, code: "lockdown_voice" } });
+  check("a refused clip is told in the server's words", p.live() === 0 && p.state() === "off" && p.root().textContent.includes(NO_VOICE), p.root().textContent);
 });
 await run("late page", { late: true }, async (p) => {
   check("without the page's steps nothing is shown", !p.slot.children.length);

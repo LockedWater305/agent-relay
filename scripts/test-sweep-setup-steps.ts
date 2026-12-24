@@ -72,6 +72,7 @@ async function main() {
       assert.deepEqual(m.map((x) => x.mode), ["lockdown", "advocate", "open"]);
       assert.deepEqual(m.map((x) => x.recommended), [false, true, false]);
       assert.match(m[0]!.aware, /outside AI you plug in still receives what you write/, "Lockdown says what still leaves");
+      assert.match(m[0]!.aware, f.ownKey ? /goes to that AI company too if BeeZilla can use it for voice, or voice is off/ : /goes to BeeZilla's speech AI/, "and where speech goes, as MODE_WORDS does");
       for (const x of m) assert.ok(x.line && x.does.length && x.aware, x.mode);
     }
   });

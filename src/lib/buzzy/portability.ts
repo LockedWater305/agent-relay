@@ -160,6 +160,20 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     yield* csv("zilla_talk.csv", rows(`SELECT id::text AS id, created_at, session_id, from_name, to_name, kind, body FROM buzzy_hive_messages
       WHERE user_id = $1 AND id > $2::bigint ORDER BY id::bigint LIMIT $3`, ["0"], ["id"], 1, true),
     (m) => ({ time: m.created_at instanceof Date ? m.created_at.toISOString() : m.created_at, conversation: m.session_id ?? "", from: m.from_name, to: m.to_name, kind: m.kind, text: m.body }), true);
+    // Approvals and the Hive (0104): their own answers, needs, skills and trades. Nothing of the other side of a trade.
+    yield* csv("approvals.csv", rows(`SELECT category, answer, limit_honey, limit_count, decided_at FROM buzzy_approvals
+      WHERE user_id = $1 AND category > $2 ORDER BY category LIMIT $3`, [""], ["category"], PAGE_ROWS, true),
+    (a) => ({ kind: a.category, answer: a.answer, most_honey_a_month: a.limit_honey ?? "", most_pieces_a_month: a.limit_count ?? "", decided_at: a.decided_at }), true);
+    yield* csv("hive_needs_and_skills.csv", rows(`SELECT p.id, p.kind, p.skill, p.amount, p.days, p.pay, p.max_honey, p.honey, p.state, p.created_at, p.ends_at
+      FROM buzzy_hive_posts p JOIN buzzy_hive_installs i ON i.id = p.install_id AND i.kind = 'person'
+      WHERE i.user_id = $1 AND p.id > $2 ORDER BY p.id LIMIT $3`, [""], ["id"], PAGE_ROWS, true),
+    (p) => ({ kind: p.kind, skill: p.skill, amount: p.amount, days: p.days, pay: p.kind === "need" ? p.pay : "", most_honey: p.max_honey ?? "",
+      honey_a_piece: p.kind === "skill" ? p.honey : "", state: p.state, created_at: p.created_at, ends_at: p.ends_at }), true);
+    yield* csv("hive_trades.csv", rows(`SELECT t.id, CASE WHEN i.id = t.seller_install THEN 'you made it' ELSE 'you got it' END AS side,
+        t.skill, t.amount, t.days, t.honey, t.state, t.stars, t.made_up, t.created_at
+      FROM buzzy_hive_trades t JOIN buzzy_hive_installs i ON i.id IN (t.seller_install, t.buyer_install) AND i.kind = 'person'
+      WHERE i.user_id = $1 AND t.id > $2 ORDER BY t.id LIMIT $3`, [""], ["id"], PAGE_ROWS, true),
+    (t) => ({ side: t.side, skill: t.skill, amount: t.amount, days: t.days, honey: t.honey, state: t.state, stars: t.stars ?? "", practice: t.made_up, created_at: t.created_at }), true);
 
     // CR-67 (#745): what their turns spent, newest first — numbers only: this table has no column
     // that could hold a message. An older database without the table exports no file at all,

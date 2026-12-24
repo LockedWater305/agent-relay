@@ -15,7 +15,7 @@
 import type { Sql } from "@/lib/db";
 import { OPEN_NOT_HERE, readMode, type Reply } from "./openBoards";
 import { BEING_BUILT, LEVEL_CHOICES, STEP_IDS, isLevel, isStep, modeChoices, setupSteps, type Level, type SetupFacts, type StepId } from "./setupSteps";
-import { keySummary } from "./userKeys";
+import { canSeal, keySummary, noSealWords } from "./userKeys";
 
 type Env = Record<string, string | undefined>;
 const reply = (status: number, body: Record<string, unknown>): Reply => ({ status, body });
@@ -47,6 +47,8 @@ export async function getSetup(sql: Sql, userId: string, env: Env = process.env)
     at: state.step, level: state.level, finished: state.finished,
     mode: { mode: mode.mode, saved: mode.saved },
     openAvailable: !facts.local, ...(facts.local ? { openSays: OPEN_NOT_HERE } : {}),
+    // Said before a key is asked for: here one could not be locked away.
+    ...(canSeal() ? {} : { keysOff: noSealWords() }),
   });
 }
 

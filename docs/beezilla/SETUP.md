@@ -17,11 +17,12 @@ again. Why it works the way it does: `docs/decisions/setup-in-eight-steps.md`.
 ## API
 
 `GET /api/buzzy/setup` answers `{ ok, facts: { local, ownKey }, steps, modes, levels, building, at, level,
-finished, mode: { mode, saved }, openAvailable, openSays? }`. It saves nothing, so a look is not a start.
+finished, mode: { mode, saved }, openAvailable, openSays?, keysOff? }`. It saves nothing, so a look is not a start.
 
 `PUT /api/buzzy/setup` takes `{ step?, level?, finished?: true, later?: true }`, at least one of them, and
 answers like GET. What isn't named stays as it was. Anything else is refused with 400 and a plain sentence;
-signed out is 401.
+signed out is 401. `keysOff` is there when this BeeZilla has nothing to lock a key with (`canSeal` in
+`userKeys.ts`): its words stand on the Your AI step, and no key is asked for.
 
 The mode is saved with `PUT /api/buzzy/privacy` and an AI key with `PUT /api/buzzy/ai-key`, as everywhere
 else. The page never keeps a key: the box is emptied once it is saved.
