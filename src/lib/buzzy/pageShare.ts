@@ -131,8 +131,11 @@ export async function buildSnapshot(sql: Sql, userId: string, boardId: string, n
     return { ok: false, status: 404, code: "not_your_conversation", error: "That conversation isn't on your account, so there is nothing of it to share." };
   }
   const stored = await getWhiteboard(sql, userId, boardId);
-  const raw = stored?.state?.cards ?? [];
-  const lines = stored?.state?.links ?? [];
+  // BeeZilla's own "How it works" card (kind "trace") tells its owner what their last commands did. It isn't
+  // part of what they share: neither the card nor its lines go into the copy, or into the count of it.
+  const raw = (stored?.state?.cards ?? []).filter((c) => c.kind !== "trace");
+  const kept = new Set(raw.map((c) => String(c.id)));
+  const lines = (stored?.state?.links ?? []).filter((l) => kept.has(String(l.from)) && kept.has(String(l.to)));
   const titleOf = new Map<string, string>();
   for (const c of raw) titleOf.set(String(c.id), clip(c.title, 200));
   const cards: SharedCard[] = raw.slice(0, MAX_CARDS)

@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { H3 } from "h3";
 import * as wb from "../src/lib/buzzy/whiteboards";
 import {
-  MAX_LIVE_SHARES, MAX_SNAPSHOT_BYTES, NOT_INCLUDED, TOKEN_RE,
+  buildSnapshot, MAX_LIVE_SHARES, MAX_SNAPSHOT_BYTES, NOT_INCLUDED, TOKEN_RE,
   pageShareRoute, publicHeaders, readPublicPage, renderSharedPage,
 } from "../src/lib/buzzy/pageShare";
 import { setMode } from "../src/lib/buzzy/openBoards";
@@ -102,13 +102,15 @@ await session("sess_a1", "u1", "Bakery launch");
 await say("sess_a1", "u1", "user", "Plan my bakery launch");
 await say("sess_a1", "u1", "system", "SECRET system prompt text");
 await say("sess_a1", "u1", "assistant", "Here is a plan. <b>Start</b> with the menu.");
-await saveBoard("u1", "sess_a1", [
+const messy = [
   card("c-low", { title: "Lower down", body: "second", x: 10, y: 400 }),
   card("c-top", { title: "Menu ideas", body: "Sourdough & rye", url: "https://example.com/menu", x: 0, y: 0 }),
   card("c-pic", { kind: "image", title: "Shop front photo", url: "/api/buzzy/assets/9", thumb: "/api/buzzy/assets/9?thumb=1", y: 200 }),
   card("c-sketch", { kind: "sketch", title: "My sketch", drawing: '[{"p":[1,2,3]}]', y: 250 }),
   card("c-area", { kind: "area", title: "The launch", w: 300, h: 200, share: "honey", examples: "yes", shareAt: "2026-11-20T10:00:00Z", y: 300 }),
-], [{ id: "l1", from: "c-top", to: "c-low" }, { id: "l2", from: "c-top", to: "c-pic" }]);
+];
+const messyLines = [{ id: "l1", from: "c-top", to: "c-low" }, { id: "l2", from: "c-top", to: "c-pic" }];
+await saveBoard("u1", "sess_a1", messy, messyLines);
 
 await ok("the preview says what a link would show, and what it leaves out", async () => {
   const r = await route("u1", "GET", "preview", undefined, "board=sess_a1");
@@ -129,6 +131,20 @@ await ok("nothing is shared without the confirmation", async () => {
     assert.equal(r.body.code, "confirm_needed");
   }
   assert.equal((await shares("u1")).length, 0);
+});
+
+await ok("BeeZilla's own \"How it works\" card is in neither the copy nor its count, and a board with nothing else has nothing to share", async () => {
+  const works = card("c-works", { kind: "trace", title: "How it works", trace: JSON.stringify({ v: 1, turns: [] }), x: -700 });
+  await saveBoard("u1", "sess_a1", [works, card("c-one", { title: "Menu" }), card("c-two", { title: "Prices", y: 100 })],
+    [{ id: "w1", from: "c-works", to: "c-one" }, { id: "w2", from: "c-one", to: "c-works" }, { id: "w3", from: "c-one", to: "c-two" }]);
+  const built = await buildSnapshot(sql, "u1", "sess_a1");
+  assert.ok(built.ok);
+  assert.deepEqual(built.snapshot.cards.map((c) => [c.title, c.to]), [["Menu", ["Prices"]], ["Prices", []]]);
+  assert.equal(((await route("u1", "GET", "preview", undefined, "board=sess_a1")).body.includes as { detail: string }[])[0]!.detail, "2 cards and 1 line between them");
+  await session("sess_only", "u1");
+  await saveBoard("u1", "sess_only", [works]);
+  assert.equal((await route("u1", "GET", "preview", undefined, "board=sess_only")).body.code, "nothing_to_share");
+  await saveBoard("u1", "sess_a1", messy, messyLines);
 });
 
 let first: { id: string; url: string };
