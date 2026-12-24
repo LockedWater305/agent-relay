@@ -2361,8 +2361,12 @@
       // mic in the one place that is all about keeping it. No fallback.
       var shell = window.BeeZillaShell;
       if (!shell || !shell.go) return;
-      Promise.resolve(shell.go("/buzzy/talk")).then(function () {
-        if (window.bzOpenKeyDialog) window.bzOpenKeyDialog();
+      // Talk can be on screen a moment before the script that holds the dialog has run (a press right
+      // after a page came in), so wait for it instead of landing on Talk with nothing open.
+      Promise.resolve(shell.go("/buzzy/talk")).then(function wait(left) {
+        if (window.bzOpenKeyDialog) { window.bzOpenKeyDialog(); return; }
+        left = typeof left === "number" ? left : 50;
+        if (left > 0) setTimeout(function () { wait(left - 1); }, 200);
       });
     });
     // Its links go somewhere (the shell soft-navigates /buzzy/ links), so the panel
