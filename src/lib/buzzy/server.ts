@@ -6049,7 +6049,7 @@ async function chatLoopTurn(req: ChatRequest, trace: TurnTrace): Promise<ChatRes
     );
     finalReply = scheduleSettled;
   }
-  // The app has no timer of its own: a job it keeps must not read as one it will run.
+  // The app runs a job only while it is open: a job it keeps must not read as one that runs on time.
   if (isLocalRuntime() && scheduledJobCreated.length) finalReply += "\n\n" + APP_SCHEDULE_SAYS;
   const DENIES_AUDIO_RE =
     /\b(can(?:no|')t|cannot|unable to|not able to)\b[^.\n]{0,40}\b(save|create|generate|make|produce|render)\b[^.\n]{0,30}\b(audio|music|song|track|mp3)\b/i;

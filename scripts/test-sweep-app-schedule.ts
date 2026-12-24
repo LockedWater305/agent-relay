@@ -4,7 +4,7 @@
 // was missed for longer than a day waits for its next time instead of all running at once. The jobs
 // are real rows over PGlite; the turn is handed in, and any address at all fails.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -107,6 +107,9 @@ try {
   ensureLocalSchedule();
   assert.deepEqual(started, [60_000]);
   globalThis.setInterval = real;
+  // The list of everything BeeZilla has says the same.
+  const listed = readFileSync(new URL("../public/buzzy/options-data.js", import.meta.url), "utf8").split("\n").find((l) => l.includes('name: "Scheduled"')) ?? "";
+  assert.match(listed, /app on your computer runs repeating work only while it is open/);
   console.log("PASS: the app runs the person's scheduled jobs while it is open");
 } finally {
   await (await getPglite()).close();

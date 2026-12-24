@@ -1468,7 +1468,7 @@
         if (current !== "scheduled" || !listEl.isConnected) return;
         var j = got[1];
         if (!j || !Array.isArray(j.scheduled)) { listEl.innerHTML = '<p class="ob-empty">Your scheduled tasks couldn’t be loaded. Try again in a moment.</p>'; return; }
-        // The app keeps repeating work but has no timer for it: it says so above the list (appMode.ts).
+        // The app runs repeating work only while it is open: it says so above the list (appMode.ts).
         if (typeof j.says === "string" && j.says) {
           var note = document.createElement("p");
           note.className = "ob-empty";
