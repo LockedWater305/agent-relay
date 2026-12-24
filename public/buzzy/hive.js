@@ -76,7 +76,7 @@
       if (at && box.contains(at) && home) home.focus({ preventScroll: true }); else at = null;
       Array.prototype.forEach.call(box.querySelectorAll("button, input"), function (n) { n.disabled = true; });
       opts.answer(what, limitHoney).then(function (r) {
-        if (r.ok) { say(what === "no" ? "No. That won\u2019t be asked again." : what === "always" ? "Yes, and from now on for this kind. You can take it back in Approvals." : "Yes."); return load(true); }
+        if (r.ok) { say(what === "no" ? "No. That won\u2019t be asked again." : what === "always" ? "Yes, and from now on for this kind. You can take it back in Approvals." : r.trade ? "Yes. You can follow it in Trades." : "Yes."); return load(true); }
         Array.prototype.forEach.call(box.querySelectorAll("button, input"), function (n) { n.disabled = false; });
         if (at && at.isConnected) at.focus({ preventScroll: true });
         say(r.error, true);

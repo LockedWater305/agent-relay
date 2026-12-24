@@ -96,7 +96,8 @@ html.bz-focus #bzAsk { display: none; }
   font: 700 11px/1.15 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 #bzAskStrip:hover, #bzAskHead:hover { background: color-mix(in srgb, var(--bz-accent) 85%, white); }
-#bzAskStrip { flex: 0 0 calc(100% - 4px); margin: 0 2px 8px; }
+/* Two short lines, with room for the keyboard's focus line around them. */
+#bzAskStrip { flex: 0 0 calc(100% - 4px); margin: 0 2px 8px; min-height: 42px; }
 #bzAskHead { display: none; }
 @media (max-width: 700px) {
   #bzAskStrip, #bzAskHead { min-height: 44px; font-size: 13px; }

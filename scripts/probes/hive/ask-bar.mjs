@@ -136,6 +136,14 @@ async function atSize(browser, check, width, height) {
       over: near.some((b) => r.left < b.right - 1 && r.right > b.left + 1 && r.top < b.bottom - 1 && r.bottom > b.top + 1) };
   }, small);
   check(say("1 question is beside her, inside no other button, over nothing"), spot.hit && !spot.inside && !spot.over && spot.fits && spot.sideways <= 0 && spot.h >= (phone ? 43.5 : 23.5), spot);
+  const ring = await page.evaluate((s) => {
+    const line = [...document.body.children].filter((n) => n.localName === "svg" && n.querySelector("polygon[stroke='#fff']")).pop(), n = document.querySelector(s), t = document.createRange();
+    if (!line) return null;
+    t.selectNodeContents(n);
+    const p = line.querySelector("polygon[stroke='#fff']").getBoundingClientRect(), w = t.getBoundingClientRect();
+    return { corners: line.querySelector("polygon").points.numberOfItems, clear: n.id === "bzAskHead" || (w.left >= p.left + 1 && w.right <= p.right - 1 && w.top >= p.top + 1 && w.bottom <= p.bottom - 1), line: [p.left, p.top, p.right, p.bottom], words: [w.left, w.top, w.right, w.bottom] };
+  }, small);
+  if (width === 1280 || width <= 320) check(say("its focus line is a box like the button, and covers none of the words"), !!ring && ring.corners === 4 && ring.clear, ring);
   await shot(page, `ask-bar-${width}-away`);
   if (!phone) {
     await page.evaluate(() => window.BeeZillaAgents.refresh());
