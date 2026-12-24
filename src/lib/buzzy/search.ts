@@ -10,6 +10,9 @@
  * claim came from; the tool never summarises or invents.
  */
 
+import { isLocalRuntime } from "./cloudSync";
+import { passLapsed } from "./localAi";
+
 const env = (key: string): string => process.env[key]?.trim() ?? "";
 const ENDPOINT = "https://api.search.brave.com/res/v1/web/search";
 
@@ -55,7 +58,7 @@ function managedToken(): string {
  * 15-minute token is just stale.
  */
 export function searchNeedsReconnect(): boolean {
-  return env("BZ_SEARCH_EXPIRED") === "1";
+  return env("BZ_SEARCH_EXPIRED") === "1" || (braveKey() === "" && isLocalRuntime() && passLapsed(managedToken()));
 }
 
 /** What BeeZilla is told to say then: the fix is to sign in again, not to look for a key. */
@@ -63,13 +66,13 @@ export const SEARCH_RECONNECT =
   "the person's BeeZilla sign-in on this computer has expired, so web search is paused until they open Settings and reconnect";
 
 export function searchAvailable(): boolean {
-  return braveKey() !== "" || (gatewayUrl() !== "" && managedToken() !== "");
+  return braveKey() !== "" || (gatewayUrl() !== "" && managedToken() !== "" && !searchNeedsReconnect());
 }
 
 /** Which provider would serve a search right now. */
 export function searchProvider(): "brave" | "beezilla" | null {
   if (braveKey() !== "") return "brave";
-  if (gatewayUrl() !== "" && managedToken() !== "") return "beezilla";
+  if (searchAvailable()) return "beezilla";
   return null;
 }
 

@@ -42,6 +42,24 @@ try {
   await priceTable();
   assert.equal(fetched, 0, "and nobody is asked for prices");
   delete process.env.BZ_MANAGED_EXPIRED;
+  // The pass of a BeeZilla account lasts minutes. Once it has run out under an open app, a job would
+  // only be refused by the gateway, and its time would be gone.
+  const pass = (seconds: number) => `bz1.${Buffer.from(JSON.stringify({ sub: "u", exp: Math.floor(Date.now() / 1000) + seconds })).toString("base64url")}.c2ln`;
+  const { noLocalAi } = await import("../src/lib/buzzy/localAi");
+  const search = await import("../src/lib/buzzy/search");
+  Object.assign(process.env, { BZ_CHAT_KEY: pass(-5), BZ_SEARCH_TOKEN: pass(-5), BZ_SEARCH_GATEWAY_URL: "https://ai.example.test/search" });
+  assert.equal(noLocalAi()?.code, "managed_expired", "the page renews the sign-in on this code");
+  assert.deepEqual(await localScheduleRound(sql, turn), { ran: 0, missed: 0 });
+  assert.deepEqual([search.searchAvailable(), search.searchNeedsReconnect(), search.searchProvider()], [false, true, null]);
+  Object.assign(process.env, { BZ_CHAT_KEY: pass(600), BZ_SEARCH_TOKEN: pass(600) });
+  assert.deepEqual([noLocalAi(), search.searchAvailable(), search.searchNeedsReconnect()], [null, true, false]);
+  for (const key of ["bz1.fake.payload", "sk-theirs.e30.x", "bz1"]) { process.env.BZ_CHAT_KEY = key; assert.equal(noLocalAi(), null, `${key} is not ours to judge`); }
+  process.env.BZ_CHAT_KEY = pass(-5);
+  process.env.BZ_RUNTIME = "";
+  assert.deepEqual([noLocalAi(), search.searchNeedsReconnect()], [null, false], "never on the website");
+  Object.assign(process.env, { BZ_RUNTIME: "local", BZ_CHAT_KEY: "their-key" });
+  delete process.env.BZ_SEARCH_TOKEN;
+  delete process.env.BZ_SEARCH_GATEWAY_URL;
 
   assert.deepEqual(await localScheduleRound(sql, turn), { ran: 1, missed: 1 });
   assert.equal(asked.length, 1);

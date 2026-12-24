@@ -2,6 +2,7 @@
 // The BeeZilla app on a computer (BZ_RUNTIME=local): which AI it may use, and what it says when it
 // can't. One run per state, because the settings are read when the engine starts:
 //   expired  the BeeZilla sign-in ran out      nothing leaves, and the reason is the sign-in
+//   lapsed   it ran out while the app was open        the same, without the engine starting again
 //   none     nothing connected yet             nothing leaves, and it says what to connect
 //   managed  a BeeZilla account (free plan)    pictures and music go to the gateway, whose no is said plainly
 //   own      the person's own keys             no plan of ours stops them; their music key is used
@@ -16,7 +17,7 @@ import { fileURLToPath } from "node:url";
 const STATE = process.env.APP_AI_STATE;
 if (!STATE) {
   let bad = 0;
-  for (const state of ["expired", "none", "managed", "own", "website"]) {
+  for (const state of ["expired", "lapsed", "none", "managed", "own", "website"]) {
     console.log(`\n${state}`);
     const env: NodeJS.ProcessEnv = { ...process.env, APP_AI_STATE: state };
     for (const k of Object.keys(env)) if (/^(BZ_|DATABASE_URL|BETTER_AUTH|AUTH_SECRET)/.test(k) && !k.startsWith("BZ_PG")) delete env[k];
@@ -35,6 +36,11 @@ process.env.BZ_CHAT_BASE_URL = GATE;
 process.env.BZ_EXTRACT_MODEL = "aside";
 process.env.BZ_SUMMARY_MODEL = "labels";
 if (STATE === "expired") Object.assign(process.env, { BZ_MANAGED_EXPIRED: "1", BZ_SEARCH_EXPIRED: "1", BZ_CHAT_KEY: "" });
+// A pass lasts minutes: this one was good when the engine started, and isn't by the first question.
+if (STATE === "lapsed") {
+  const pass = `bz1.${Buffer.from(JSON.stringify({ sub: "u", scope: "inference", exp: Math.floor(Date.now() / 1000) - 5 })).toString("base64url")}.c2ln`;
+  Object.assign(process.env, { BZ_CHAT_KEY: pass, BZ_SEARCH_TOKEN: pass, BZ_SEARCH_GATEWAY_URL: "http://127.0.0.1:48790/api/search", BZ_MUSIC_VIA_GATEWAY: GATE });
+}
 if (STATE === "none") delete process.env.BZ_CHAT_BASE_URL;
 if (STATE === "managed") Object.assign(process.env, { BZ_CHAT_KEY: "short-lived", BZ_SEARCH_TOKEN: "short-lived", BZ_SEARCH_GATEWAY_URL: "http://127.0.0.1:48790/api/search", BZ_MUSIC_VIA_GATEWAY: GATE, BZ_CHAT_MODEL: "answers" });
 if (STATE === "own") Object.assign(process.env, { BZ_CHAT_KEY: "their-key", BZ_BRAVE_KEY: "theirs", BZ_SEARCH_TOKEN: "x", BZ_SEARCH_GATEWAY_URL: "http://127.0.0.1:48790/api/search", BZ_ELEVEN_KEY: "sk_theirs", BZ_MUSIC_VIA_GATEWAY: GATE, BZ_CHAT_MODEL: "answers" });
@@ -89,12 +95,13 @@ try {
   const talk = (message = "Hello there") => call("POST", "/api/buzzy/chat", { message, fresh: true });
   const capability = async (id: string) => ((await call("GET", "/api/buzzy/capabilities")).json.capabilities as Array<{ id: string; ok: boolean; detail: string; provider?: string }>).find((c) => c.id === id);
 
-  if (STATE === "expired" || STATE === "none") {
-    const code = STATE === "expired" ? "managed_expired" : "no_ai";
+  const ranOut = STATE === "expired" || STATE === "lapsed";
+  if (ranOut || STATE === "none") {
+    const code = ranOut ? "managed_expired" : "no_ai";
     await ok("a chat turn is stopped before anything is sent, with the right reason", async () => {
       const { json } = await talk();
       assert.equal(json.code, code, JSON.stringify(json));
-      assert.match(json.reply, STATE === "expired" ? /sign-in .*expired.*nothing was sent.*reconnect/i : /No AI is connected.*nothing was sent.*connect your BeeZilla account or add your own AI key/i);
+      assert.match(json.reply, ranOut ? /sign-in .*expired.*nothing was sent.*reconnect/i : /No AI is connected.*nothing was sent.*connect your BeeZilla account or add your own AI key/i);
       assert.equal(json.error, json.reply, "the page shows `error`");
       assert.deepEqual(asked, []);
     });
@@ -110,9 +117,9 @@ try {
     await ok("what BeeZilla can do says so too", async () => {
       assert.equal((await capability("chat"))!.ok, false);
       assert.match((await capability("chat"))!.detail, /nothing was sent/);
-      assert.equal((await capability("image"))!.ok, false);
+      if (STATE !== "lapsed") assert.equal((await capability("image"))!.ok, false);
       assert.equal(await capability("desktop_connect"), undefined);
-      if (STATE === "expired") assert.match((await capability("search"))!.detail, /reconnect/);
+      if (ranOut) assert.match((await capability("search"))!.detail, /reconnect/);
     });
     if (STATE === "none") {
       await ok("a key saved under Your AI key is enough to chat, and the list says so", async () => {
@@ -124,11 +131,15 @@ try {
         assert.equal((await capability("chat"))!.ok, true);
       });
     }
-    if (STATE === "expired") {
+    if (ranOut) {
       await ok("a lookup says the search sign-in ran out, not that search is missing", async () => {
         const { buildVoiceWebContext } = await import("../src/lib/buzzy/voiceTools");
         const web = await buildVoiceWebContext("What is the current price of a first class stamp?");
         assert.match(web.block, /expired.*reconnect/);
+        const track = await gatedMusic(me, "a calm pad", 20000);
+        assert.equal(track.ok, false);
+        assert.match(track.error ?? "", /nothing was sent/);
+        assert.deepEqual(asked, []);
       });
     }
   }

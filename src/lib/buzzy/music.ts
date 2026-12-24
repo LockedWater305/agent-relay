@@ -129,8 +129,9 @@ export async function generateMusic(prompt: string, lengthMs = 20000, opts: { in
   // when they added one, wins (as their own search key does): it is theirs to spend.
   if (via && !KEY) {
     const token = GATEWAY_TOKEN();
-    if (!token) {
-      return { ok: false, code: "not_configured", error: "BeeZilla music needs a signed-in account — reconnect from Settings.", uncharged: true };
+    const off = noLocalAi();
+    if (!token || off) {
+      return { ok: false, code: "not_configured", error: off?.says ?? "BeeZilla music needs a signed-in account — reconnect from Settings.", uncharged: true };
     }
     try {
       const res = await fetch(`${via}/music`, {

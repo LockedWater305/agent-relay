@@ -279,7 +279,8 @@ async function generateImageOnce(prompt: string, opts: ImageOptions & { model: s
   const ratio = !opts.exactShape ? null : named ? ratioOf(named) : opts.ratio && opts.ratio > 0 ? opts.ratio : null;
   if (ratio && named) prompt = `${prompt}\n\nMake the picture ${named} (width:height).`;
   else if (ratio) prompt = `${prompt}\n\nKeep the picture's own shape (${ratio.toFixed(2)} times as wide as it is tall).`;
-  if (!API_KEY) return { ok: false, code: "not_configured", error: noLocalAi()?.says ?? "BZ_CHAT_KEY is not set" };
+  const off = noLocalAi();
+  if (!API_KEY || off) return { ok: false, code: "not_configured", error: off?.says ?? "BZ_CHAT_KEY is not set" };
 
   // Board references arrive as data URLs; the provider accepts them inline, so the
   // drawing the owner made IS the conditioning and not merely a description of it.

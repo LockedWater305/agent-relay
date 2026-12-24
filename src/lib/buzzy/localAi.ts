@@ -6,6 +6,7 @@
  * given is the right one. Always null on the website.
  */
 import { isLocalRuntime } from "./cloudSync";
+import { TOKEN_PREFIX } from "./inferenceToken";
 
 /** A model running on this computer (Ollama and the like) needs no key. */
 export const MODEL_ON_THIS_COMPUTER = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i;
@@ -14,9 +15,24 @@ export interface NoAi { code: "managed_expired" | "no_ai"; says: string }
 
 const env = (key: string) => (process.env[key] ?? "").trim();
 
+/**
+ * Has this pass of a BeeZilla account run out? It lasts minutes, and the app is open for hours: what
+ * was good when the engine started is refused later. Anything that isn't such a pass never lapses.
+ */
+export function passLapsed(token: string, now = Date.now()): boolean {
+  const [prefix, claims] = token.split(".");
+  if (prefix !== TOKEN_PREFIX || !claims) return false;
+  try {
+    const { exp } = JSON.parse(Buffer.from(claims, "base64url").toString("utf8")) as { exp?: unknown };
+    return typeof exp === "number" && exp * 1000 <= now;
+  } catch {
+    return false; // not readable here: the gateway decides
+  }
+}
+
 export function noLocalAi(): NoAi | null {
   if (!isLocalRuntime()) return null;
-  if (env("BZ_MANAGED_EXPIRED") === "1") {
+  if (env("BZ_MANAGED_EXPIRED") === "1" || passLapsed(env("BZ_CHAT_KEY"))) {
     return {
       code: "managed_expired",
       says: "Your BeeZilla sign-in on this computer has expired, so nothing was sent. Open Settings and reconnect, then send it again.",
