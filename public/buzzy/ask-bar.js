@@ -209,6 +209,10 @@
     if (open) fillMore();
     parts.more.hidden = !open;
     parts.ok.setAttribute("aria-expanded", open ? "true" : "false");
+    // Open, it only closes the detail again, and the one bright button is the Yes in there.
+    parts.ok.textContent = open ? "Less" : "OK";
+    parts.ok.setAttribute("aria-label", open ? "Less: close the detail" : "OK, tell me more");
+    parts.ok.classList.toggle("is-yes", !open);
     if (open) parts.more.focus({ preventScroll: true });
     if (mode === "told") parts.fold.remove();
     else if (open) parts.no.remove();
@@ -352,7 +356,8 @@
     if (!stripBtn) {
       stripBtn = small("bzAskStrip");
       stripBtn.addEventListener("focus", function () { stripHad = true; });
-      stripBtn.addEventListener("blur", function () { if (stripBtn.isConnected) stripHad = false; });
+      // Taken out by a redraw it blurs too, so whether the person left it is only known a moment later.
+      stripBtn.addEventListener("blur", function () { setTimeout(function () { if (document.activeElement && document.activeElement !== document.body) stripHad = document.activeElement === stripBtn; }, 0); });
       headBtn = small("bzAskHead");
     }
     var her = document.querySelector('#bzAgents [data-agent="bzilla"]'), li = her && her.closest("li");

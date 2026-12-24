@@ -67,7 +67,7 @@ html.bz-focus #bzAsk { display: none; }
 /* A phone: her line first, the answers under it, all a thumb tall. */
 @media (max-width: 700px) {
   #bzAsk .bzask-row { flex-wrap: wrap; gap: 6px 10px; padding: 6px 10px 8px; }
-  #bzAsk .bzask-x { order: 3; width: 44px; height: 44px; }
+  #bzAsk .bzask-x { order: 3; width: 44px; height: 44px; min-width: 0; }
   #bzAsk .bzask-row > .bz-fold { order: 4; flex: 1 0 100%; }
   #bzAsk .bzask-more { padding: 0 10px 10px; }
   #bzAsk .bzask-said { padding: 0 10px 10px; }
@@ -90,7 +90,7 @@ html.bz-focus #bzAsk { display: none; }
    In the strip on a line of its own under her face, so it covers nothing; beside the name on a phone. */
 #bzAgents .bzag-row.has-bzask { flex-wrap: wrap; }
 #bzAskStrip, #bzAskHead {
-  all: unset; --bz-tip: 3px; --bz-control-padding: 0px;
+  all: unset; --bz-tip: 0px; --bz-control-padding: 2px;
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 26px; padding-block: 3px;
   background: var(--bz-accent); color: var(--bz-accent-ink); cursor: pointer; text-align: center;
   font: 700 11px/1.15 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -101,6 +101,11 @@ html.bz-focus #bzAsk { display: none; }
 @media (max-width: 700px) {
   #bzAskStrip, #bzAskHead { min-height: 44px; font-size: 13px; }
   #bzAskHead { display: inline-flex; flex: 0 0 auto; white-space: nowrap; --bz-tip: 6px; --bz-control-padding: 3px; }
+}
+/* The smallest phones have no room for the words beside the name: a question mark, with the words in its label. */
+@media (max-width: 400px) {
+  #bzAskHead { width: 44px; font-size: 0; --bz-tip: 0px; --bz-control-padding: 0px; }
+  #bzAskHead::after { content: "?"; font-size: 22px; font-weight: 800; line-height: 1; }
 }
 
 .bzask-sr { position: fixed; top: 0; left: 0; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

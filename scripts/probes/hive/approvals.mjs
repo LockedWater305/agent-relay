@@ -156,7 +156,7 @@ async function lockdown(browser, check, width) {
   check(at("a line on top says so"), (await text(page, "#apPaused")) === "Lockdown is on, so all of these are paused. Your answers are kept.", await text(page, "#apPaused"));
   check(at("the answers stay"), (await row(page, "hive_look")).on === "Approve generally", await row(page, "hive_look"));
   check(at("the page asks nothing about the Hive"), hive.log.every((l) => !l.path.startsWith("/api/buzzy/hive/")), hive.log);
-  await press(page, "hive_take_free:general");
+  await page.locator('#apMain [data-key="hive_take_free:general"]').click({ force: true });   // aria-disabled: it says why
   await wait(150);
   let r = await row(page, "hive_take_free");
   check(at("a looser answer is refused with a reason, and not sent"), r.on === "Ask each time" && /more careful/.test(r.says) && puts(hive).length === 0, { r, sent: puts(hive) });

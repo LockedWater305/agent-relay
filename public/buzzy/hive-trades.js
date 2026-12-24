@@ -200,7 +200,7 @@
       li.appendChild(risk);
       li.appendChild(T.words("p", "", a.words));
       if (t && t.split) li.appendChild(price(t));
-      li.appendChild(T.answers({ key: "ask:" + a.id, canBeGeneral: a.canBeGeneral, limit: a.category === "hive_buy", about: a.line,
+      li.appendChild(T.answers({ key: "ask:" + a.id, canBeGeneral: a.canBeGeneral, limit: a.category === "hive_buy", byNumber: a.category === "hive_work", about: a.line,
         answer: function (what, limitHoney) { return T.data().answerAsk(a.id, what, limitHoney); } }));
       return li;
     }
