@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
+import { mayUseBridge } from "../desktop/window-rules.mjs";
 
 const read = path => readFileSync(new URL("../" + path, import.meta.url), "utf8");
 const html = read("public/buzzy/settings.html");
@@ -21,13 +22,13 @@ function bridge(window, log) {
   const wrap = main.match(/const wrap = \(fn\) => async [\s\S]*?\n {4}};/)[0];
   const handler = main.match(/ipcMain\.handle\("beezilla:app:log",[\s\S]*?\n {4}}\)\);/)[0];
   runInNewContext([format, wrap, handler].join("\n"), {
-    ipcMain: { handle: (id, fn) => handlers.set(id, fn) },
+    ipcMain: { handle: (id, fn) => handlers.set(id, fn) }, process: { env: {} }, mayUseBridge, runtimeBase: "http://127.0.0.1:7331",
     file: "memory:main.log", appendFileSync: (file, line) => log.push(line),
   });
   const electron = {
     contextBridge: { exposeInMainWorld: (key, api) => { window[key] = api; } },
     ipcRenderer: { async invoke(id, value) {
-      if (handlers.has(id)) return handlers.get(id)(null, value);
+      if (handlers.has(id)) return handlers.get(id)({ senderFrame: { url: "http://127.0.0.1:7331/buzzy/settings.html" } }, value);
       return { ok: true, data: { version: "fixture" } };
     } },
   };

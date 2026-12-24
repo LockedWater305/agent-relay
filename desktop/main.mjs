@@ -519,8 +519,6 @@ async function refreshManagedAccount({ interactive = false } = {}) {
   } finally {
     release();
     accountBusy = null;
-    // The main window was shut during the sign-in, and window-all-closed left the app to it.
-    if (!opening && process.platform !== "darwin" && !BrowserWindow.getAllWindows().length) app.quit();
   }
 }
 
@@ -1133,6 +1131,10 @@ app.on("window-all-closed", () => {
   // destroying it (which the sign-in flow always does) must not be read as "the
   // user closed the app": that quits the process mid-mint and skips the store
   // write. Observed as a half-refreshed launch that exited 0 with no token.
-  if (accountBusy) return;
+  // Shut during a sign-in the person started, the app ends with the sign-in, not left without a window.
+  if (accountBusy) {
+    void accountBusy.then(() => { if (!opening && process.platform !== "darwin" && !BrowserWindow.getAllWindows().length) app.quit(); });
+    return;
+  }
   if (process.platform !== "darwin") app.quit();
 });

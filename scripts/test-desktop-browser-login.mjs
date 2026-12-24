@@ -208,7 +208,7 @@ test("native sign-out revokes before clearing the local connection; quitting rev
   const context = {
     browserSession: { disconnect: async () => { actions.push("revoke"); return true; } },
     settingsHandlers: { signOut: async () => { actions.push("clear"); return { cleared: true }; } },
-    process: { env: {} }, identityFile: () => "fixture", rmSync() {}, logLine() {},
+    onlyInstance: true, process: { env: {} }, identityFile: () => "fixture", rmSync() {}, logLine() {},
     supervisor: { stop: async () => actions.push("stop") },
     app: { on: (name, listener) => { if (name === "before-quit") beforeQuit = listener; },
       exit: () => actions.push("exit") },
