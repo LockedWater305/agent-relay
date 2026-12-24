@@ -14,6 +14,9 @@
  *   2. /buzzy/talk renders (it contains #chatInput)
  *   3. /buzzy/capabilities answers with a JSON tool list
  *
+ * Then, with the installed program itself, smoke-features.mjs uses BeeZilla from its first start to
+ * its last, and smoke-window.mjs opens the window and looks at it. Both run, whatever the first says.
+ *
  * Exit codes: 0 pass, 1 failure (with the reason), 2 could not even start.
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -24,6 +27,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect } from "node:net";
+import { packagedApp } from "./smoke-kit.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CANDIDATES = [
@@ -31,6 +35,7 @@ const CANDIDATES = [
   join(ROOT, "dist-desktop/win-unpacked/resources/app"),
   join(ROOT, "dist-desktop/linux-unpacked/resources/app"),
   join(ROOT, "dist-desktop/mac/BeeZilla.app/Contents/Resources/app"),
+  join(ROOT, "dist-desktop/mac-arm64/BeeZilla.app/Contents/Resources/app"),
   // `desktop/dist.mjs stage` writes to desktop/stage, not <repo>/stage. Both are
   // tried because the packaging output has moved once already and a smoke that
   // silently reports "nothing to test" (exit 2) reads exactly like a pass in CI.
@@ -250,4 +255,32 @@ try {
 }
 
 console.log(`\nsmoke: ${ok}/7 checks passed against ${APP}`);
+
+// The two below start the app themselves, on folders of their own.
+await new Promise((gone) => {
+  if (child.exitCode !== null || child.signalCode !== null) return gone();
+  child.once("exit", gone);
+  child.kill("SIGTERM");
+  setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } }, 3000).unref();
+});
+const installed = packagedApp();
+const program = installed?.app === APP ? installed.program : null;
+const run = (script, bin, arg, env, minutes) => {
+  console.log(`\n${script}`);
+  const r = spawnSync(bin, [join(ROOT, "desktop", script), arg], { cwd: ROOT, stdio: "inherit", timeout: minutes * 60_000, killSignal: "SIGKILL", env: { ...process.env, ...env } });
+  if (r.error?.code === "ETIMEDOUT") console.error(`FAIL  ${script} was still going after ${minutes} minutes`);
+  return r.status === 0;
+};
+const bad = [];
+// Under the installed program's own Node when there is one: that is what runs the runtime for a person.
+if (!run("smoke-features.mjs", program ?? process.execPath, APP, program ? { ELECTRON_RUN_AS_NODE: "1" } : {}, 4)) bad.push("smoke-features");
+if (program) {
+  if (!run("smoke-window.mjs", process.execPath, program, {}, 4)) bad.push("smoke-window");
+} else if (process.env.CI) {
+  console.error("FAIL  the packaged program was not found, so its window was not opened");
+  bad.push("smoke-window");
+} else {
+  console.log("SKIP  smoke-window: only the staged runtime is here, not the packaged program, so NO window was opened");
+}
+if (bad.length) fail(`${bad.join(" and ")} did not pass`);
 stop(0);
