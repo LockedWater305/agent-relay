@@ -5867,11 +5867,19 @@
       box.addEventListener("input", function () {
         askDrafts[c.id] = box.value;
         if (!box.value) delete askDrafts[c.id];
+        keyHold.hidden = true;
       });
+      // What was typed looks like a key: it isn't sent, and this asks (key-check.js).
+      var keyHold = el("div", "wb-ask-alt");
+      keyHold.hidden = true;
+      function askIt() {
+        var K = window.BeeZillaKeyCheck, text = box.value;
+        if (askBusy[c.id] || !K || !K.hold(text, keyHold, function () { askSend(c, text); })) askSend(c, text);
+      }
       // Enter asks, Shift+Enter is a new line (Slashspace and every chat). Esc leaves the box; in a
       // chat just put down with nothing in it, Esc takes it away again.
       box.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); askSend(c, box.value); return; }
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); askIt(); return; }
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
@@ -5903,6 +5911,7 @@
       if (dictation && dictation.named === "ask:" + c.id) { speak.classList.add("on"); speak.lastChild.textContent = "Stop"; dictation.btn = speak; }
       row.appendChild(speak);
       form.appendChild(row);
+      form.appendChild(keyHold);
       // Just put down and nothing asked yet: it can still be what a let-go line used to make.
       if (freshAsk === c.id && !chat.m.length && !busy) {
         var alt = el("div", "wb-ask-alt");
@@ -5916,7 +5925,7 @@
         });
         form.appendChild(alt);
       }
-      form.addEventListener("submit", function (e) { e.preventDefault(); askSend(c, box.value); });
+      form.addEventListener("submit", function (e) { e.preventDefault(); askIt(); });
       // Inside the chat the pointer types, reads and selects words; the card moves by its top bar.
       [form, log].forEach(function (part) {
         part.addEventListener("pointerdown", function (e) {
