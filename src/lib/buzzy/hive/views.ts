@@ -203,7 +203,9 @@ export async function marketView(sql: Sql, me: Actor, o: HiveOptions): Promise<M
 }
 
 export async function honeyLines(sql: Sql, me: Actor): Promise<HoneyLine[]> {
+  // The line is written once, when the honey is set aside. Once the trade is done, that honey was paid.
   const rows = await sql<{ created_at: unknown; delta: number; why: string; trade_id: string | null; after: number }>`
-    SELECT created_at, delta, why, trade_id, after FROM buzzy_hive_honey WHERE install_id = ${me.id} ORDER BY id DESC LIMIT 200`;
+    SELECT h.created_at, h.delta, CASE WHEN h.why = 'set_aside' AND t.state = 'done' THEN 'paid' ELSE h.why END AS why, h.trade_id, h.after
+      FROM buzzy_hive_honey h LEFT JOIN buzzy_hive_trades t ON t.id = h.trade_id WHERE h.install_id = ${me.id} ORDER BY h.id DESC LIMIT 200`;
   return rows.map((r) => ({ at: iso(r.created_at), delta: Number(r.delta), why: HONEY_WHY[r.why] ?? r.why, tradeId: r.trade_id, after: Number(r.after) }));
 }

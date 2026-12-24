@@ -70,6 +70,7 @@ export async function buys({ me, check }) {
   await hive.press("Where it came from and went");
   await hive.sees(/To start with/, 8000);
   const lines = (await me.api("/api/buzzy/hive/honey")).json;
+  check(say("the lines say that it was paid, not that it is still set aside"), /Paid for a trade/.test(await hive.text()) && !/Set aside for a trade/.test(await hive.text()), await hive.text());
   check(say("and every line of it ends at what they have"), lines.lines.reduce((n, l) => n + l.delta, 0) === lines.honey && lines.lines[0].after === lines.honey && lines.held === 0, lines);
   await me.shot("b5-finished");
   return price;

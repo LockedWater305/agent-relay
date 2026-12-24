@@ -167,6 +167,7 @@ await ok("a paid offer that wasn't suggested can be taken too: honey is set asid
   await everyDrop(hiveOf(ada.id));
   const lines = (await ada.call("GET", "honey")).body.lines as any[];
   assert.deepEqual(lines.map((l) => [l.delta, l.after]), [[-paid.honey, 100 - paid.honey], [100, 100]]);
+  assert.deepEqual(lines.map((l) => l.why), ["Paid for a trade", "To start with"], "honey that was paid still reads as set aside");
   const after = await ada.market();
   assert.equal(after.needs.find((x) => x.id === need.id)!.state, "closed");
   assert.ok(after.offers.filter((f) => f.needId === need.id && f.id !== paid.id).every((f) => f.state === "gone"));

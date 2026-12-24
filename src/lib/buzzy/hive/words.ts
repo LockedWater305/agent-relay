@@ -62,7 +62,7 @@ export const PRACTICE_NOTE = "This is practice, so there is no file.";
 export const PRACTICE_ASK = "This is practice: everybody else there is made up.";
 
 export const HONEY_WHY: Record<string, string> = {
-  start: "To start with", set_aside: "Set aside for a trade", back: "Came back from a trade", earned: "Earned",
+  start: "To start with", set_aside: "Set aside for a trade", paid: "Paid for a trade", back: "Came back from a trade", earned: "Earned",
 };
 export const TRADE_WHY: Record<string, string> = {
   not_what_was_asked: "It wasn't what was asked for.",
