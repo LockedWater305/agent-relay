@@ -274,9 +274,7 @@ function settingsWindowFor(url) {
   settingsWindow.on("closed", () => {
     settingsWindow = null;
   });
-  settingsWindow.webContents.on("console-message", (_e, _l, message) =>
-    console.log(`[settings] ${message}`),
-  );
+  settingsWindow.webContents.on("console-message", ({ message }) => console.log(`[settings] ${message}`));
   void settingsWindow.loadURL(url);
   console.log(`[desktop] settings window opened ${url}`);
   return settingsWindow;
@@ -646,7 +644,8 @@ async function createWindow() {
   mainWindow.webContents.on("did-fail-load", (_e, code, desc, url) =>
     console.log(`[desktop] load failed ${code} ${desc} ${url}`),
   );
-  mainWindow.webContents.on("console-message", (_e, _level, message) => {
+  // Electron 35 moved the details onto the event and is dropping the old arguments.
+  mainWindow.webContents.on("console-message", ({ message }) => {
     console.log(`[renderer] ${message}`);
     // Probe mode ends the moment the renderer reports — no fixed timeout to wait out.
     if (process.env.BZ_SETTINGS_TEST && message.startsWith("SETTINGS_RESULT:")) {

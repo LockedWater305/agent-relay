@@ -44,6 +44,18 @@
         "nsis"
       ]
     },
+    "mac": {
+      "target": [
+        "dir"
+      ],
+      "icon": "../public/brand/bz-favicon-512.png",
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "BeeZilla listens while you talk to it, to write down and answer what you say."
+      }
+    },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
