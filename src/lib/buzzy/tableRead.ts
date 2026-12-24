@@ -67,7 +67,7 @@ export interface TableFailure {
  * person's own table is not a page leaving BeeZilla (room 15036).
  */
 export const LOCKDOWN_TABLE =
-  "Reading web pages is off while privacy is set to Lockdown, so a link cannot be opened. The person's own files can still be read; switch privacy on the Talk bar to open links.";
+  "Reading web pages is off while privacy is set to Lockdown, so a link cannot be opened. The person's own files can still be read; switch the privacy mode in Settings to open links.";
 
 export type TableResult = TableSuccess | TableFailure;
 

@@ -634,7 +634,7 @@ export function picturesSeenBlock(
     const were = `${missed} more picture${missed === 1 ? " was" : "s were"} not looked at`;
     lines.push(
       blocked === "lockdown"
-        ? `${were}: in Lockdown nothing is sent out to be looked at. If they ask about ${them}, say so and that the privacy control on the Talk bar switches it back.`
+        ? `${were}: in Lockdown nothing is sent out to be looked at. If they ask about ${them}, say so and that the privacy mode in Settings switches it back.`
         : blocked === "local-only"
           ? `${were}: their AI settings keep everything on local models, and none here reads pictures. If they ask about ${them}, say so; the AI settings change it.`
           : blocked === "provider"

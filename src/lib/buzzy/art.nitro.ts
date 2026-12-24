@@ -184,7 +184,7 @@ export default defineEventHandler(async (event) => {
   }
   if (privacy === "lockdown") {
     return json(403, {
-      error: "Lockdown is on, so the picture maker is off. The privacy control on the Talk bar switches Lockdown off.",
+      error: "Lockdown is on, so the picture maker is off. The privacy mode in Settings switches Lockdown off.",
       code: "lockdown",
     });
   }

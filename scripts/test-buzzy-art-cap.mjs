@@ -384,7 +384,7 @@ async function main() {
     const locked = await repaint(cookie);
     check(
       "REPAINT-4  in Lockdown the repaint is refused: 403, code lockdown, and the message says how to switch it off",
-      locked.status === 403 && locked.json?.code === "lockdown" && /Lockdown/.test(locked.json?.error || "") && /Talk bar/.test(locked.json?.error || ""),
+      locked.status === 403 && locked.json?.code === "lockdown" && /Lockdown/.test(locked.json?.error || "") && /in Settings switches Lockdown off/.test(locked.json?.error || ""),
       `HTTP ${locked.status} ${locked.text.slice(0, 200)}`,
     );
     const lockedCheck = await repaint(cookie, "repaint3d_check", { units: 2 });

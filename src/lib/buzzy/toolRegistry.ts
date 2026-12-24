@@ -121,7 +121,7 @@ export interface HiveFlags {
 }
 
 const NO_HIVE_IN_LOCKDOWN =
-  "the person's agents and BeeZilla do not ask each other in that mode, and nothing goes to the Hive. The privacy control on the Talk bar switches it back.";
+  "the person's agents and BeeZilla do not ask each other in that mode, and nothing goes to the Hive. The privacy mode in Settings switches it back.";
 
 export const TOOL_POLICIES: ToolPolicy[] = [
   // ── Read-only, always offered ────────────────────────────────────────
@@ -757,7 +757,7 @@ export function refusalFor(name: string, ctx: ToolContext): string | null {
     return `${name} is not offered in this turn — the material in hand is the subject and the words never asked for the web. Ask for the web in words and it comes back.`;
   }
   if (ctx.lockdown && policy.egress) {
-    return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy control on the Talk bar switches it back.`;
+    return `${name} is off in Lockdown — nothing leaves BeeZilla in that mode. The privacy mode in Settings switches it back.`;
   }
   if (ctx.lockdown && policy.lockdownReason) return `${name} is off in Lockdown — ${policy.lockdownReason}`;
   if (policy.gate === "hive" && !allowed(policy, ctx)) {
