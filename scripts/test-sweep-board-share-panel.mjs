@@ -7,13 +7,15 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
 // ── just enough of a page: a tree, events that bubble, focus, and simple selectors ─────────────
+/** A node and everything it stands in, innermost first. */
+const up = (n) => (n ? [n, ...up(n.parentNode)] : []);
 let page;
 class El {
   constructor(tag) { this.tagName = tag.toUpperCase(); this.nodeType = 1; this.children = []; this.parentNode = null; this.attrs = {}; this.on = {}; this.own = ""; this.hidden = false; this.disabled = false; this.tabIndex = 0; this.offsetHeight = 400;
     const css = this.style = { setProperty: (k, v) => { css[k] = v; }, removeProperty: (k) => { delete css[k]; } }; }
   get className() { return this.attrs.class || ""; } set className(v) { this.attrs.class = v; }
   get id() { return this.attrs.id || ""; } set id(v) { this.attrs.id = v; }
-  get classList() { const el = this, all = () => el.className.split(/\s+/).filter(Boolean); return { add: (c) => { if (!all().includes(c)) el.className = [...all(), c].join(" "); }, remove: (c) => { el.className = all().filter((x) => x !== c).join(" "); }, contains: (c) => all().includes(c) }; }
+  get classList() { const all = () => this.className.split(/\s+/).filter(Boolean); return { add: (c) => { if (!all().includes(c)) this.className = [...all(), c].join(" "); }, remove: (c) => { this.className = all().filter((x) => x !== c).join(" "); }, contains: (c) => all().includes(c) }; }
   setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
   get textContent() { return this.own + this.children.map((c) => c.textContent).join(" "); } set textContent(v) { this.children = []; this.own = String(v); }
   get firstChild() { return this.children[0] || null; }
@@ -26,14 +28,14 @@ class El {
   walk() { return this.children.flatMap((c) => [c, ...c.walk()]); }
   querySelectorAll(sel) { return this.walk().filter((n) => sel.split(",").some((s) => n.matches(s.trim()))); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-  closest(sel) { for (let n = this; n; n = n.parentNode) if (n.matches && n.matches(sel)) return n; return null; }
+  closest(sel) { return up(this).find((n) => n.matches && n.matches(sel)) || null; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 }; }
   getClientRects() { return [1]; }
   focus() { if (!this.disabled) page.document.activeElement = this; }
   addEventListener(t, f) { (this.on[t] ||= []).push(f); } removeEventListener(t, f) { this.on[t] = (this.on[t] || []).filter((x) => x !== f); }
   fire(type, init = {}) {
     const e = { type, target: this, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...init };
-    for (let n = this; n && !e.stopped; n = n.parentNode) for (const f of [...(n.on[type] || [])]) f(e);
+    for (const n of up(this)) { if (e.stopped) break; for (const f of [...(n.on[type] || [])]) f(e); }
     return e;
   }
   click() { assert.ok(!this.disabled, "pressed a disabled button: " + this.textContent); this.focus(); this.fire("click"); }

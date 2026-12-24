@@ -22,6 +22,9 @@ const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(
 
 // ── a page small enough to read: elements, bubbling events, focus ────────────
 let active: any = null;
+const focusOn = (n: any) => { active = n; };
+/** A node and everything it stands in, innermost first. */
+const up = (n: any): any[] => (n ? [n, ...up(n.parentNode)] : []);
 class Node_ {
   children: any[] = []; parentNode: any = null; attrs: Record<string, string> = {}; on: Record<string, any[]> = {};
   hidden = false; disabled = false; value = ""; tabIndex = -1; id = ""; own = ""; type = ""; href = "";
@@ -46,19 +49,19 @@ class Node_ {
   hasAttribute(k: string) { return k in this.attrs; }
   removeAttribute(k: string) { delete this.attrs[k]; }
   addEventListener(t: string, f: any) { (this.on[t] ??= []).push(f); }
-  get isConnected(): boolean { let n: any = this; while (n.parentNode) n = n.parentNode; return n === body; }
+  get isConnected(): boolean { return up(this).at(-1) === body; }
   matches(sel: string) { return sel.split(",").some((s) => { s = s.trim(); return s[0] === "." ? this.classList.contains(s.slice(1)) : s[0] === "[" ? this.getAttribute(s.slice(1).split("=")[0]!) === s.split('"')[1] : this.nodeName === s; }); }
-  closest(sel: string): any { let n: any = this; while (n && !n.matches(sel)) n = n.parentNode; return n; }
+  closest(sel: string): any { return up(this).find((n) => n.matches(sel)) ?? null; }
   all(): any[] { return [this, ...this.children.flatMap((c) => c.all())]; }
   querySelectorAll(sel: string) { return this.all().slice(1).filter((n) => n.matches(sel)); }
   querySelector(sel: string) { return this.querySelectorAll(sel)[0] ?? null; }
-  focus() { active = this; }
+  focus() { focusOn(this); }
   getBoundingClientRect() { return { top: 0 }; }
   scrollIntoView() {}
   fire(type: string, more: Record<string, unknown> = {}) {
     if (this.disabled && type === "click") return;
     const e = { type, target: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...more };
-    for (let n: any = this; n; n = n.parentNode) for (const f of n.on[type] ?? []) f(e);
+    for (const n of up(this)) for (const f of n.on[type] ?? []) f(e);
     return e;
   }
 }

@@ -30,6 +30,8 @@ class Target {
   removeEventListener(t, f) { this.on[t]?.delete(f); }
   emit(t, e = {}) { for (const f of [...(this.on[t] || [])]) f(e); }
 }
+/** A node and everything it stands in, innermost first. */
+const up = (n) => (n ? [n, ...up(n.parentNode)] : []);
 class El extends Target {
   constructor(doc, tag) { super(); this.doc = doc; this.tagName = tag.toUpperCase(); this.children = []; this.attrs = {}; this.parentNode = null; this.hidden = false; this.text = ""; this.className = ""; this.id = ""; }
   setAttribute(k, v) { this.attrs[k] = String(v); }
@@ -41,12 +43,12 @@ class El extends Target {
   set innerHTML(v) { this.textContent = v.replace(/<[^>]*>/g, ""); }
   contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
   get isConnected() { return this.doc.body.contains(this); }
-  get shown() { for (let n = this; n; n = n.parentNode) if (n.hidden) return false; return true; }
+  get shown() { return up(this).every((n) => !n.hidden); }
   matches(sel) {
     if (sel.startsWith("textarea")) return this.tagName === "TEXTAREA" || (this.tagName === "INPUT" && !["radio", "checkbox", "button", "submit", "range"].includes(this.type));
     return sel.split(",").some((s) => { s = s.trim(); return s.startsWith("#") ? this.id === s.slice(1) : s === "[role]" ? "role" in this.attrs : this.tagName === s.toUpperCase(); });
   }
-  closest(sel) { for (let n = this; n; n = n.parentNode) if (n.matches(sel)) return n; return null; }
+  closest(sel) { return up(this).find((n) => n.matches(sel)) || null; }
   focus() { this.doc.activeElement = this; }
   click() { const e = { target: this }; this.emit("click", e); this.doc.emit("click", e); }
   find(cls) { if (this.className.split(" ").includes(cls)) return this; for (const c of this.children) { const f = c.find(cls); if (f) return f; } return null; }

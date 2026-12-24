@@ -66,11 +66,11 @@ class El {
   get classList() { const c = this.classes; return { toggle: (n, on) => (on ? c.add(n) : c.delete(n)) }; }
   set innerHTML(html) {
     this.html = html; this.kids = [];
-    let into = this;
+    const inside = [this];
     for (const m of html.matchAll(/<(\/?)(div|button|a)\b([^>]*)>([^<]*)/g)) {
-      if (m[1]) { into = into.parent; continue; }
+      if (m[1]) { inside.pop(); continue; }
       const attrs = Object.fromEntries([...m[3].matchAll(/([\w-]+)(?:="([^"]*)")?/g)].map((x) => [x[1], x[2] ?? ""]));
-      into = into.appendChild(new El(this.doc, m[2], attrs)); into.text = m[4];
+      inside.push(inside.at(-1).appendChild(new El(this.doc, m[2], attrs))); inside.at(-1).text = m[4];
     }
   }
   get innerHTML() { return this.html || ""; }
