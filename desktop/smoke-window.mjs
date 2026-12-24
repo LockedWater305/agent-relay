@@ -228,8 +228,8 @@ try {
   });
 
   await step("an own AI key saved in Settings answers the next message in the same window", async () => {
-    // A Linux test machine has no keyring, and the app rightly keeps no key without one. Windows and
-    // a Mac use their own vault: that is on the list for a person (docs/beezilla/DESKTOP-TEST-SHEET.md).
+    // A Linux test machine has no keyring, so this goes through the app's own lock (secret-lock.mjs).
+    // Windows and a Mac use their vault: that is for a person to try (docs/beezilla/DESKTOP-TEST-SHEET.md).
     const settings = await openSettings();
     const cfg = { provider: "byok", key: theirKey, baseUrl: model.url, model: "own-model" };
     const saved = await settings.run(`const r = await window.beezilla.settings.saveInference(${JSON.stringify(cfg)}); return { ok: r.ok, error: r.error, up: !!(r.data?.restarted || r.data?.started), reason: r.data?.reason, port: r.data?.port, whole: JSON.stringify(r).includes(${JSON.stringify(theirKey)}) };`, { ms: 120_000 });
