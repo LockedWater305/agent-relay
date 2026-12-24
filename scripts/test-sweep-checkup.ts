@@ -141,14 +141,15 @@ await ok("the shapes are the same as the key box's own check, and Postgres reads
   const list = vm.runInNewContext("[" + /new RegExp\("\(\?:\^\|\[\^A-Za-z0-9_-\]\)\(\?:" \+ \[([\s\S]*?)\]\.join\("\|"\)/.exec(js)![1] + "]") as string[];
   assert.equal(KEY_SHAPES, "(?:^|[^A-Za-z0-9_-])(?:" + list.join("|") + ")");
   const samples = [SECRET, `{"k":"${SECRET}"}`, "risk-" + "a".repeat(30), "sk-short", "AIza" + "b".repeat(35), "AKIAABCDEFGHIJKLMNOP", "AKIAABCDEFGHIJKLMNOPQ", "ASIAABCDEFGHIJKLMNOP.", "xoxb-" + "1".repeat(24),
-    "sk_live_" + "c".repeat(20), "rk_test_" + "c".repeat(20), "github_pat_" + "d".repeat(34), "AQ." + "e".repeat(24), "AQx" + "e".repeat(24), "hello there", "", "a mask-" + "q".repeat(25), "new\nline gsk_" + "f".repeat(22)];
+    "sk_live_" + "c".repeat(20), "rk_test_" + "c".repeat(20), "github_pat_" + "d".repeat(34), "AQ." + "e".repeat(24), "AQx" + "e".repeat(24), "hello there", "", "a mask-" + "q".repeat(25), "new\nline gsk_" + "f".repeat(22),
+    "npm_" + "g".repeat(32), "123456789:AA" + "h".repeat(32), "-----BEGIN " + "RSA PRIVATE KEY-----", "postgres://app:" + "i".repeat(10) + "@db.example.com", "key-" + "0a".repeat(16), "https://example.com/a?b=c"];
   let hits = 0;
   for (const s of samples) {
     const pg = (await db.query<{ hit: boolean }>("SELECT $1::text ~ $2::text AS hit", [s, KEY_SHAPES])).rows[0]!.hit;
     assert.equal(pg, new RegExp(KEY_SHAPES).test(s), JSON.stringify(s));
     if (pg) hits++;
   }
-  assert.ok(hits >= 9 && hits < samples.length, `${hits} hits`);
+  assert.ok(hits >= 14 && hits < samples.length, `${hits} hits`);
 });
 
 await ok("what is open to others: links to boards and documents, shared boards, and how old", async () => {
