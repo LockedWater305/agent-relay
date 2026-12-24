@@ -122,7 +122,7 @@ a.su-btn { display: inline-flex; align-items: center; text-decoration: none; }
 .su-btn.su-main:hover { background: color-mix(in srgb, var(--su-accent, #FFC107) 82%, white); }
 .su-btn.su-quiet { margin-inline-start: auto; background: transparent; }
 .su-btn:disabled { opacity: .55; cursor: default; }
-#setupTalkSlot:not(:empty) { margin-top: 1rem; }
+#setupTalkSlot:not(:empty) { margin: 0 0 1.5rem; }
 @media (max-width: 480px) {
   #setupPage { padding: 1.1rem .75rem 3rem; }
   .su-foot .su-btn { flex: 1 1 auto; }

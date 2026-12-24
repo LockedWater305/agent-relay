@@ -333,6 +333,7 @@ function standIn(made: Made) {
     const ids = values.filter(Array.isArray) as string[][];
     const oneOf = (v: unknown, list: string[] | undefined) => !list || list.includes(String(v));
     if (/buzzy_privacy_mode WHERE/.test(text)) return [];
+    if (/FROM buzzy_setup WHERE/.test(text)) return [];   // nobody here is in the middle of setup
     if (/JOIN buzzy_privacy_mode/.test(text)) return SHARED;
     if (/FROM buzzy_board_builds/.test(text)) return [];
     if (/FROM buzzy_whiteboards/.test(text)) {

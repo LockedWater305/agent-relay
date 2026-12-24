@@ -379,20 +379,17 @@ async function main() {
     assert.doesNotMatch(seen, /\balways\b|guarantee|anonymous|will save|\u2014/i);
     assert.doesNotMatch(css, /border-radius|clip-path:[^;]*!important/);
   });
-  await ok("privacy.js can load twice and still wires the bar's button once", () => {
+  await ok("privacy.js gives a page of its own the mode, and a second copy changes nothing", () => {
     const src = read("privacy.js");
-    const btn = new Node_("button"), pop = new Node_("div");
     const win: any = { addEventListener() {}, dispatchEvent() {} };
-    const ctx = { window: win, localStorage: { getItem: () => null, setItem() {} }, CustomEvent: class {}, fetch: () => new Promise(() => {}), Array, Promise, JSON,
-      document: { addEventListener() {}, getElementById: (id: string) => (id === "privacyBtn" ? btn : id === "privacyPop" ? pop : null) } };
-    Object.defineProperty(btn, "innerHTML", { set() {} });
-    vm.runInNewContext(src, ctx); vm.runInNewContext(src, ctx);
-    assert.equal(btn.on.click!.length, 1);
-    const none = { ...ctx, window: { ...win }, document: { ...ctx.document, getElementById: () => null } } as any;
-    vm.runInNewContext(src, none); assert.ok(none.window.BeeZillaMode, "a page without the button has the mode");
-    const first = none.window.BeeZillaMode; none.document.getElementById = ctx.document.getElementById; btn.attrs = {}; btn.on = {};
-    vm.runInNewContext(src, none);
-    assert.ok(btn.on.click!.length === 1 && none.window.BeeZillaMode !== first, "the bar that arrives later is wired");
+    let asked = 0;
+    const ctx = { window: win, localStorage: { getItem: () => null, setItem() {} }, CustomEvent: class {}, Array, Promise, JSON, setTimeout() {},
+      fetch: () => { asked++; return new Promise(() => {}); }, document: { addEventListener() {}, getElementById: () => null } };
+    vm.runInNewContext(src, ctx);
+    const first = win.BeeZillaMode;
+    assert.ok(first && typeof first.choose === "function", "a page without the control has the mode");
+    vm.runInNewContext(src, ctx);
+    assert.ok(win.BeeZillaMode === first && asked === 1, "one reader and writer of the setting per page");
   });
 
   console.log(`\n${pass} passed, ${fail} failed`);

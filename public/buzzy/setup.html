@@ -28,6 +28,9 @@
   <main id="setupPage">
     <!-- The steps, drawn by setup.js: one button each, folded into the next. -->
     <nav id="setupSteps" class="fold" aria-label="Setup steps" hidden></nav>
+    <!-- Talking your way through setup puts its controls here (setup-talk.js): under the steps, so
+         "Listening" is in view on a phone too. -->
+    <div id="setupTalkSlot"></div>
 
     <section class="su-step" aria-labelledby="setupTitle">
       <p class="su-where" id="setupWhere"></p>
@@ -43,8 +46,6 @@
       <button type="button" class="su-btn su-main" id="setupNext">Next</button>
       <button type="button" class="su-btn su-quiet" id="setupLater">Later</button>
     </div>
-    <!-- Talking your way through setup puts its controls here (setup-talk.js). -->
-    <div id="setupTalkSlot"></div>
   </main>
 
   <script src="/buzzy/privacy.js"></script>

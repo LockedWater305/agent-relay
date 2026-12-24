@@ -72,7 +72,7 @@ export function setupSteps(facts: SetupFacts): SetupStep[] {
       lead: "We design BeeZilla as if somebody were looking for a way to use your information against you. So the first question is what it doesn't need to know.",
       points: [
         { name: "Yours until you share it", text: "Your boards and conversations stay in your account unless you share them or choose Open." },
-        { name: "None of its business", text: "Health, faith, family, politics and where you live: BeeZilla is meant to leave these alone unless you bring them up. The part that sorts them out is still in the works.", building: true },
+        { name: "None of its business", text: "Health, faith, family, politics and where you live: BeeZilla is meant to leave these alone unless you bring them up. It already skips conversations that look private when it looks for shared work that fits yours. The rest of that sorting is on its way.", building: true },
         { name: "What does go out", text: "Whatever you write goes to the AI that answers you. You choose which AI that is in step 6." },
       ],
     },
@@ -143,11 +143,11 @@ export function modeChoices(facts: SetupFacts): ModeChoice[] {
         "No web lookups, and no picture, music or 3D makers.",
         "Nothing goes to the Hive, and boards can't be shared.",
         facts.local
-          ? "BeeZilla doesn't send your work up to your cloud account by itself."
+          ? "Nothing goes up to your cloud account. What you make on the website still comes down."
           : "Your work here is still kept in your BeeZilla account, because this is the website.",
       ],
       building: [],
-      aware: "An outside AI you plug in still receives what you write, because that's how it answers you. BeeZilla can also do much less for you in this mode.",
+      aware: "An outside AI you plug in still receives what you write, because that's how it answers you. What you say out loud goes to an AI too, to be written down. BeeZilla can also do much less for you in this mode.",
     },
     {
       mode: "advocate", name: "Advocate", recommended: true,

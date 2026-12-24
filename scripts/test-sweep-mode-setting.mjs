@@ -48,12 +48,10 @@ check("Sketch's foot keeps clear of its width", /var\(--bz-dock-w, 66px\)/.test(
 check("the board's zoom bar steps aside for the whole dock", /function clearGear\(\) \{\s*zoom\.style\.marginRight = "";\s*var g = document\.getElementById\("bzDock"\);/.test(read("public/buzzy/whiteboard.js")));
 
 // ── the words ───────────────────────────────────────────────────────────────────────────────
-// No sentence sends a person to the Talk bar for the mode. (pageShare.ts and page-share.js hold two
-// sentences that change together with who may share a page; delete them here once those say Settings.)
-const LATER = ["src/lib/buzzy/pageShare.ts", "public/buzzy/page-share.js"];
+// No sentence sends a person to the Talk bar for the mode.
 const walk = (dir) => readdirSync(at(dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
 const wrong = [];
-for (const f of [...walk("src/lib/buzzy"), ...walk("public/buzzy")].filter((f) => /\.(ts|tsx|js|html|css|json)$/.test(f) && !LATER.includes(f))) {
+for (const f of [...walk("src/lib/buzzy"), ...walk("public/buzzy")].filter((f) => /\.(ts|tsx|js|html|css|json)$/.test(f))) {
   read(f).split("\n").forEach((line, i) => {
     if (/(privacy|lockdown|advocate|\bmodes?\b)[^.;"]{0,60}\bon the Talk bar\b|Talk bar's privacy|Talk bar → Privacy/i.test(line)) wrong.push(`${f}:${i + 1}`);
   });

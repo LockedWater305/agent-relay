@@ -7,7 +7,7 @@
  *   PUT /api/buzzy/setup   { step?, level?, finished?: true, later?: true }
  *
  * The privacy mode is only read here. setMode() in openBoards.ts is its one writer, so choosing
- * Lockdown, Advocate or Open in setup is the same act as choosing it on the Talk bar.
+ * Lockdown, Advocate or Open in setup is the same act as choosing it in Settings.
  *
  * The level is kept and shown back. Nothing reads it to spend anything: working between
  * conversations isn't built.
