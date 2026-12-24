@@ -625,6 +625,12 @@ export default defineConfig(({ command }) => ({
                 handler: "./src/lib/buzzy/videoBook.nitro.ts",
               },
               {
+                // Setting up BeeZilla: the steps, the background amount, where the person is
+                // (setup.ts). Before the wildcard.
+                route: "/api/buzzy/setup",
+                handler: "./src/lib/buzzy/setup.nitro.ts",
+              },
+              {
                 route: "/api/buzzy/**",
                 handler: "./src/lib/buzzy/chat.nitro.ts",
               },

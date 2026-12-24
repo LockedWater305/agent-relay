@@ -29,6 +29,11 @@
 (function () {
   "use strict";
 
+  // A page of its own (setup) loads this file too, for BeeZillaMode. Where the header's control
+  // already works, a second copy would answer every press twice: once is enough.
+  var wired = document.getElementById("privacyBtn");
+  if (window.BeeZillaMode && (!wired || (wired.hasAttribute && wired.hasAttribute("data-bz-wired")))) return;
+
   var KEY = "bz.privacy";
   var MODES = {
     advocate: {
@@ -265,6 +270,7 @@
     .catch(function () {});
 
   if (!btn || !pop) return;   // a page without the control still has the mode, above
+  if (btn.setAttribute) btn.setAttribute("data-bz-wired", "");
 
   function open() {
     pop.classList.remove("hidden");

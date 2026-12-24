@@ -962,6 +962,15 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
       message: "BeeZilla looks for these while you are in Advocate.",
     });
   }
+  // Setup is under way and no mode has been chosen: Advocate is only the default then, not the
+  // person's choice, so their work isn't looked through yet. People who never opened setup
+  // have no row and are answered as before.
+  if (!mode.saved) {
+    const waiting = await sql`SELECT 1 FROM buzzy_setup WHERE user_id = ${userId} AND finished_at IS NULL LIMIT 1`;
+    if (waiting.length) {
+      return reply(200, { ok: true, mode: "advocate", active: true, opportunities: [], message: "Choose a mode in Setup first. In Advocate, BeeZilla looks here for shared work that could help with yours." });
+    }
+  }
   // My side: my boards, my conversations' names and what I asked lately. Read here, used
   // here, never stored or sent.
   const mineRows = await sql<{ state: unknown; title: string | null }>`

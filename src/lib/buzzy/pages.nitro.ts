@@ -54,7 +54,7 @@ const opSnippet = (host: string | undefined) =>
 // Every name here must have a file in public/buzzy — "form" was listed with no
   // form.html behind it, so /buzzy/form answered 404 from a route that claimed
   // to serve it.
-const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "device", "testers", "orchestrate", "options", "planner", "infographic", "video-book"]);
+const PAGES = new Set(["talk", "memory", "remember", "experts", "library", "profile", "landing", "login", "recipes", "wallet", "upload", "graph", "capabilities", "project", "sketch", "studio", "shared", "join", "download", "device", "testers", "orchestrate", "options", "planner", "infographic", "video-book", "setup"]);
 // Opened by people who were sent a share or invitation link, often not BeeZilla
 // users yet: served as written, without the app's nav, account menu or nav.js.
 const STANDALONE = new Set(["shared", "join"]);
@@ -147,6 +147,35 @@ async function signedIn(event: H3Event): Promise<boolean> {
   try {
     const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
     return Boolean(await answerWithin(getSessionUserFromHeaders(event.req.headers), SESSION_CHECK_MS));
+  } catch {
+    return false;
+  }
+}
+
+/** Where someone new starts, on a copy of BeeZilla that sets BZ_SETUP_FIRST_VISIT=1. */
+const SETUP_PAGE = "/buzzy/setup";
+
+/**
+ * Should this visit to Talk open setup instead? The decision itself is goesToSetup() in setup.ts;
+ * this only finds the facts. Unset (the default) it answers without looking anything up, and an
+ * error or a slow answer means Talk, as always.
+ */
+async function startsWithSetup(event: H3Event, page: string, query: URLSearchParams): Promise<boolean> {
+  if (page !== "talk" || (process.env.BZ_SETUP_FIRST_VISIT ?? "").trim() !== "1") return false;
+  try {
+    const setup = await import("./setup");
+    if (!setup.mayBeFirstVisit({
+      env: process.env, page, query: query.keys(),
+      shell: Boolean(getHeader(event, "x-bz-shell")), cookie: Boolean(getHeader(event, "cookie")),
+    })) return false;
+    const facts = (async () => {
+      const { getSessionUserFromHeaders } = await import("@/lib/auth/verify.server");
+      const user = await getSessionUserFromHeaders(event.req.headers);
+      if (!user) return null;
+      const { getSql } = await import("@/lib/db");
+      return setup.firstVisitFacts(await getSql(), user.id);
+    })();
+    return setup.goesToSetup(await answerWithin(facts, SESSION_CHECK_MS));
   } catch {
     return false;
   }
@@ -287,6 +316,12 @@ export default defineEventHandler(async (event) => {
         headers: { location: signedInDestination(name, query), "cache-control": "no-store" },
       });
     }
+  }
+
+  // Someone's very first visit, where that is switched on: setup before Talk. `no-store`, so
+  // Back never replays the answer once they have finished or put it off.
+  if (await startsWithSetup(event, name, query)) {
+    return new Response(null, { status: 302, headers: { location: SETUP_PAGE, "cache-control": "no-store" } });
   }
 
   // `/buzzy/library` is the Library (documents vault) view of the app shell and
