@@ -145,11 +145,15 @@ export async function insertNeed(sql: Sql, me: Actor, n: NeedInput): Promise<Pos
     [me.id, freshId("nd"), me.userId, me.hive, n.skill, oneTimeNumber(), oneTimeNumber(), n.amount, n.days, n.pay, n.maxHoney, n.matters, SIGNAL_DAYS]));
 }
 
-/** Up it goes, at a random moment, unless it was stopped or Lockdown came on. */
+/**
+ * Up it goes, at a random moment, unless it was stopped or Lockdown came on. Its days count from that
+ * moment too: counted from the yes, two that were said yes to together would also end together.
+ */
 export async function openPost(sql: Sql, id: string, o: HiveOptions): Promise<PostRow | null> {
   const rows = await sql.query<PostRow>(
-    `UPDATE buzzy_hive_posts SET state = 'open', updated_at = now(), shown_at = now() + make_interval(secs => $2::float8 * random())
-      WHERE id = $1::text AND state = 'asking' AND ${notLocked("buzzy_hive_posts.user_id")} RETURNING *`, [id, paceOf(o).showWithin]);
+    `UPDATE buzzy_hive_posts SET state = 'open', updated_at = now(), shown_at = x.at, ends_at = x.at + make_interval(days => $3::int)
+       FROM (SELECT now() + make_interval(secs => $2::float8 * random()) AS at) x
+      WHERE id = $1::text AND state = 'asking' AND ${notLocked("buzzy_hive_posts.user_id")} RETURNING buzzy_hive_posts.*`, [id, paceOf(o).showWithin, SIGNAL_DAYS]);
   return rows[0] ?? null;
 }
 
