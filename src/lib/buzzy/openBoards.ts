@@ -61,6 +61,7 @@ import type { Sql } from "@/lib/db";
 import { leaveOut, SORT_MAX_CHARS } from "./privacySort";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
 import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
+import { leaveHive } from "./hive/move";
 
 export type PrivacyMode = "advocate" | "lockdown" | "open";
 export const MODES: readonly PrivacyMode[] = ["advocate", "lockdown", "open"];
@@ -177,6 +178,11 @@ export async function setMode(sql: Sql, userId: string, body: unknown, env: Reco
   await sql`
     INSERT INTO buzzy_privacy_mode (user_id, mode, open_since, updated_at) VALUES (${userId}, ${mode}, NULL, now())
     ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, open_since = NULL, updated_at = now()`;
+  if (mode === "lockdown") {
+    // Everything this account has up in the Hive comes down at once. The mode counts either way:
+    // each step in the Hive checks it for itself, and the next look at the Hive clears up again.
+    try { await leaveHive(sql, userId); } catch (e) { console.error("[buzzy] leaving the Hive:", (e as Error)?.message ?? e); }
+  }
   return reply(200, { ok: true, mode, sharing: false });
 }
 
