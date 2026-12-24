@@ -36,6 +36,7 @@ says is already on the screen. A route that says one setup sentence through `rea
 - **A key is never spoken.** The step says so. Words it can't place on that step aren't shown,
   in case they were part of a key. No text box is ever read.
 - **Explanations are the page's own words** (`GET /api/buzzy/setup`), never a model's.
+- **A mode has to be picked,** as on the page: "next" on that step says so, and there is no way past it by voice.
 - **"Later" isn't guessed.** It could mean this step or all of setup, so it says which button leaves.
 - **When something fails** there is one plain sentence, and the buttons go on working.
 

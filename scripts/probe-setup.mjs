@@ -131,6 +131,19 @@ try {
       check(`${on} what is still to come shows less than what is done`, w !== 1280 || i === 0 || i === 7 || m.row[i + 1].w < m.row[i - 1].w, m.row.map((b) => Math.round(b.w)));
       check(`${on} every button and field is 36px high or more`, !m.small.length, m.small);
       if (i) check(`${on} focus landed on the title, in view`, m.focus && m.title.t >= 0 && m.title.t < m.vh, m.title);
+      if (IDS[i] === "mode") {
+        // No pick yet: Next says what it waits for, and so does the step after it.
+        for (const sel of ["#setupNext", '#setupSteps [data-step="background"]']) {
+          await page.evaluate((s) => { document.getElementById("setupSays").textContent = ""; document.querySelector(s).click(); }, sel);
+          await says(page, /Pick a mode first/);
+        }
+        const now = await page.evaluate(() => ({ at: window.BeeZillaSetup.at(), on: document.querySelectorAll('#setupBody [aria-checked="true"]').length,
+          focus: document.activeElement.closest(".su-choice")?.dataset.mode, off: document.getElementById("setupNext").getAttribute("aria-disabled"), pan: document.documentElement.scrollWidth - innerWidth }));
+        check(`${on} Next waits for a pick, with focus on the recommended one and nothing chosen`, now.at === "mode" && now.on === 0 && now.focus === "advocate" && now.off === "true" && now.pan <= 0 && !who.saved, now);
+        await shot(page, `${w}-pick-first`);
+        await page.locator('#setupBody [role="radio"]').nth(1).click();
+        await says(page, /Your mode is Advocate/);
+      }
       if (i < 7) await page.click("#setupNext");
     }
     check(`[${w}] no script error`, !page.bzErrors.length, page.bzErrors);

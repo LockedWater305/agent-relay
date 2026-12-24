@@ -96,8 +96,10 @@ function page(opts = {}) {
   const order = steps.map((s) => s.id);
   const to = (id) => { if (!id || id === d.at) return; d.at = id; win.emit("bz:setup-step", { detail: { id } }); };
   const setup = {
-    data: () => d, at: () => d.at, slot: () => slot, go: to,
-    next: () => { if (d.at === order.at(-1)) log.finished++; else to(order[order.indexOf(d.at) + 1]); }, back: () => to(order[order.indexOf(d.at) - 1]),
+    data: () => d, at: () => d.at, slot: () => slot,
+    needsMode: (id) => !d.mode.saved && order.indexOf(id) > order.indexOf("mode"),
+    go: (id) => to(setup.needsMode(id) ? "mode" : id),
+    next: () => { if (setup.needsMode(d.at) || (d.at === "mode" && !d.mode.saved)) to("mode"); else if (d.at === order.at(-1)) log.finished++; else to(order[order.indexOf(d.at) + 1]); }, back: () => to(order[order.indexOf(d.at) - 1]),
     suggest: (c) => log.suggested.push({ ...c }), clearSuggestion: () => { log.cleared++; },
     choose: async (c) => {
       log.chosen.push({ ...c });
@@ -267,7 +269,7 @@ await run("walk", {}, async (p) => {
   check("a press on the page's own button is followed", p.state() === "reading" && p.d.at === "ai");
   check("the browser's own speech recognition was never made", p.log.recognisers === 0 && !/SpeechRecognition/.test(talkSrc));
 });
-await run("last step", { at: "background" }, async (p) => {
+await run("last step", { at: "background", saved: true }, async (p) => {
   await p.start(); await p.say("three percent"); await p.say("next");
   check("it doesn't finish over a question that is still open", p.log.finished === 0 && /Shall I save 3 percent/.test(p.reply()), p.reply());
   await p.say("Yes, next.");
@@ -306,7 +308,19 @@ await run("turned down", { at: "mode" }, async (p) => {
   await p.say("Lockdown"); p.other.click(); await p.say("yes");
   check("a press on another control ends the question too", p.log.chosen.length === 0, p.log.chosen);
   await p.say("Lockdown"); await p.say("next");
-  check("going on without a yes saves nothing, and says so", p.log.chosen.length === 0 && p.d.at === "background" && /I didn't save Lockdown/.test(p.reply()), p.reply());
+  check("next waits for a mode: nothing is saved, and the question stands", p.log.chosen.length === 0 && p.d.at === "mode" && /Pick a mode first\. Shall I save Lockdown/.test(p.reply()), p.reply());
+  await p.say("no"); await p.say("next");
+  check("also with none named", p.d.at === "mode" && /Pick a mode first\. We recommend Advocate/.test(p.reply()) && !/without changing it/.test(p.reply()), p.reply());
+  await p.say("go to step eight");
+  check("and there is no other way past it by voice", p.d.at === "mode" && /Pick a mode first/.test(p.reply()), p.reply());
+  await p.say("Lockdown"); await p.say("Yes, next.");
+  check("yes, next: saved, then on", p.log.chosen.length === 1 && p.d.at === "background", p.d.at);
+  await p.say("go back"); await p.say("Advocate"); await p.say("next");
+  check("with one saved, going on without a yes keeps it, and says so", p.log.chosen.length === 1 && p.d.at === "background" && /I didn't save Advocate/.test(p.reply()), p.reply());
+});
+await run("the last step before a mode is picked", { at: "background" }, async (p) => {
+  await p.start(); await p.say("next"); await p.wait(2000);
+  check("finishing goes to the modes first", p.log.finished === 0 && p.d.at === "mode" && p.said().includes("Pick a mode first"), p.reply());
 });
 await run("open", { at: "mode" }, async (p) => {
   await p.start();

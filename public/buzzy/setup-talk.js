@@ -79,6 +79,7 @@
     var s = step(), onward = isLast() ? '"next" to finish' : '"next" to go on';
     if (!s) return "Say " + onward + ".";
     if (s.id === "ai") return 'Never say a key out loud: it goes in the box on the screen. Say "next" when you\'re done, or to go on without one.';
+    if (s.id === "mode" && !savedMode()) return "Say the name of the one you want, or ask what one means. The choice is yours.";
     if (s.id === "mode") return 'Say a name, ask what one means, or say ' + onward + " without changing it.";
     if (s.id === "background") return 'Say a number, like "ten percent", or say ' + onward + " without changing it.";
     return "Say " + onward + ', "say that again", or "stop".';
@@ -466,7 +467,7 @@
     }
     heard("You said: " + text);
     if (m.kind === "none") {
-      missed(m.why === "doubt" ? "Take your time. You can also go on without choosing." : "I'm not sure what you meant.");
+      missed(m.why === "doubt" ? "Take your time." + (id === "background" ? " You can also go on without choosing." : "") : "I'm not sure what you meant.");
       return;
     }
     misses = 0;
@@ -475,7 +476,7 @@
       case "repeat": if (pending) ask(pending); else readStep(""); return;
       case "explain": answer(explanation(m) + " " + (pending ? question(pending) : hint())); return;
       case "back": leave(setup.back); return;
-      case "goto": if (m.id === id) readStep(""); else leave(function () { return setup.go(m.id); }); return;
+      case "goto": if (m.id === id) readStep(""); else if (id === "mode" && waits(m.id)) pickFirst(); else leave(function () { return setup.go(m.id); }); return;
       case "later":
         answer("To leave setup for now, press \"Later\" on the screen: what you saved is kept. To go past this step, say \"next\".");
         return;
@@ -547,8 +548,17 @@
     var steps = arr(data().steps);
     return !!steps.length && steps[steps.length - 1].id === setup.at();
   }
+  /** Setup doesn't go past the modes before one is picked (setup.js needsMode). */
+  function waits(id) { return !!setup.needsMode && setup.needsMode(id); }
+  function pickFirst() {
+    if (pending) answer("Pick a mode first. " + question(pending));
+    else answer("Pick a mode first. We recommend Advocate. " + hint());
+  }
   /** On, or out: after the last step the page finishes and opens Talk, so talking ends first. */
   function forward(before) {
+    var s = step();
+    if (s && s.id === "mode" && !savedMode()) { pickFirst(); return; }
+    if (isLast() && !pending && waits(setup.at())) { leave(setup.next, join([before, "Pick a mode first"])); return; }
     if (!isLast()) { leave(setup.next, before); return; }
     if (pending) { answer("One thing before you finish. " + question(pending)); return; }
     off(join([before, "Finishing setup"]));
