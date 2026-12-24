@@ -13,7 +13,9 @@ understood, and waits for a yes. The step's own buttons stay where they are and 
 | Cost | On the website the route needs a sign-in and has no daily count. In the app on a computer, a call counts toward the account's daily AI use (the inference gateway) |
 
 The notice before the first use says this in plain words, and in Lockdown it adds that talking still
-sends the voice out while the buttons don't.
+sends the voice out while the buttons don't. In Lockdown with an own AI key saved the sound goes to
+that key's provider, or talking is off and says why before the microphone opens; choosing Lockdown
+while talking counts at once (`voiceAccount.ts`).
 
 **Why a voice on the device (implementation choice).** No route reads a given text aloud: BeeZilla's
 own voice only comes with a chat turn, which would write words of its own, keep a conversation and

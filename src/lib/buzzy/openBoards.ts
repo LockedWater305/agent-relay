@@ -34,8 +34,8 @@
  * your benefit": the person's own work stays private; BeeZilla compares it, on this server,
  * with the boards people share openly and shows the ones that could help, with the words they
  * share ("You both work on…") and Build on it. Nothing of the person's is sent anywhere or
- * shown to anyone to do this. Conversations with something private in them, or that may have, are
- * sorted out before any of it is compared (privacySort.ts), and nothing keeps which ones those were.
+ * shown to anyone to do this. Conversations that fixed rules find private, or can't place, are sorted
+ * out before any of it is compared (privacySort.ts; rules can miss some), and nothing keeps which ones.
  *
  * LOCKDOWN: nothing here works in Lockdown except reading and answering changes already sent
  * to you; the Inspiration wall (where this lives) is hidden.
@@ -116,7 +116,10 @@ export const MODE_WORDS: Record<PrivacyMode, string> = {
   advocate: "BeeZilla looks for opportunities for collaboration between your account and others, to your benefit.",
   lockdown:
     "BeeZilla goes the extra mile to protect your data: no web lookups, and no music, picture or 3D makers. " +
-    "The Inspiration wall is hidden. But your messages still reach the AI provider that answers you; that is how the website works.",
+    "The Inspiration wall is hidden, nothing goes to the Hive, and the app sends none of your work up to your cloud account. " +
+    "But your messages still reach the AI provider that answers you, and any voice goes through BeeZilla's " +
+    "speech AI; with your own AI key, yours, or it is off. " +
+    "On the website, your work is already in your cloud account.",
   open: "Your boards and work are shared with everyone, so they can build on your work and send you back positive changes.",
 };
 export const CONFIRM_OPEN =

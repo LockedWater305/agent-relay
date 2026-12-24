@@ -200,6 +200,19 @@ await run("before", { mode: "lockdown" }, async (p) => {
   await p.press("no");
   check("Not now goes back to the button, focus with it", p.state() === "off" && p.doc.activeElement === p.el("open") && !p.log.streams.length);
 });
+await run("Lockdown", {}, async (p) => {
+  await p.start();
+  p.win.bzPrivacy = () => "lockdown";
+  await p.say("Say that again.");
+  check("in Lockdown the clip says so, for an account that may not have it yet", p.log.fetches.at(-1).url === "/api/buzzy/transcribe?privacy=lockdown", p.log.fetches.at(-1).url);
+  await p.listening();
+  p.win.bzVoiceOff = () => "Voice is off here.";
+  p.win.emit("bz:voice-off"); await p.wait(100);
+  check("Lockdown that leaves no voice closes the microphone and says why", p.state() === "off" && p.live() === 0 && /^Voice is off here\. The buttons work as before\.$/.test(p.reply()), p.reply());
+  const sent = p.log.fetches.length;
+  await p.press("open");
+  check("and it isn't opened again", p.state() === "off" && p.live() === 0 && !p.el("notice").shown && p.log.fetches.length === sent);
+});
 await run("late page", { late: true }, async (p) => {
   check("without the page's steps nothing is shown", !p.slot.children.length);
   p.win.BeeZillaSetup = p.setup;
@@ -399,6 +412,7 @@ const fails = [
   ["the day's limit is reached", {}, { status: 429 }, /all the listening for today/],
   ["the app's limit is reached", {}, { status: 502, error: "transcription failed (429): quota" }, /all the listening for today/],
   ["they are signed out", {}, { status: 401 }, /signed out/],
+  ["Lockdown leaves no voice they chose", {}, { status: 403, code: "lockdown_voice", error: "In Lockdown voice is off." }, /^In Lockdown voice is off\./],
 ];
 for (const [name, opts, reply, says] of fails) await run(name, opts, async (p) => {
   if (reply === null) { await p.press("open"); await p.press("go"); await p.wait(1000); } else { await p.start(); await p.say({ reply }); }

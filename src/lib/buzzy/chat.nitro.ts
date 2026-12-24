@@ -76,6 +76,8 @@ import { agentsRoute, agentForSession, ownsAgent, AGENT_BODY_MAX_BYTES, type Age
 import { attachTalks, facesFor, hiveLocked, listHive, talkersIn, talksIn, BEEZILLA, type TalkEvent } from "./agentTalk";
 import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
+import { hush, speakingNow } from "./liveVoice";
+import { lockdownVoiceSays, saidLockdown, voiceAccountFor } from "./voiceAccount";
 import { summarizeSessionNow } from "./sessions";
 import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
 import { publicCategories } from "./sessionCategories";
@@ -89,6 +91,7 @@ import { validateGraph, saveGraph, listGraphs, loadGraph, saveOrchestrationGraph
 import { parseGraphDetailPath } from "./orchestration";
 import { gatedMusic, generateMusic, storeAudio, musicConfigured } from "./music";
 import { conversationPictures } from "./chatPictures";
+import { conversationIsHere, finishDeletion, startAgainIfGone } from "./deleteConversation";
 import { recordPolledVideoState } from "./videoPoll";
 import { storeImage } from "./art";
 import { fetchBoardPicture } from "./boardPicture";
@@ -903,6 +906,14 @@ export default defineEventHandler(async (event) => {
     const headers = headersFromEvent(event);
     const hashed = anonIpHash(clientIp(headers), pepper);
     const sql = await getSql();
+    // Signed in or not makes no other difference here, but Lockdown holds: with an own key saved
+    // the clip goes to their own provider or nowhere (voiceAccount.ts).
+    const speaker = await getSessionUserFromHeaders(headers);
+    const hears = speaker ? await voiceAccountFor(sql, speaker.id, saidLockdown(queryValue(fullPath, "privacy"))) : null;
+    if (hears?.kind === "off") {
+      setResponseStatus(event, 403);
+      return { ok: false, error: hears.says, code: hears.code };
+    }
     // One durable hit row, then count including it. Two services share the
     // table, so the route cap is a route cap, not a per-process cap.
     const hit = (await sql`
@@ -933,7 +944,7 @@ export default defineEventHandler(async (event) => {
     try {
       // Empty vocabulary and no voice-metrics insert: nothing to attribute an
       // anonymous clip to, and no text of it is logged anywhere.
-      const result = await transcribeAudio(audio, "wav", []);
+      const result = await transcribeAudio(audio, "wav", [], hears?.kind === "own" ? hears.account : undefined);
       return { ok: true, text: result.text };
     } catch {
       setResponseStatus(event, 502);
@@ -1221,12 +1232,18 @@ export default defineEventHandler(async (event) => {
     }
     // The product's own coinages, which no owner can be expected to have typed.
     addVocab(["Honey Drops"]);
+    // Whose account may hear this, asked right before it goes (voiceAccount.ts).
+    const hears = await voiceAccountFor(await getSql(), user.id, saidLockdown(queryValue(fullPath, "privacy")));
+    if (hears.kind === "off") {
+      setResponseStatus(event, 403);
+      return { ok: false, error: hears.says, code: hears.code };
+    }
     // partial=1: a live guess at the words while the person is still talking (the
     // recorder lane shows it in the field, talk.html liveWords). Only a turn's final
     // clip is a time-to-transcript number, so guesses are not recorded.
     const partial = queryValue(fullPath, "partial") === "1";
     try {
-      const r = await transcribeAudio(audio, format, vocab);
+      const r = await transcribeAudio(audio, format, vocab, hears.kind === "own" ? hears.account : undefined);
       // Time to transcript is a product number, not a log line. Recorded with
       // lane "asr" so ops can tell the browser recognizer apart from this path.
       if (!partial) {
@@ -2215,6 +2232,18 @@ export default defineEventHandler(async (event) => {
     return { ok: false, error: "Use GET, POST or DELETE.", code: "method_not_allowed" };
   }
 
+  // ── POST /api/buzzy/chat/hush — they talked over this reply (liveVoice.ts) ──
+  if (method === "POST" && path === "/api/buzzy/chat/hush") {
+    const user = await getSessionUserFromHeaders(headersFromEvent(event));
+    if (!user) {
+      setResponseStatus(event, 401);
+      return { ok: false, error: "Sign in required", code: "signed_out" };
+    }
+    const body = (await event.req.json().catch(() => null)) as { attemptId?: unknown } | null;
+    const attempt = typeof body?.attemptId === "string" ? body.attemptId.trim().slice(0, 80) : "";
+    return { ok: true, stopped: !!attempt && hush(user.id, attempt) };
+  }
+
   // ── POST /api/buzzy/chat — session-gated ─────────────────────────────
   if (method === "POST" && path === "/api/buzzy/chat") {
     const user = await getSessionUserFromHeaders(headersFromEvent(event));
@@ -2312,6 +2341,8 @@ export default defineEventHandler(async (event) => {
     const voice = body.voice === true;
     const voiceName = typeof body.voiceName === "string" ? body.voiceName.trim().slice(0, 24) : undefined;
     const surface: "text" | "voice" = voice ? "voice" : "text";
+    const liveBody = voice && typeof body.live === "object" && body.live !== null ? (body.live as { heard?: unknown }) : null;
+    const live = liveBody ? { heard: typeof liveBody.heard === "string" ? liveBody.heard.slice(0, 4000) : undefined } : null;
 
     const sql = await getSql();
 
@@ -2456,6 +2487,11 @@ export default defineEventHandler(async (event) => {
       } catch { /* memory is additive — never block the chat */ }
     }
 
+    // Deleted in another tab or on another computer while this page was still on it: it goes on in a
+    // new, empty conversation. Known to be there now, it is looked for again when the turn ends.
+    if (sessionId) await startAgainIfGone(sql, userId, sessionId);
+    let answeringIn: string | null = sessionId && (await conversationIsHere(sql, userId, sessionId)) ? sessionId : null;
+
     // The brain (brain.ts): which folder this turn is about, and who is speaking, so an agent's
     // panel can show the folders it often works in and a folder its recent conversations.
     // One small write; it never throws, and a message about nothing in particular writes nothing.
@@ -2481,7 +2517,7 @@ export default defineEventHandler(async (event) => {
       /** The "How it works" box: each step the turn takes and each model call (boardTrace.ts). */
       onTrace?: TraceSink;
     }) =>
-      withLlmOverride(ownKey, () => withSameModelOnly(privacy === "lockdown", () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
+      withLlmOverride(ownKey, () => withSameModelOnly(privacy === "lockdown" || (() => lockdownNow(sql, userId)), () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
         const done = await chatLoop({
         userId,
         jobId,
@@ -2501,6 +2537,7 @@ export default defineEventHandler(async (event) => {
         agent,
         surface,
         speech: opts?.speech,
+        live,
         voiceName,
         onText: opts?.onText,
         // Drop this and the SSE sink above is dead code: the loop fires, nothing
@@ -2546,7 +2583,16 @@ export default defineEventHandler(async (event) => {
         // In the BeeZilla app on a computer, the folder of files follows (localFolder.ts): this chat
         // and anything it made are written there a little later, off the turn's path.
         mirrorSoon(sql, userId);
+        // Sent without a conversation: the turn made its own (server.ts).
+        if (!sessionId) answeringIn = (result as { sessionId?: string }).sessionId ?? null;
         return result;
+      }).finally(async () => {
+        // The person deleted this conversation while it was answering: what the turn wrote since
+        // goes with it. After the last write of the turn, however the turn ended.
+        if (answeringIn) {
+          await finishDeletion(sql, userId, answeringIn).catch((err) =>
+            console.warn("[buzzy/conversations] clearing after a turn failed:", err instanceof Error ? err.message : err));
+        }
       });
 
     // ── Voice lane: text + audio streamed as Server-Sent Events ────────
@@ -2556,6 +2602,7 @@ export default defineEventHandler(async (event) => {
     if (voice) {
       const encoder = new TextEncoder();
       const readout = new AbortController();
+      const spoken = speakingNow(userId, attemptId, readout);
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           let closed = false;
@@ -2624,6 +2671,7 @@ export default defineEventHandler(async (event) => {
             console.error("[buzzy/voice] turn failed:", err instanceof Error ? err.message : err);
             send("error", { error: "The voice turn failed. Try again — the text chat still works." });
           } finally {
+            spoken();
             clearInterval(beat);
             signal.removeEventListener("abort", disconnected);
             closed = true;
@@ -3679,7 +3727,8 @@ export default defineEventHandler(async (event) => {
       return out.body;
     }
     const out = await getPrivacyModeReply(sql, user.id);
-    return out.body;
+    // Said before the mode is Lockdown too, so the page knows it the moment Lockdown is chosen.
+    return { ...out.body, lockdownVoice: await lockdownVoiceSays(sql, user.id) };
   }
 
   // ── /api/buzzy/model-prefs — the seven model controls, per account ────
