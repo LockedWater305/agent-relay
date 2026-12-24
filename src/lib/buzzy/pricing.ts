@@ -10,6 +10,8 @@
  * must not pay a network round trip per node.
  */
 
+import { noLocalAi } from "./localAi";
+
 const BASE_URL = process.env.BZ_CHAT_BASE_URL || "https://inference-api.nousresearch.com/v1";
 const API_KEY = process.env.BZ_CHAT_KEY;
 
@@ -36,6 +38,7 @@ interface RawModel {
 async function load(force = false): Promise<Map<string, ModelPrice>> {
   if (!force && _prices && Date.now() - _fetchedAt < TTL_MS) return _prices;
   const map = new Map<string, ModelPrice>();
+  if (noLocalAi()) return map; // the app with no AI connected has nobody to ask
   try {
     const res = await fetch(`${BASE_URL.replace(/\/+$/, "")}/models`, {
       headers: API_KEY ? { Authorization: `Bearer ${API_KEY}` } : {},

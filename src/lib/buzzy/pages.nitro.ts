@@ -207,8 +207,8 @@ async function wantsAnalytics(event: H3Event): Promise<boolean> {
 
 /**
  * The BeeZilla app on a computer (BZ_RUNTIME=local) brings the person's cloud account down by
- * itself (cloudSync.ts). The app opens a page first, so the first page it is served starts it,
- * once per process; the website never does.
+ * itself (cloudSync.ts) and runs the jobs they scheduled. The app opens a page first, so the first
+ * page it is served starts both, once per process; the website never does.
  */
 let cloudPullerAsked = false;
 function startCloudPuller(): void {
@@ -218,6 +218,10 @@ function startCloudPuller(): void {
   void import("./cloudSyncLocal").then((m) => m.ensureCloudPuller()).catch((e) => {
     cloudPullerAsked = false;
     console.warn("[cloud-sync] could not start:", e instanceof Error ? e.message : e);
+  });
+  // The website's clock runs its scheduled jobs; the app looks for its own (localSchedule.ts).
+  void import("./localSchedule").then((m) => m.ensureLocalSchedule()).catch((e) => {
+    console.warn("[schedule] could not start:", e instanceof Error ? e.message : e);
   });
 }
 

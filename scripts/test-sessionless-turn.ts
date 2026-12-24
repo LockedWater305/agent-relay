@@ -125,10 +125,11 @@ check(
 // id and do; nothing in the merged loop drops one. The count is 10 because the turn
 // grew three honest exits, not because the pin was loosened. BZ044 adds one more
 // honest exit, the "which picture?" answer for a 3D model: 11. Live voice makes it 12: a
-// reply the person talked over ends the turn there, and carries the id too.
+// reply the person talked over ends the turn there, and carries the id too. The desktop app with no
+// AI connected says so and stops: 13.
 check(
-  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 12,
-  "all 12 early returns after the mint carry the sessionId",
+  (body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length === 13,
+  "all 13 early returns after the mint carry the sessionId",
   String((body.match(/sessionId: mintedSessionId \?\? undefined/g) || []).length),
 );
 check(

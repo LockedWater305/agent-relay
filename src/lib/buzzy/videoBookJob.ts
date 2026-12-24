@@ -38,6 +38,7 @@ import { chatCompletion, transportKind } from "./llm";
 import { generateImage, artConfigured, imageModel } from "./art";
 import { pictureDataUrl } from "./pictureChange";
 import { voiceCompletion, voiceAvailable } from "./voice";
+import { noLocalAi } from "./localAi";
 import { lockdownNow, lockdownState } from "./lockdown";
 import { gatedMusic, musicAvailable } from "./music";
 import { checkQuota, recordUsage, getEntitlement, PLANS } from "./entitlements";
@@ -730,6 +731,9 @@ function applyHold(row: BookRow, hold: Hold, now = Date.now()): void {
 
 /** Why nothing new may start under this account's privacy mode, or null. Lockdown holds until it is off. */
 async function modeHold(sql: Sql, userId: string): Promise<Hold | null> {
+  // The app with no AI connected, or a sign-in that ran out: the book waits, it has not failed.
+  const noAi = noLocalAi();
+  if (noAi) return new Hold("provider", PROVIDER_RETRY_MS, noAi.says);
   const mode = await lockdownState(sql, userId);
   return mode === "off" ? null : new Hold("lockdown", mode === "unread" ? MODE_RETRY_MS : 0);
 }
