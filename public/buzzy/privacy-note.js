@@ -131,14 +131,15 @@
     return { d: "M" + [a.x, a.y].map(Math.round) + " C" + [p.x, p.y, q.x, q.y, b.x, b.y].map(Math.round), pts: pts, end: b };
   }
   /** Where the word stands on what is seen of the line, covering nothing; null when there is no such place. */
-  function tagSpot(pts, sizes, area, blocks) {
+  function tagSpot(pts, sizes, area, blocks, chat) {
     var seen = pts.filter(function (p) { return p.x >= area.l && p.x <= area.r && p.y >= area.t && p.y <= area.b; });
     var found = null;
-    function good(x, y, s, edge, up) {
-      if (s.w + edge * 2 > area.r - area.l || s.h + 16 > area.b - area.t) return false;
+    function good(x, y, s, edge, up, ends) {
+      ends = ends === undefined ? 8 : ends;
+      if (s.w + edge * 2 > area.r - area.l || s.h + ends * 2 > area.b - area.t) return false;
       var r = {
         x: Math.round(Math.max(area.l + edge, Math.min(x, area.r - edge - s.w))),
-        y: Math.round(Math.max(area.t + 8, Math.min(y, area.b - 8 - s.h))), w: s.w, h: s.h, up: up,
+        y: Math.round(Math.max(area.t + ends, Math.min(y, area.b - ends - s.h))), w: s.w, h: s.h, up: up,
       };
       if (blocks.some(function (b) { return meets(r, b, 1); })) return false;
       found = r;
@@ -149,6 +150,10 @@
     var last = seen[seen.length - 1];
     for (var far = 8; last && far <= 200; far += 8) {
       if (good(area.l + 3, last.y + far, sizes.up, 3, true) || good(area.l + 3, last.y - far - sizes.up.h, sizes.up, 3, true)) return found;
+    }
+    // A short phone has no such length left beside the line: just under the chat it comes from.
+    for (var along = 3; last && chat && along <= 160; along += 8) {
+      if (good(area.l + along, chat.y + chat.h + 1, sizes.flat, 3, false, 0)) return found;
     }
     return null;
   }
@@ -218,10 +223,10 @@
     board.beside.canvas.appendChild(tag);
     ui = { board: board, svg: svg, path: path, dot: dot, word: word, note: note, tag: tag, at: null, says: "", sizes: {} };
   }
-  /** The board's own controls that stand over it, in the board's pixels. */
+  /** The board's own controls that stand over it, and the yellow line's plug, in the board's pixels. */
   function controls(board) {
     var c = board.beside.canvas, r = c.getBoundingClientRect(), out = [];
-    var list = Array.prototype.slice.call(board.beside.tools.children).concat(Array.prototype.slice.call(c.children), [document.getElementById("bzDock")]);
+    var list = Array.prototype.slice.call(board.beside.tools.children).concat(Array.prototype.slice.call(c.children), [document.getElementById("bzDock"), document.querySelector(".wb-plug")]);
     list.forEach(function (n) {
       if (!n || n === c || n === board.beside.world || n === ui.tag || n.hidden || !n.getClientRects().length) return;
       var b = n.getBoundingClientRect();
@@ -249,7 +254,7 @@
     if (!w) { takeDown(); return false; }
     if (!ui || ui.board !== board) build(board);
     // Never taller than what can be seen at once: on a short screen it scrolls inside, at its full size.
-    ui.note.style.maxHeight = Math.max(180, Math.floor(w.tall)) + "px";
+    ui.note.style.maxHeight = Math.max(100, Math.floor(w.tall)) + "px";
     var size = { w: ui.note.offsetWidth, h: ui.note.offsetHeight };
     if (!ui.at || !free(ui.at, size, w.box, w.cards)) ui.at = spot(w.box, size, w.cards);
     ui.note.style.left = ui.at.x + "px";
@@ -276,7 +281,7 @@
     tag.setAttribute("aria-label", ui.noteSeen ? "Back to chat" : "Privacy: go to a note about how BeeZilla is set up");
     var pts = l.pts.map(screen);
     if (ui.noteSeen) pts.reverse();
-    var at = tagSpot(pts, sizes, w.seen, w.cards.map(screen).concat(ui.noteSeen ? [screen(rect)] : [], controls(board)));
+    var at = tagSpot(pts, sizes, w.seen, w.cards.map(screen).concat(ui.noteSeen ? [screen(rect)] : [], controls(board)), ui.noteSeen ? null : screen(w.chat));
     tag.hidden = !at;
     if (at) {
       tag.classList.toggle("bzpn-up", at.up);

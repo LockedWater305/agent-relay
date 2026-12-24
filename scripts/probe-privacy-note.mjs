@@ -4,6 +4,7 @@
 //   - nothing before a finished answer; after it, one question to the account, and the note is there:
 //     outside the bounding box, joined to the Chat card by a red line with the word "Privacy";
 //   - it moves neither the view, the Chat card nor the focus, and the word covers nothing;
+//     (on the shortest phone the word may need a little scrolling, and never covers anything);
 //   - the word leads to it, whole on screen, and back; Esc puts it away; it comes up once;
 //   - it is in nothing the board saves or tells BeeZilla; Settings has the same words again;
 //   - a key typed into the chat is held, with its three answers in reach.
@@ -120,14 +121,22 @@ try {
     await page.waitForSelector(".bzpn", { state: "attached" });
     await settle(page);
     await shot(page, `${w}-privacy`);
-    const m = await look(page);
+    let m = await look(page);
+    const came = m;
+    // The shortest phone can have no free place for the word until the page is scrolled a little: then it
+    // stays away rather than cover something, and comes with the board.
+    if (!m.tag && w === 320) {
+      await page.evaluate(() => window.scrollBy(0, 160));
+      await settle(page);
+      m = await look(page);
+    }
     console.log(`      [${w}x${h}] ${JSON.stringify(m)}`);
     check(`${on} the note is there, square, titled, outside the bounding box`, m.title === "Privacy considerations" && m.radius === "0px" && off(m.note, m.canvas), m.note);
     check(`${on} one question, with nothing of the answer in it`, page.bzAsked.join() === "POST", page.bzAsked);
     check(`${on} its line is red, ends at the chat's side and carries the word`, m.line && m.line.colour === m.red && m.line.word === "Privacy" && Math.abs(m.line.x - m.chat.l) <= 3 && m.line.y > m.chat.t && m.line.y < m.chat.b, m.line);
     check(`${on} the word is on screen, on top, and covers nothing`, m.tag && m.tag.says === "Privacy" && m.onTop && m.tagHits.length === 0 && m.tag.l >= m.canvas.l && m.tag.r <= m.vw && m.tag.b <= m.vh, [m.tag, m.tagHits]);
     check(`${on} the note covers nothing, and is out of the Tab order while out of sight`, m.noteHits.length === 0 && m.inert === true, m.noteHits);
-    check(`${on} neither the view, the chat nor the focus moved`, m.view === before.view && m.chatAt === before.chatAt && m.focus === before.focus, [before, m]);
+    check(`${on} neither the view, the chat nor the focus moved`, came.view === before.view && came.chatAt === before.chatAt && came.focus === before.focus, [before, came]);
     check(`${on} it is in nothing the board saved or tells BeeZilla`, m.boards > 0 && !m.saved && !m.told, m);
     if (!m.tag) { await page.close(); continue; }
 

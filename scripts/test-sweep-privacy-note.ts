@@ -75,7 +75,7 @@ async function open(answers: { kind?: string | null; kinds?: string[]; down?: bo
     URL, Promise, Array, Math, String, Object,
     document: {
       head, get activeElement() { return page.active; }, createElement: el, createElementNS: (_n: string, t: string) => el(t),
-      getElementById: (id: string) => ({ bzNotesBtn: btn, bzNotes: list } as any)[id] ?? null, querySelectorAll: () => page.open ?? [],
+      getElementById: (id: string) => ({ bzNotesBtn: btn, bzNotes: list } as any)[id] ?? null, querySelectorAll: () => page.open ?? [], querySelector: () => null,
     },
     addEventListener: (t: string, f: any) => { (listeners[t] ??= []).push(f); },
     BeeZillaWhiteboard: { current: () => (page.folded ? null : b) },

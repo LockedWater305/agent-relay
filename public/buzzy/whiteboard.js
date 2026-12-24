@@ -11733,10 +11733,15 @@
       beside: {
         world: world, canvas: canvas, tools: body,
         redraw: checkLost,
+        /** Room that nothing stands over: clear of the tools, the zoom bar and the settings gear. */
+        room: function () {
+          var r = chatRoom(), l = r.l - (HOW_SIDE === "right" ? 0 : LINE_ROOM) - 5, b = r.zoomBar ? Math.min(r.b, r.zoomBar.t - r.pad) : r.b;
+          return { x: l, y: r.t, w: Math.max(120, r.r + 5 - l), h: Math.max(100, b - r.t) };
+        },
         where: function () {
-          var c = cardById(CHAT_ID), box = c && boundingBox(), room = box && chatRoom(), seen = box && seenCanvas(), s = box && sizeOfCard(c), a = box && openArea();
+          var c = cardById(CHAT_ID), box = c && boundingBox(), room = box && chatRoom(), seen = box && seenCanvas(), s = box && sizeOfCard(c), a = box && this.room();
           return box ? {
-            box: box, view: { x: view.x, y: view.y, z: view.z }, chat: { x: c.x, y: c.y, w: s.w, h: s.h }, cards: cardBoxes(), tall: a.h - 8,
+            box: box, view: { x: view.x, y: view.y, z: view.z }, chat: { x: c.x, y: c.y, w: s.w, h: s.h }, cards: cardBoxes(), tall: a.h,
             seen: { l: room.l - room.pad - (HOW_SIDE === "right" ? 0 : LINE_ROOM), t: Math.max(seen.top, room.t - room.pad), r: canvas.clientWidth, b: seen.bottom },
           } : null;
         },
@@ -11746,8 +11751,8 @@
           setTimeout(function () { world.classList.remove("wb-glide"); }, 420);
           if (!b) { goToBoundingBox(); return; }
           stopGlide();
-          var a = openArea();
-          view.z = clamp(Math.min((a.w - 8) / b.w, (a.h - 8) / b.h), ZMIN, 1);
+          var a = this.room();
+          view.z = clamp(Math.min(a.w / b.w, a.h / b.h), ZMIN, 1);
           view.x = a.x + (a.w - b.w * view.z) / 2 - b.x * view.z;
           view.y = a.y + (a.h - b.h * view.z) / 2 - b.y * view.z;
           applyView();
