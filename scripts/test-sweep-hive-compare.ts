@@ -145,7 +145,7 @@ function checkWhy(offers: readonly Candidate[], w: Wanted, got: Ranked): void {
   }
   const all = got.ids.map((id) => offers.find((o) => o.id === id)!);
   const p = offers.find((o) => o.id === got.pick)!;
-  let f: Facts = { p, all, rest: all.filter((o) => o !== p) };
+  const f: Facts = { p, all, rest: all.filter((o) => o !== p) };
   let line = got.why.slice(0, -1);
   if (got.left.length) {
     // Some offers don't fit, so a claim about "the four" has to say which four.
