@@ -6,6 +6,8 @@
  * did not choose. So in Lockdown with an own key saved, voice goes to their own provider when it
  * can hear and speak the way ours does, and is off otherwise. Without an own key BeeZilla's
  * account is the one that answers, so it hears and speaks too; outside Lockdown nothing changes.
+ * A BeeZilla with no account of its own (the app on a computer, before one is connected) has only the
+ * person's, so there it is the same in every mode.
  *
  * Asked before every request and remembered nowhere: Lockdown switched on in the middle of a Live
  * conversation counts from the next request on.
@@ -14,11 +16,14 @@ import type { Sql } from "@/lib/db";
 import { LOCKDOWN_CODE, lockdownNow } from "./lockdown";
 import { OWN_KEY_UNUSABLE_CODE, OWN_KEY_UNUSABLE_SAYS } from "./theirAi";
 import { ownKeyFor } from "./userKeys";
-import { voiceAvailable, voiceCompletion, type SpeechAccount } from "./voice";
+import { voiceAvailable, voiceCompletion, voiceGone, type SpeechAccount } from "./voice";
+import { VOICE_GONE_CODE, VOICE_GONE_SAYS, VoiceGoneError } from "./voiceModel";
 
 export const LOCKDOWN_VOICE_CODE = "lockdown_voice";
 export const LOCKDOWN_VOICE_SAYS =
   "Voice needs BeeZilla's own speech AI, so with your own AI key in Lockdown it is off. Typing works.";
+
+const KEY_WITHOUT_VOICE_SAYS = "The AI key you saved can't hear or speak, so voice is off. An OpenRouter key can. Typing works.";
 
 /**
  * Providers of an own key that take sound and give it back in the same request shapes as
@@ -55,7 +60,10 @@ export async function voiceInLockdown(sql: Sql, userId: string): Promise<VoiceAc
 
 /** Who hears and speaks for this person now. `locked`: the page said Lockdown, which only ever adds. */
 export async function voiceAccountFor(sql: Sql, userId: string, locked = false): Promise<VoiceAccount> {
-  return locked || (await lockdownNow(sql, userId)) ? voiceInLockdown(sql, userId) : { kind: "beezilla" };
+  if (locked || (await lockdownNow(sql, userId))) return voiceInLockdown(sql, userId);
+  if (voiceAvailable()) return { kind: "beezilla" };
+  const own = await voiceInLockdown(sql, userId);
+  return own.kind === "off" && own.code === LOCKDOWN_VOICE_CODE ? { ...own, says: KEY_WITHOUT_VOICE_SAYS } : own;
 }
 
 /** What the page shows instead of opening the microphone while Lockdown is on, or null. */
@@ -68,7 +76,7 @@ export async function lockdownVoiceSays(sql: Sql, userId: string): Promise<strin
 export const saidLockdown = (privacy: unknown): boolean => privacy === LOCKDOWN_CODE;
 
 export interface TurnVoice {
-  /** May this turn's answer be read aloud right now? When not because of Lockdown, `off` says so. */
+  /** May this turn's answer be read aloud right now? When Lockdown or a missing voice model is why not, `off` says so. */
   ready(): Promise<boolean>;
   /** voiceCompletion on the account it may use, asked again before each request. */
   say: typeof voiceCompletion;
@@ -84,19 +92,32 @@ export function turnVoice(sql: Sql, userId: string, locked: boolean): TurnVoice 
     if (v.kind === "off") turn.off = { code: v.code, error: v.says };
     return v;
   };
+  /** The provider no longer has a voice for this account. */
+  const gone = (account?: SpeechAccount): boolean => {
+    if (!voiceGone(account)) return false;
+    turn.off = { code: VOICE_GONE_CODE, error: VOICE_GONE_SAYS };
+    return true;
+  };
   const turn: TurnVoice = {
     off: null,
     async ready() {
       const v = await now();
-      return v.kind === "own" || (v.kind === "beezilla" && voiceAvailable());
+      if (v.kind === "off" || (v.kind === "beezilla" && !voiceAvailable())) return false;
+      return !gone(v.kind === "own" ? v.account : undefined);
     },
     async say(messages, opts, handlers) {
       const v = await now();
       if (v.kind === "off") throw new Error(v.says);
-      return voiceCompletion(messages, v.kind === "own" ? { ...opts, account: v.account } : opts, handlers);
+      const account = v.kind === "own" ? v.account : undefined;
+      try {
+        return await voiceCompletion(messages, account ? { ...opts, account } : opts, handlers);
+      } catch (err) {
+        if (err instanceof VoiceGoneError) gone(account);
+        throw err;
+      }
     },
     async mayAnswer() {
-      return !locked && !(await lockdownNow(sql, userId));
+      return !locked && !(await lockdownNow(sql, userId)) && !gone();
     },
   };
   return turn;

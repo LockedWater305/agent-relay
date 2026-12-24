@@ -180,7 +180,8 @@ async function startsWithSetup(event: H3Event, page: string, query: URLSearchPar
       const { getSql } = await import("@/lib/db");
       return setup.firstVisitFacts(await getSql(), user.id);
     })();
-    return setup.goesToSetup(await answerWithin(facts, SESSION_CHECK_MS));
+    // The app's very first open is also when its database is made, which takes longer than a visit may.
+    return setup.goesToSetup(await answerWithin(facts, isLocalApp() ? 20_000 : SESSION_CHECK_MS));
   } catch {
     return false;
   }

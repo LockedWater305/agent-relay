@@ -28,9 +28,18 @@ Live runs stays there too.
 - **You carry on before it answers:** that answer is dropped. Work already started (a document,
   a picture) goes on, and your words are the next message.
 - **It hears itself** (no echo cancelling): three or more words that match what it is saying are
-  not an interruption, and the bar goes up for the rest of the session.
-- Two quiet minutes: it says it is still listening. Five: it ends. Quiet costs nothing; only
-  speech is transcribed.
+  not an interruption, and the bar goes up for the rest of the session. So is a word or two of it that
+  dies away as soon as it is turned down.
+- **A noise that never stops** (a fan, a road): after five seconds without a pause it is transcribed
+  once. No words in it, and it is learned; each time that happens again the next look waits twice as long.
+- **You press Mute right after a sentence:** the sentence still goes.
+- **One tab listens at a time.** Starting either voice in a tab ends it in the others, or two BeeZillas
+  would answer each other.
+- **A phone is locked, a call comes in:** the sound and the microphone stop with it and go on when the
+  screen is back. A microphone that stays silent for eight seconds with the page on screen, or that was
+  away for five minutes, ends Live and says so.
+- Two minutes without words: it says it is still listening. Five: it ends. Quiet costs nothing; only
+  sound is transcribed.
 
 ## Is it full duplex?
 
@@ -75,12 +84,42 @@ hearing and reading aloud run on that key's account when the provider takes the 
 and the server refuses a clip with `lockdown_voice` before it goes anywhere. The account is asked for
 its mode before every request, so Lockdown switched on during a conversation counts from the next one.
 
+A BeeZilla without an AI account of its own (the app on a computer before one is connected) follows the
+same rule in every mode: voice runs on the key the person saved, or is off and says so.
+
 ## Dates to know
 
-`openai/gpt-audio-mini`, the voice of both modes (`BZ_VOICE_MODEL`), **stops on 2027-01-20**.
-OpenAI names `gpt-audio-1.5` as the replacement
-([deprecations](https://developers.openai.com/api/docs/deprecations.md)). The voices, prices and
-the stream need checking on it first.
+`openai/gpt-audio-mini`, the voice of both modes, **stops on 2027-01-20**, and so does
+`openai/gpt-audio`. OpenAI names `gpt-audio-1.5` as the replacement
+([deprecations](https://developers.openai.com/api/docs/deprecations.md)) and OpenRouter shows "Retiring
+January 20, 2027. Requests stop after this date"
+([model page](https://openrouter.ai/openai/gpt-audio-mini)). Read 2026-12-24.
+
+`src/lib/buzzy/voiceModel.ts` names the voice model, and nothing else does; `BZ_VOICE_MODEL` picks
+another. What happens on the day, without anyone doing anything:
+
+- The provider refuses the old model. The one its maker names is asked in the same turn, on the same
+  account (the person's own in Lockdown), and is asked first from then on, until a restart.
+- That one isn't there either: the AI that answers typed turns answers, in writing, and the page says
+  why. Hearing goes on (it is another model), so both modes can still be talked to. Every ten minutes
+  the voice is tried again.
+- A busy or broken voice is not a missing one: that answer is written, and read aloud if the voice
+  works by then.
+
+**Why the default is still the old one:** the replacement takes the same request by OpenAI's documents
+(chat completions, streamed, with `alloy`), but on 2026-12-24 neither OpenRouter's audio
+list nor what could be read of the Nous one showed it, and its sound costs about three times as much at
+OpenAI's list price ($64 against $20 a million tokens). So first look for it at the address in
+`BZ_CHAT_BASE_URL`: `curl -s "$BZ_CHAT_BASE_URL/models" | grep -o '"openai/gpt-audio[^"]*"'`. If it is
+there, set `BZ_VOICE_MODEL=openai/gpt-audio-1.5` and restart; `npx tsx scripts/voice-lane-smoke.cjs` says one
+sentence with it (a real, paid call). If it is not, the voice needs another provider or another model
+before the day.
+
+`scripts/test-sweep-voice-model-day.ts --today=$(date +%F)` fails from 2027-01-06 on while the default is
+a model about to stop.
+
+`google/gemini-3.1-flash-lite`, which hears (`BZ_ASR_MODEL`) and does small jobs elsewhere, is listed to
+stop on 2027-05-07.
 
 ## Where it lives
 
@@ -91,9 +130,11 @@ the stream need checking on it first.
 | The page's side: sound, sending, buttons | `talk.html`, "Live voice: both can talk at once" |
 | How to speak, and stopping a reply mid-sentence | `src/lib/buzzy/liveVoice.ts`, `POST /api/buzzy/chat/hush` |
 | Whose account hears and speaks | `src/lib/buzzy/voiceAccount.ts` |
+| Which model speaks, and what when it is gone | `src/lib/buzzy/voiceModel.ts` |
 
 Tests: `node scripts/test-live-voice.mjs` (the rules, on made-up sound) and `node
-scripts/probe-live-voice.mjs` (both modes against the built server; the page half needs Chrome).
+scripts/probe-live-voice.mjs` (both modes against the built server, and what goes wrong in a real
+conversation; the page half needs Chrome).
 They use stand-ins, so they do not show how well a real room's echo is cancelled or how long a
 real reply takes. Before it goes live: one conversation on laptop speakers, one on a phone, and
 one with a Bluetooth headset.
