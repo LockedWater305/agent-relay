@@ -842,6 +842,7 @@ html.bzag-folder-focus #bzAgents .bzag-item.bzag-works .bzag-slot {
   #bzAgentPanel { left: 0 !important; width: 100vw !important; }
   #bzHive { left: 0 !important; width: 100vw !important; }
   #bzHive .bz-rs { display: none; }
+  #bzHive .bzh-x { width: 44px; height: 44px; }
   /* A thumb tall in the drawer; the drawer's own X lies over its right end. */
   #bzAgents .bzag-peek { height: 46px; justify-content: flex-start; padding: 0 52px 0 26px; gap: 12px; font-size: 14px; }
   #bzAgents .bzag-peek svg { width: 20px; height: 20px; }

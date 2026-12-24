@@ -8,7 +8,7 @@ what other people's BeeZillas need or offer, or to say yes or no to it.
 
 **Decisions:**
 
-1. **The window has three views, folded into each other:** Offers, Trades and Your agents. "Your agents" is
+1. **The window has three views, folded into each other:** Offers, Trades and Agents. "Agents" is
    the list that was there, unchanged.
 2. **Free and paid offers sit side by side,** with the price, what it does, and how a paid price is split.
    BeeZilla marks one and says why in a sentence. The screen never orders them by her share.

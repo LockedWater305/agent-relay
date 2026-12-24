@@ -34,7 +34,8 @@
  * your benefit": the person's own work stays private; BeeZilla compares it, on this server,
  * with the boards people share openly and shows the ones that could help, with the words they
  * share ("You both work on…") and Build on it. Nothing of the person's is sent anywhere or
- * shown to anyone to do this.
+ * shown to anyone to do this. Conversations with something private in them, or that may have, are
+ * sorted out before any of it is compared (privacySort.ts), and nothing keeps which ones those were.
  *
  * LOCKDOWN: nothing here works in Lockdown except reading and answering changes already sent
  * to you; the Inspiration wall (where this lives) is hidden.
@@ -57,7 +58,9 @@
  */
 import { randomBytes } from "node:crypto";
 import type { Sql } from "@/lib/db";
+import { leaveOut, SORT_MAX_CHARS } from "./privacySort";
 import { cleanWhiteboard, getWhiteboard, VERSIONS_KEPT, VERSIONS_MAX_DAYS, type CleanBoard, type WhiteboardCard, type WhiteboardState } from "./whiteboards";
+import { CONSUMER_ORIGIN } from "@/lib/product-hosts";
 
 export type PrivacyMode = "advocate" | "lockdown" | "open";
 export const MODES: readonly PrivacyMode[] = ["advocate", "lockdown", "open"];
@@ -75,12 +78,17 @@ export const MAX_ADDED = 100;
 export const MAX_IMPROVED = 100;
 export const MAX_NEW_LINES = 200;
 export const MAX_NOTE = 500;
-/** Files copied by one build, and their total size. The rest show by name. */
+/** Files copied by one build, and their total size. Oversized builds are refused in full. */
 export const MAX_BUILD_FILES = 40;
 export const MAX_BUILD_FILE_BYTES = 200 * 1024 * 1024;
 /** Opportunities shown at once, and what they are chosen from. */
 export const OPPORTUNITIES_MAX = 5;
 const OPPORTUNITY_POOL = 300;
+/** How much of the person's own Advocate looks at: conversations, boards, questions, and characters in all. */
+const MY_TALKS = 60;
+const MY_BOARDS = 40;
+const MY_QUESTIONS = 40;
+const MY_MAX_CHARS = 1_500_000;
 
 const BOARD_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const HANDLE_RE = /^oh_[a-f0-9]{20}$/;
@@ -113,11 +121,15 @@ export const MODE_WORDS: Record<PrivacyMode, string> = {
 export const CONFIRM_OPEN =
   "Everyone signed in to BeeZilla will be able to see your boards and the pictures, music and 3D models on them, " +
   "build on them, and send you changes. Nothing of yours changes unless you accept it. Leave Open any time and sharing stops at once.";
-export const OPEN_NOT_HERE = "Open shares boards on beezilla.net. The desktop app has no one to share with, so it stays private here.";
+/** The product's host, printed in the copy. Review (room 14771): a hardcoded
+ *  app.beezilla.net would keep saying the new host after a rollback, so the words
+ *  follow the same knob the links do. */
+export const CONSUMER_HOST_LABEL = new URL(CONSUMER_ORIGIN).host;
+export const OPEN_NOT_HERE = `Open shares boards on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with, so it stays private here.`;
 const BUSY_COPY = "Your copy of this board is being made right now. It will be in your conversations in a moment.";
 const SAYS = {
   lockdown: "Lockdown is on, so this is off. The privacy button on the Talk bar switches it back.",
-  local: "Sharing boards works on beezilla.net. The desktop app has no one to share with.",
+  local: `Sharing boards works on ${CONSUMER_HOST_LABEL}. The desktop app has no one to share with.`,
   notShared: "That board isn't shared. Its owner may have left Open.",
   confirm: "Open shares your boards with everyone. Nothing is shared until you say yes.",
 };
@@ -269,9 +281,8 @@ export function shownName(name: unknown): string {
   return s.split(/\s+/)[0]!.slice(0, 24);
 }
 
-function titleFor(sessionTitle: unknown, cards: OpenCard[]): string {
-  const t = clip(sessionTitle, 120).trim();
-  if (t && !/^new session$/i.test(t)) return t;
+/** A shared name comes only from shared cards: conversation titles stay private. */
+function titleFor(cards: OpenCard[]): string {
   return cards.find((c) => c.title.trim())?.title.trim().slice(0, 80) || "Idea Board";
 }
 
@@ -299,6 +310,20 @@ async function copyFile(sql: Sql, fromUser: string, id: number, toUser: string):
     RETURNING id`;
   const had = made.length ? made : await sql<{ id: number | string }>`SELECT id FROM buzzy_assets WHERE user_id = ${toUser} AND sha256 = ${r.sha256} LIMIT 1`;
   return had[0] ? { id: Number(had[0].id), bytes: Number(r.bytes), type: typeOf(r.content_type) } : null;
+}
+
+/** Copies have different IDs per account, but keep their content-addressed identity. */
+async function sameStoredFile(sql: Sql, owner: string, current: number | undefined, builder: string, before: number | undefined): Promise<boolean> {
+  if (current === undefined || before === undefined) return current === before;
+  // Read only identities, not the media bytes. A missing baseline is a conflict too:
+  // without it we cannot establish that the owner's file is still the one copied.
+  const rows = await sql<{ id: number }>`
+    SELECT current_file.id FROM buzzy_assets current_file
+    JOIN buzzy_assets before_file ON before_file.sha256 = current_file.sha256
+    WHERE current_file.id = ${current} AND current_file.user_id = ${owner}
+      AND before_file.id = ${before} AND before_file.user_id = ${builder}
+    LIMIT 1`;
+  return rows.length > 0;
 }
 
 /**
@@ -362,17 +387,15 @@ interface SharedRow {
   updated_at: unknown;
   open_handle: string;
   name: string | null;
-  title: string | null;
 }
 const stateOf = (v: unknown) => (typeof v === "string" ? JSON.parse(v) : v) as WhiteboardState;
 
 /** Boards shared right now, newest first. Only people in Open who said yes. */
 async function sharedRows(sql: Sql, limit: number, exceptUser = ""): Promise<SharedRow[]> {
   return sql<SharedRow>`
-    SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name, s.title
+    SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name
     FROM buzzy_whiteboards w
     JOIN buzzy_privacy_mode p ON p.user_id = w.user_id AND p.mode = 'open' AND p.open_since IS NOT NULL AND p.open_handle IS NOT NULL
-    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
     LEFT JOIN "user" u ON u.id = w.user_id
     WHERE w.card_count > 0 AND w.user_id <> ${exceptUser}
     ORDER BY w.updated_at DESC
@@ -382,10 +405,9 @@ async function sharedRows(sql: Sql, limit: number, exceptUser = ""): Promise<Sha
 async function sharedOne(sql: Sql, handle: string, boardId: string): Promise<SharedRow | null> {
   if (!HANDLE_RE.test(handle) || !BOARD_ID.test(boardId)) return null;
   const rows = await sql<SharedRow>`
-    SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name, s.title
+    SELECT w.user_id, w.session_id, w.state, w.rev, w.updated_at, p.open_handle, u.name
     FROM buzzy_privacy_mode p
     JOIN buzzy_whiteboards w ON w.user_id = p.user_id AND w.session_id = ${boardId}
-    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
     LEFT JOIN "user" u ON u.id = w.user_id
     WHERE p.open_handle = ${handle} AND p.mode = 'open' AND p.open_since IS NOT NULL AND w.card_count > 0
     LIMIT 1`;
@@ -397,7 +419,7 @@ function summaryOf(r: SharedRow, viewerId: string) {
   return {
     handle: r.open_handle,
     board: r.session_id,
-    title: titleFor(r.title, open.cards),
+    title: titleFor(open.cards),
     owner: shownName(r.name),
     cards: open.cards.length,
     files: open.cards.filter((c) => c.file !== undefined).length,
@@ -445,7 +467,22 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
     return reply(429, { ok: false, error: `You have built on ${MAX_BUILDS} boards already.`, code: "too_many_builds" });
   }
   const open = openStateOf(stateOf(src.state));
-  const sourceTitle = titleFor(src.title, open.cards);
+  // Check the whole copy before claiming it or writing any files. Only available,
+  // shareable files count, once each even when several cards hold the same file.
+  // Read metadata here so an oversized board never loads all its media into memory.
+  const fileIds = [...new Set(open.cards.flatMap((c) => c.file === undefined ? [] : [c.file]))];
+  const rows = fileIds.length ? await sql<{ id: number | string; content_type: string | null; bytes: number | string }>`
+    SELECT id, content_type, bytes FROM buzzy_assets
+    WHERE user_id = ${src.user_id} AND id = ANY(${fileIds}::bigint[])` : [];
+  const shareable = rows.filter((r) => SHAREABLE_TYPE.test(typeOf(r.content_type)));
+  if (shareable.length > MAX_BUILD_FILES || shareable.reduce((n, r) => n + Number(r.bytes), 0) > MAX_BUILD_FILE_BYTES) {
+    return reply(413, {
+      ok: false, code: "build_file_limit",
+      error: `This board has more files than can be copied at once (up to ${MAX_BUILD_FILES} files and ${MAX_BUILD_FILE_BYTES / (1024 * 1024)} MiB). No copy was made.`,
+    });
+  }
+  const available = new Set(shareable.map((r) => Number(r.id)));
+  const sourceTitle = titleFor(open.cards);
   const id = "bb_" + hex(8);
   const sessionId = `sess_${hex(10)}`;
   // The one copy is claimed first: a second press at the same moment finds it and opens it.
@@ -464,15 +501,17 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
   }
   try {
   // The work comes too: each file on the board is copied into the builder's account.
-  let files = 0;
-  let bytes = 0;
+  const fileFor = new Map<number, number>();
   const cards: WhiteboardCard[] = [];
   for (const c of open.cards) {
     let file: number | undefined;
-    if (c.file !== undefined && files < MAX_BUILD_FILES && bytes < MAX_BUILD_FILE_BYTES) {
-      const copied = await copyFile(sql, src.user_id, c.file, userId);
-      if (copied) { file = copied.id; files++; bytes += copied.bytes; }
-      await sql`UPDATE buzzy_board_builds SET created_at = now() WHERE id = ${id}`;
+    if (c.file !== undefined && available.has(c.file)) {
+      if (!fileFor.has(c.file)) {
+        const copied = await copyFile(sql, src.user_id, c.file, userId);
+        if (copied) fileFor.set(c.file, copied.id);
+        await sql`UPDATE buzzy_board_builds SET created_at = now() WHERE id = ${id}`;
+      }
+      file = fileFor.get(c.file);
     }
     cards.push(boardCardOf(c, file));
   }
@@ -503,7 +542,7 @@ async function buildOn(sql: Sql, userId: string, handle: string, boardId: string
     await sql`DELETE FROM buzzy_sessions WHERE id = ${sessionId} AND user_id = ${userId}`;
     return reply(409, { ok: false, error: BUSY_COPY, code: "busy" });
   }
-  return reply(201, { ok: true, build: { id, board: sessionId, title, sourceTitle, owner: shownName(src.name), files } });
+  return reply(201, { ok: true, build: { id, board: sessionId, title, sourceTitle, owner: shownName(src.name), files: fileFor.size } });
   } catch (e) {
     await sql`DELETE FROM buzzy_board_builds WHERE id = ${id}`;
     await sql`DELETE FROM buzzy_whiteboard_versions WHERE user_id = ${userId} AND session_id = ${sessionId}`;
@@ -541,6 +580,18 @@ const textOf = (c: OpenCard): CardText => ({ title: c.title, body: c.body, url: 
 const sameText = (a: CardText, b: CardText) => a.title === b.title && a.body === b.body && a.url === b.url && (a.file ?? null) === (b.file ?? null);
 const isEmpty = (c: CardText) => !c.title.trim() && !c.body.trim() && !c.url && c.file === undefined;
 
+/** Clearing part of a card is a removal too. Keep its link/file as one field. */
+function withoutRemovals(before: CardText, after: CardText): CardText {
+  const link = after.url || after.file !== undefined ? after : before;
+  return {
+    title: after.title.trim() ? after.title : before.title,
+    body: after.body.trim() ? after.body : before.body,
+    url: link.url,
+    ...(link.file !== undefined ? { file: link.file } : {}),
+    ...(link.type ? { type: link.type } : {}),
+  };
+}
+
 /**
  * What the builder added or improved since the copy. Removals are never part of it, and
  * an instruction card (agent.md, a skill, an API or browser node) is never changed by it:
@@ -559,12 +610,12 @@ export function positiveChanges(base: OpenState, now: OpenState): Offer {
       continue;
     }
     const was = textOf(b);
-    const is = textOf(c);
+    const is = withoutRemovals(was, textOf(c));
     if (sameText(was, is)) continue;
     // Emptying a card takes something away: that is not sent.
     if (isEmpty(is)) continue;
     if (INSTRUCTION_KINDS.has(b.kind)) {
-      added.push({ ...c, id: (c.id.slice(0, 30) + "_note").slice(0, 40), kind: "note", title: clip("Suggested change: " + (c.title || b.title), 200), x: c.x + 40, y: c.y + 40 });
+      added.push({ ...c, ...is, id: (c.id.slice(0, 30) + "_note").slice(0, 40), kind: "note", title: clip("Suggested change: " + is.title, 200), x: c.x + 40, y: c.y + 40 });
       noted.push({ id: c.id, ...is });
       continue;
     }
@@ -700,7 +751,9 @@ interface ChangeRow {
 function offerOf(v: unknown): Offer {
   const o = (typeof v === "string" ? JSON.parse(v) : v) as Partial<Offer> | null;
   return {
-    added: Array.isArray(o?.added) ? o!.added : [], improved: Array.isArray(o?.improved) ? o!.improved : [],
+    added: Array.isArray(o?.added) ? o!.added : [],
+    // Offers sent before this guard must be safe to preview and accept as well.
+    improved: Array.isArray(o?.improved) ? o!.improved.map((ch) => ({ ...ch, after: withoutRemovals(ch.before, ch.after) })) : [],
     lines: Array.isArray(o?.lines) ? o!.lines : [], ...(Array.isArray(o?.noted) ? { noted: o!.noted } : {}),
   };
 }
@@ -796,9 +849,14 @@ async function accept(sql: Sql, userId: string, id: string): Promise<Reply> {
       for (const ch of offer.improved) {
         const c = byId.get(ch.id);
         if (!c) continue;                       // the owner removed it since: not brought back
+        // A note in the shared copy may now be an instruction on the owner's board.
+        const instruction = INSTRUCTION_KINDS.has(String(c.kind ?? "note"));
         const nowText = { title: String(c.title ?? ""), body: String(c.body ?? ""), url: outsideLink(c.url) };
+        const ownFile = OWN_FILE.exec(clip(c.url, 2048).trim());
+        const currentFile = ownFile ? Number(ownFile[1]) : undefined;
         const file = await fetchFile(ch.after.file);
-        const unchanged = nowText.title === ch.before.title && nowText.body === ch.before.body && nowText.url === ch.before.url;
+        const unchanged = !instruction && nowText.title === ch.before.title && nowText.body === ch.before.body && nowText.url === ch.before.url
+          && await sameStoredFile(sql, userId, currentFile, r.from_user_id, ch.before.file);
         if (unchanged) {
           c.title = ch.after.title;
           c.body = ch.after.body;
@@ -806,8 +864,8 @@ async function accept(sql: Sql, userId: string, id: string): Promise<Reply> {
           if (file !== undefined) { c.url = `/api/buzzy/assets/${file}`; if (ch.after.type) c.contentType = ch.after.type; }
           improved++;
         } else {
-          // The owner changed this card since: theirs stays, the suggestion goes beside it.
-          const card = boardCardOf({ ...ch.after, id: fresh(ch.id + "_s"), kind: String(c.kind ?? "note"), x: Number(c.x ?? 0) + 40, y: Number(c.y ?? 0) + 40, title: clip(`${ch.after.title || ch.before.title} (suggested by ${from})`, 200) } as OpenCard, file);
+          // Theirs stays; an instruction's suggestion is only a note to read.
+          const card = boardCardOf({ ...ch.after, id: fresh(ch.id + "_s"), kind: instruction ? "note" : String(c.kind ?? "note"), x: Number(c.x ?? 0) + 40, y: Number(c.y ?? 0) + 40, title: clip(`${ch.after.title || ch.before.title} (suggested by ${from})`, 200) } as OpenCard, file);
           cards.push(card);
           byId.set(String(card.id), card);
           added++;
@@ -901,6 +959,105 @@ function boardText(open: OpenState, title: string): string {
   return [title, ...open.cards.map((c) => c.title + " " + c.body)].join("\n");
 }
 
+/** Every word on a board, also the ones inside its chats, nodes and flows: judged, never matched as such. */
+function boardWords(state: Partial<WhiteboardState>): string[] {
+  const out: string[] = [];
+  for (const c of Array.isArray(state.cards) ? state.cards : []) {
+    out.push([c.title, c.body, c.err, outsideLink(c.url)].filter(Boolean).join("\n"));
+    for (const json of [c.chat, c.frames, c.orch, c.node, c.trace]) {
+      if (!json) continue;
+      let inside: unknown;
+      try { inside = JSON.parse(String(json)); } catch { inside = String(json); }
+      const open = [inside];
+      while (open.length) {
+        const v = open.pop();
+        if (typeof v === "string") { if (!v.startsWith("/")) out.push(v); } // not the path of a file
+        else if (v && typeof v === "object") for (const x of Object.values(v)) open.push(x);
+      }
+    }
+  }
+  for (const l of Array.isArray(state.links) ? state.links : []) if (l.label) out.push(String(l.label));
+  return out;
+}
+
+interface MyWork { boards: { state: WhiteboardState; title: string }[]; titles: string[]; asked: string[] }
+
+/**
+ * The person's own work that may be compared: whole conversations at a time, each with its board
+ * and its papers, and only the ones leaveOut() lets through. What it answers is used in this
+ * loop and forgotten: it is not stored, logged, counted or told to anyone, the person included.
+ */
+async function myWork(sql: Sql, userId: string): Promise<MyWork> {
+  interface Talk { id: string; title: string | null; summary: string | null; job_id: string | null; at: unknown }
+  const recent = await sql<Talk>`
+    SELECT id, title, summary, job_id, updated_at AS at FROM buzzy_sessions
+    WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT ${MY_TALKS}`;
+  const onBoards = await sql<Talk>`
+    SELECT w.session_id AS id, s.title, s.summary, s.job_id, w.updated_at AS at FROM buzzy_whiteboards w
+    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
+    WHERE w.user_id = ${userId} AND w.card_count > 0
+    ORDER BY w.updated_at DESC LIMIT ${MY_BOARDS}`;
+  const work: MyWork = { boards: [], titles: [], asked: [] };
+  const talks = new Map([...onBoards, ...recent].map((t) => [t.id, t] as const));
+  if (!talks.size) return work;
+  const when = (t: Talk) => new Date(String(t.at)).getTime() || 0;
+  const ids = [...talks.values()].sort((a, b) => when(b) - when(a)).map((t) => t.id);
+  const jobs = [...new Set([...talks.values()].map((t) => t.job_id).filter((j): j is string => !!j))];
+
+  // How long each one is, before any of it is read: too long is out, and so is what comes after
+  // the newest MY_MAX_CHARS.
+  const long = new Map<string, number>();
+  const count = (id: string, n: unknown) => long.set(id, (long.get(id) ?? 0) + Number(n));
+  for (const m of await sql<{ session_id: string; n: number | string }>`
+    SELECT session_id, sum(length(content)) AS n FROM buzzy_chat_messages
+    WHERE user_id = ${userId} AND session_id = ANY(${ids}::text[]) GROUP BY session_id`) count(m.session_id, m.n);
+  // A paper belongs to the conversation it was dropped in, or to every one of its project.
+  const paperRows = await sql<{ id: string; session_id: string | null; job_id: string | null; n: number | string }>`
+    SELECT id, session_id, job_id, length(body) AS n FROM buzzy_papers
+    WHERE user_id = ${userId} AND (session_id = ANY(${ids}::text[]) OR (session_id IS NULL AND job_id = ANY(${jobs}::text[])))`;
+  const papersOf = (t: Talk) => paperRows.filter((p) => (p.session_id ? p.session_id === t.id : p.job_id === t.job_id));
+  for (const t of talks.values()) for (const p of papersOf(t)) count(t.id, p.n);
+  const readable: string[] = [];
+  let total = 0;
+  for (const id of ids) {
+    const n = long.get(id) ?? 0;
+    if (n > SORT_MAX_CHARS) continue;
+    total += n;
+    if (total > MY_MAX_CHARS) break;
+    readable.push(id);
+  }
+
+  const states = new Map((await sql<{ session_id: string; state: unknown }>`
+    SELECT session_id, state FROM buzzy_whiteboards
+    WHERE user_id = ${userId} AND card_count > 0 AND session_id = ANY(${readable}::text[])`).map((b) => [b.session_id, stateOf(b.state)] as const));
+  const messages = await sql<{ session_id: string; role: string; content: string }>`
+    SELECT session_id, role, content FROM buzzy_chat_messages
+    WHERE user_id = ${userId} AND session_id = ANY(${readable}::text[]) ORDER BY created_at DESC, id DESC`;
+  const read = new Set(readable);
+  const paperIds = [...talks.values()].filter((t) => read.has(t.id)).flatMap((t) => papersOf(t).map((p) => p.id));
+  const papers = new Map((await sql<{ id: string; filename: string; body: string }>`
+    SELECT id, filename, body FROM buzzy_papers WHERE user_id = ${userId} AND id = ANY(${paperIds}::text[])`).map((p) => [p.id, p] as const));
+  const said = new Map<string, string[]>();
+  for (const m of messages) {
+    if (!said.has(m.session_id)) said.set(m.session_id, []);
+    said.get(m.session_id)!.push(m.content);
+  }
+
+  const kept = new Set<string>();
+  for (const id of readable) {
+    const t = talks.get(id)!;
+    const board = states.get(id);
+    const parts = [t.title, t.summary, ...(board ? boardWords(board) : []), ...(said.get(id) ?? [])];
+    for (const p of papersOf(t)) parts.push(papers.get(p.id)?.filename ?? null, papers.get(p.id)?.body ?? null);
+    if (!leaveOut(parts)) kept.add(id);
+    await new Promise<void>((next) => setImmediate(next)); // sixty long ones must not hold up everybody else
+  }
+  for (const b of onBoards) if (kept.has(b.id) && states.has(b.id)) work.boards.push({ state: states.get(b.id)!, title: clip(b.title, 120) });
+  for (const t of recent) if (kept.has(t.id)) work.titles.push(clip(t.title, 120));
+  for (const m of messages) if (m.role === "user" && kept.has(m.session_id) && work.asked.length < MY_QUESTIONS) work.asked.push(clip(m.content, 2000));
+  return work;
+}
+
 async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise<Reply> {
   if (mode.mode !== "advocate") {
     return reply(200, {
@@ -911,22 +1068,14 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
       message: "BeeZilla looks for these while you are in Advocate.",
     });
   }
-  // My side: my boards, my conversations' names and what I asked lately. Read here, used
-  // here, never stored or sent.
-  const mineRows = await sql<{ state: unknown; title: string | null }>`
-    SELECT w.state, s.title FROM buzzy_whiteboards w
-    LEFT JOIN buzzy_sessions s ON s.id = w.session_id AND s.user_id = w.user_id
-    WHERE w.user_id = ${userId} AND w.card_count > 0
-    ORDER BY w.updated_at DESC LIMIT 40`;
-  const titles = await sql<{ title: string }>`
-    SELECT title FROM buzzy_sessions WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT 60`;
-  const asked = await sql<{ content: string }>`
-    SELECT content FROM buzzy_chat_messages WHERE user_id = ${userId} AND role = 'user' ORDER BY created_at DESC LIMIT 40`;
+  // My side: my boards, my conversations' names and what I asked lately, sorted first. Read here,
+  // used here, never stored or sent.
+  const work = await myWork(sql, userId);
   const mine = new Map<string, number>();
   const add = (text: string, weight: number) => { for (const w of wordsOf(text)) mine.set(w, (mine.get(w) ?? 0) + weight); };
-  for (const r of mineRows) add(boardText(openStateOf(stateOf(r.state)), clip(r.title, 120)), 2);
-  for (const t of titles) add(clip(t.title, 120), 2);
-  for (const a of asked) add(clip(a.content, 2000), 1);
+  for (const b of work.boards) add(boardText(openStateOf(b.state), b.title), 2);
+  for (const t of work.titles) add(t, 2);
+  for (const a of work.asked) add(a, 1);
   const none = "Nothing that matches your work yet. When people share boards in Open, BeeZilla shows the ones that could help you here.";
   if (!mine.size) {
     return reply(200, { ok: true, mode: "advocate", active: true, opportunities: [], message: "Once you have a board or a conversation, BeeZilla looks here for shared work that could help with it." });
@@ -936,7 +1085,7 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
   const pool = (await sharedRows(sql, OPPORTUNITY_POOL, userId)).filter((r) => !built.has(r.user_id + "\u0000" + r.session_id));
   const docs = pool.map((r) => {
     const open = openStateOf(stateOf(r.state));
-    const title = titleFor(r.title, open.cards);
+    const title = titleFor(open.cards);
     return { r, open, title, words: new Set(wordsOf(boardText(open, title))) };
   });
   const df = new Map<string, number>();

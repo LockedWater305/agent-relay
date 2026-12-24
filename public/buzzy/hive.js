@@ -1,7 +1,7 @@
 /**
  * The Hive window's views (the window itself is agents.js openHive).
  *
- * A row of three, folded into each other: Offers, Trades and Your agents. "Your agents" is the list agents.js
+ * A row of three, folded into each other: Offers, Trades and Agents. "Agents" is the list agents.js
  * has always shown; hive-offers.js and hive-trades.js add the other two with BeeZillaHive.addView. This
  * file asks the server what is there (hive-data.js) every few seconds while the window is open, and hands the
  * same picture to the view on screen, so no two parts of the window can disagree.
@@ -66,7 +66,7 @@
 
   // Yes, no, or this kind from now on: the same three everywhere something waits for the person.
   // opts: { key, yes, canBeGeneral, always (the sentence that says what "from now on" means),
-  //         limit (true: a monthly honey limit goes with it), about (what it is for, read out),
+  //         limit (true: a monthly honey limit goes with it), byNumber (approved on the Approvals page), about (what it is for, read out),
   //         answer(what, limitHoney) → the hive-data.js call }
   function answers(opts) {
     var box = el("div", "bzx-answers"), sure = null;
@@ -87,7 +87,11 @@
       button(opts.yes || "Yes", "is-yes", function () { done("yes"); }, { "data-key": opts.key + ":yes", "aria-label": (opts.yes || "Yes") + about }),
       button("No", "", function () { done("no"); }, { "data-key": opts.key + ":no", "aria-label": "No" + about }),
     ]));
-    if (!opts.canBeGeneral) { box.appendChild(words("p", "bzx-hint", "BeeZilla asks about this kind each time.")); return box; }
+    // Work for other people is approved by a number a month, which is set on the Approvals page.
+    if (!opts.canBeGeneral || opts.byNumber) {
+      box.appendChild(words("p", "bzx-hint", opts.canBeGeneral ? "To approve this kind from now on, set how many a month in Settings, under Approvals." : "BeeZilla asks about this kind each time."));
+      return box;
+    }
     var from = button("Approve this kind from now on", "is-quiet", function () {
       if (sure) return shut();
       sure = el("div", "bzx-sure", { "data-open": "1" });
@@ -137,7 +141,7 @@
     if (bar) bar.remove();
     bar = el("div", "bz-fold bzx-views", { role: "tablist", "aria-label": "The Hive" });
     ids().forEach(function (id) {
-      var label = id === "agents" ? "Your agents" : views[id].label;
+      var label = id === "agents" ? "Agents" : views[id].label;
       var t = el("button", "bzx-view", { type: "button", role: "tab", id: "bzxTab-" + id, "aria-controls": "bzxPane-" + id, "data-view": id });
       t.appendChild(words("span", "", label));
       t.addEventListener("click", function () { show(id); });
