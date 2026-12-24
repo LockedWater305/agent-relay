@@ -43,7 +43,8 @@ sent anywhere.
 
 ## What isn't there yet
 
-Nothing reads the background amount. When something does, `test-sweep-setup-steps.ts` has to change with
+The Checkup page shows the background amount and what it comes to right now
+([decision](../decisions/a-checkup-that-stays-here.md)). Nothing spends it. When something does, `test-sweep-setup-steps.ts` has to change with
 it, and so do the words that say nothing spends it.
 
 ## Tests
