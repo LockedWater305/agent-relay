@@ -7,6 +7,7 @@ import { lockdownNow } from "../lockdown";
 import { AMOUNTS, DAYS, HONEY_STEPS, hiveOf, PRACTICE_PACE, START_HONEY, type Pace } from "./settings";
 import { freshId } from "./numbers";
 import type { Terms } from "./blend";
+import type { Half } from "./swap";
 import type { TrackRecord } from "./types";
 
 /** An install, as the server knows it. None of this is ever in an answer. */
@@ -20,6 +21,8 @@ export interface HiveOptions {
   alikeMin?: number;
   /** At most this many offers for one kind of work from one install in 30 days (SAME_KIND_A_MONTH). No limit in practice. */
   sameKind?: number;
+  /** How often a made-up buyer asks a person for less first (PRACTICE_COUNTERS). Never, when it isn't said. */
+  counters?: number;
   /** How many made-up installs the Hive gets. */
   madeUp?: number;
 }
@@ -30,6 +33,7 @@ export interface PostRow {
   user_number: string; install_number: string; amount: number; days: number;
   pay: "either" | "free" | "honey"; max_honey: number | null; matters: "best" | "time" | "honey"; honey: number;
   delivered: number; stars_sum: number; stars_count: number;
+  swap: "only" | "also" | null; give_skill: string | null; swap_ok: boolean;
   state: "asking" | "open" | "closed" | "stopped" | "ended"; shown_at: unknown; ends_at: unknown;
 }
 export interface OfferRow {
@@ -37,6 +41,9 @@ export interface OfferRow {
   from_install: string; to_install: string; skill: string; user_number: string; install_number: string;
   amount: number; honey: number; days: number; record: TrackRecord | null;
   state: "waiting" | "yes" | "no" | "gone"; auto: boolean;
+  give_skill: string | null; give_amount: number | null; give_days: number | null; give_record: TrackRecord | null;
+  give_skill_id: string | null; give_worth: number | null;
+  counter_state: "asked" | "yes" | "no" | null; counter_to: number | null;
 }
 export interface TradeRow {
   id: string; hive: string; from_user_id: string; to_user_id: string; seller_install: string; buyer_install: string;
@@ -45,6 +52,8 @@ export interface TradeRow {
   buyer_user_number: string; buyer_install_number: string; seller_user_number: string; seller_install_number: string;
   state: "agreeing" | "making" | "delivered" | "done" | "returned" | "called_off";
   delivery: { title: string; pieces: number; note: string } | null; why: string | null; stars: number | null;
+  give_skill: string | null; give_amount: number | null; give_days: number | null; give_record: TrackRecord | null;
+  give_skill_id: string | null; seller_half: Half | null; buyer_half: Half | null; give_stars: number | null;
 }
 export interface AskRow {
   id: string; user_id: string; hive: string; install_id: string; category: string; subject: string; honey: number;

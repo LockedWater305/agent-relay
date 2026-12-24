@@ -8,6 +8,10 @@
  *   returned   the buyer sent it back, and the honey with it
  *   called_off it ended before any honey was set aside
  *
+ * A swap (a trade with a give_skill) begins here too, with takeOffer and agree. From there it has two
+ * parts and goes by the rules in swap.ts, which swapDeals.ts carries out: deliver, accept and
+ * giveItBack leave it alone.
+ *
  * Every move is one statement, because there is no transaction to hold open (src/lib/db.ts). It
  * locks the trade, checks that it is still where it should be and that neither side is in Lockdown,
  * and only then moves the honey and writes the line. So a step that is tried twice, or by two at
@@ -48,6 +52,8 @@ export async function takeOffer(sql: Sql, buyer: Actor, offerId: string, o: Hive
        o AS (
          UPDATE buzzy_hive_offers SET state = 'yes', updated_at = now()
           WHERE id = $1::text AND to_install = $3::text AND state = 'waiting'
+            -- The price that was split. It can come down in this very moment (counter.ts).
+            AND honey = $12::int
             AND (need_id IS NULL OR EXISTS (SELECT 1 FROM up))
             AND ${notLocked("buzzy_hive_offers.user_id, $4::text")}
           RETURNING *),
@@ -55,13 +61,16 @@ export async function takeOffer(sql: Sql, buyer: Actor, offerId: string, o: Hive
          UPDATE buzzy_hive_posts SET state = 'closed', updated_at = now() WHERE id = (SELECT need_id FROM o) RETURNING id)
        INSERT INTO buzzy_hive_trades (id, hive, from_user_id, to_user_id, seller_install, buyer_install, offer_id, need_id,
               skill_id, skill, amount, days, honey, maker_honey, bee_honey,
-              buyer_user_number, buyer_install_number, seller_user_number, seller_install_number, next_at)
+              buyer_user_number, buyer_install_number, seller_user_number, seller_install_number, next_at,
+              give_skill, give_amount, give_days, give_record, give_skill_id, seller_half, buyer_half)
        SELECT $5::text, o.hive, o.user_id, $4::text, o.from_install, o.to_install, o.id, o.need_id,
-              o.skill_id, o.skill, o.amount, o.days, o.honey, $6::int, $7::int, $8::text, $9::text, $10::text, $11::text, ${SOON}
+              o.skill_id, o.skill, o.amount, o.days, o.honey, $6::int, $7::int, $8::text, $9::text, $10::text, $11::text, ${SOON},
+              o.give_skill, o.give_amount, o.give_days, o.give_record, o.give_skill_id,
+              CASE WHEN o.give_skill IS NOT NULL THEN 'making' END, CASE WHEN o.give_skill IS NOT NULL THEN 'making' END
          FROM o
        RETURNING *`,
       [offerId, paceOf(o).work, buyer.id, buyer.userId, freshId("tr"), s.maker, s.platform,
-        oneTimeNumber(), oneTimeNumber(), oneTimeNumber(), oneTimeNumber()]));
+        oneTimeNumber(), oneTimeNumber(), oneTimeNumber(), oneTimeNumber(), Number(priced[0]!.honey)]));
     if (rows[0]) return { trade: rows[0] };
     return { refused: "not_now" };
   } catch (e) {
@@ -87,7 +96,7 @@ export async function agree(sql: Sql, seller: Actor, tradeId: string, o: HiveOpt
      gone AS (
        UPDATE buzzy_hive_offers f SET state = 'gone', updated_at = now()
          FROM t, p WHERE f.need_id = t.need_id AND f.id <> t.offer_id AND f.state = 'waiting')
-     UPDATE buzzy_hive_trades x SET state = 'making', updated_at = now(), next_at = ${SOON}
+     UPDATE buzzy_hive_trades x SET state = 'making', updated_at = now(), agreed_at = now(), next_at = ${SOON}
        FROM t, p WHERE x.id = t.id RETURNING x.*`, [tradeId, paceOf(o).work, seller.id]));
   if (rows[0]) return rows[0];
   const why = await sql<{ short: boolean }>`
@@ -119,7 +128,7 @@ export async function deliver(sql: Sql, seller: Actor, tradeId: string, o: HiveO
   const delivery = { title: offerTitle(kind, Number(t[0].amount)), pieces: Number(t[0].amount), note: PRACTICE_NOTE };
   const rows = await sql.query<TradeRow>(
     `UPDATE buzzy_hive_trades SET state = 'delivered', delivery = $4::jsonb, updated_at = now(), next_at = ${SOON}
-      WHERE id = $1::text AND seller_install = $3::text AND state = 'making' AND ${notLocked("from_user_id, to_user_id")}
+      WHERE id = $1::text AND seller_install = $3::text AND state = 'making' AND give_skill IS NULL AND ${notLocked("from_user_id, to_user_id")}
       RETURNING *`, [tradeId, paceOf(o).work, seller.id, JSON.stringify(delivery)]);
   return rows[0] ?? null;
 }
@@ -128,7 +137,7 @@ export async function deliver(sql: Sql, seller: Actor, tradeId: string, o: HiveO
 export async function accept(sql: Sql, buyer: Actor, tradeId: string, stars: number | null): Promise<TradeRow | null> {
   const rows = await again(() => sql.query<TradeRow>(
     `WITH t AS (
-       SELECT * FROM buzzy_hive_trades WHERE id = $1::text AND buyer_install = $2::text AND state = 'delivered'
+       SELECT * FROM buzzy_hive_trades WHERE id = $1::text AND buyer_install = $2::text AND state = 'delivered' AND give_skill IS NULL
           -- Without a purse to put it in, the honey stays set aside.
           AND (maker_honey = 0 OR EXISTS (SELECT 1 FROM buzzy_hive_purses w WHERE w.install_id = seller_install))
           AND ${notLocked("from_user_id, to_user_id")} FOR UPDATE),
@@ -164,7 +173,7 @@ const OVERDUE = `(state = 'making' AND ${MOVED} < now() - make_interval(days => 
 export async function giveItBack(sql: Sql, buyer: Actor, tradeId: string, reason: string): Promise<TradeRow | null> {
   const rows = await again(() => sql.query<TradeRow>(
     `WITH t AS (
-       SELECT * FROM buzzy_hive_trades WHERE id = $1::text AND buyer_install = $2::text AND (state = 'delivered' OR ${OVERDUE})
+       SELECT * FROM buzzy_hive_trades WHERE id = $1::text AND buyer_install = $2::text AND (state = 'delivered' OR ${OVERDUE}) AND give_skill IS NULL
           AND ${notLocked("from_user_id, to_user_id")} FOR UPDATE),
      p AS (
        UPDATE buzzy_hive_purses b SET balance = b.balance + t.honey, held = b.held - t.honey, updated_at = now()

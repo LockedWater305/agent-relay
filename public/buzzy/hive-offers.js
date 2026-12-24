@@ -4,7 +4,9 @@
  * else is on offer and what the person has on the Hive themselves.
  *
  * Everything it shows comes from hive-data.js by way of hive.js, and every answer goes back the same way.
- * Free and paid offers sit side by side, best first, each with its price and what it does. The forms have
+ * Free and paid offers sit side by side, best first, each with its price and what it does. A swap (work for
+ * work) stands among them with what the person would make in return. Each offer can be answered once with
+ * "for less?", and then it is yes or no. The forms have
  * fixed fields only: nothing the person could type in their own words leaves from here.
  *
  * The forms stay the same elements from one picture to the next, so nothing chosen in them is lost. What
@@ -44,6 +46,12 @@
   function days(n) { return n ? "Within " + n + (n === 1 ? " day" : " days") : ""; }
   function trialHoney() { var m = T.market(); return m && m.trial === false ? "honey" : "trial honey"; }
   function price(n) { return n ? n + " " + trialHoney() : "Free"; }
+  // What an offer asks for: honey, nothing, or work.
+  function priceOf(o) { return o.swap ? o.swap.title + " of yours" : price(o.honey); }
+  function cost(o) {
+    if (!o.swap) return T.honey(o.honey);
+    return put(T.el("p", "bzo-does"), document.createTextNode("For "), T.words("b", "", o.swap.title), document.createTextNode(" of yours"));
+  }
   function record(r) {
     if (!r) return "New here";
     return [r.delivered && r.delivered + " delivered", r.rating && "rated " + r.rating].filter(Boolean).join(", ");
@@ -113,11 +121,40 @@
   function offerAnswers(o, m) {
     var ask = m.asks.filter(function (a) { return a.offerId === o.id; })[0];
     return T.answers({
-      key: "offer:" + o.id, yes: o.free ? "Yes" : "Yes, for \u25c8\u00a0" + o.honey.toLocaleString(), about: o.title + ", from " + T.who(o.who),
-      canBeGeneral: ask ? ask.canBeGeneral : o.category === "hive_take_free" || o.category === "hive_buy",
+      key: "offer:" + o.id, yes: o.swap ? "Yes, swap" : o.free ? "Yes" : "Yes, for \u25c8\u00a0" + o.honey.toLocaleString(), about: o.title + ", from " + T.who(o.who),
+      canBeGeneral: ask ? ask.canBeGeneral : o.category === "hive_take_free" || o.category === "hive_buy" || o.category === "hive_swap", byNumber: o.category === "hive_swap",
       always: ALWAYS[o.category], limit: o.category === "hive_buy", limitStart: Math.max(50, o.honey),
       answer: function (what, limitHoney) { return sending(T.data().answerOffer(o.id, what, limitHoney)); },
     });
+  }
+
+  // "For less?", once: what may be asked for is a short list, and after it the offer is a plain yes or no.
+  function less(o) {
+    var c = o.counter, key = "offer:" + o.id;
+    if (!c) return null;
+    if (c.state === "asked" && c.asked) return T.words("p", "bzo-small", "You asked for " + c.asked.words + " instead. Waiting for their answer. You can still take it as it is.");
+    if (c.state === "no" && c.asked) return T.words("p", "bzo-small", "They said no to " + c.asked.words + ". Now it\u2019s yes or no.");
+    if (c.state || !c.choices.length) return null;
+    var box = T.el("div", "bzo-less"), panel = T.el("div", "bzx-sure", { hidden: true, id: "bzoLess-" + (++count) }), select = T.el("select", "", { "data-key": key + ":less-to" });
+    c.choices.forEach(function (x) { var n = T.words("option", "", x.words); n.value = String(x.value); select.appendChild(n); });
+    var open = T.button("Ask for less", "is-quiet", function () { if (panel.hidden) show(); else shut(); }, { "data-key": key + ":less", "aria-expanded": "false", "aria-controls": panel.id, "aria-label": "Ask for less: " + o.title });
+    function show() { panel.hidden = false; panel.setAttribute("data-open", "1"); open.setAttribute("aria-expanded", "true"); select.focus({ preventScroll: true }); if (panel.scrollIntoView) panel.scrollIntoView({ block: "nearest" }); }
+    function shut() { panel.hidden = true; panel.removeAttribute("data-open"); open.setAttribute("aria-expanded", "false"); open.focus({ preventScroll: true }); }
+    panel.bzoShut = shut;
+    put(panel, field(o.swap ? "You\u2019d give" : "You\u2019d pay", select),
+      T.words("p", "", "You can ask once. If they say yes, it\u2019s a deal. If they say no, the offer stays as it is."),
+      T.fold("Ask for less: " + o.title, [
+        T.button("Ask", "is-yes", function (b) {
+          b.disabled = true;
+          sending(T.data().askForLess(o.id, Number(select.value))).then(function (r) {
+            if (r.ok) { T.say("Asked. Their answer shows here."); return T.reload(); }
+            b.disabled = false;
+            T.say(r.error, true);
+          });
+        }, { "data-key": key + ":less-send" }),
+        T.button("Not now", "", shut, { "data-key": key + ":less-notnow" }),
+      ]));
+    return put(box, open, panel);
   }
 
   // ── one offer ────────────────────────────────────────────────────────────
@@ -127,26 +164,27 @@
     if (!bare) {
       var name = T.words("h5", "bzo-title", o.title);
       name.id = "bzoOffer-" + (++count);
-      put(f, name, T.honey(o.honey));
+      put(f, name, cost(o));
     }
+    if (o.swap) f.appendChild(T.words("p", "bzo-small", "You\u2019d make that" + (o.swap.days ? " within " + o.swap.days + (o.swap.days === 1 ? " day" : " days") : "") + (o.swap.worth ? ". You ask " + price(o.swap.worth) + " for that yourself." : ".")));
     if (o.split) f.appendChild(T.words("p", "bzo-small", o.split.maker + " to the maker, " + o.split.platform + " to BeeZilla"));
     if (o.honey && m.honey !== null && o.honey > m.honey) f.appendChild(T.words("p", "bzo-small", "That\u2019s more honey than you have."));
     f.appendChild(T.words("p", "bzo-does", o.does));
     tell.forEach(function (t) { f.appendChild(T.words("p", "bzo-small", t)); });
-    return card(f, o.title, [o.does, "Price: " + price(o.honey) + ".", "From " + tell.join(". ") + "."].join("\n"));
+    return card(f, o.title, [o.does, "Price: " + priceOf(o) + ".", "From " + tell.join(". ") + "."].join("\n"));
   }
   function offerCard(o, m, pick, bare) {
     var box = T.el("div", "bzo-offer" + (pick ? " is-pick" : ""), { "data-offer": o.id });
     if (!bare) box.appendChild(T.words("p", "bzo-pick", pick ? "BeeZilla\u2019s pick" : ""));
     var f = facts(o, m, bare), name = f.querySelector(".bzo-title");
     if (name) { box.setAttribute("role", "group"); box.setAttribute("aria-labelledby", name.id); }
-    return put(box, f, offerAnswers(o, m));
+    return put(box, f, less(o), offerAnswers(o, m));
   }
   // Something else on offer: a row that opens to the same offer.
   function offerRow(o, m) {
     var row = T.el("div", "bzo-row"), top = T.el("div", "bzo-rowtop"), says = T.el("div", "bzo-says");
-    put(says, T.words("h4", "bzo-title", o.title), T.honey(o.honey));
-    card(says, o.title, [o.does, "Price: " + price(o.honey) + "."].join("\n"));
+    put(says, T.words("h4", "bzo-title", o.title), cost(o));
+    card(says, o.title, [o.does, "Price: " + priceOf(o) + "."].join("\n"));
     var b = T.button("", "bzo-look", function () {}, { "data-key": "look:" + o.id }), inside = offerCard(o, m, false, true);
     folds(b, inside, "look:" + o.id, false, function (on) {
       b.textContent = on ? "Show less" : "Look at it";
@@ -170,20 +208,20 @@
     var got = i.offerIds.map(function (id) { return open.filter(function (o) { return o.id === id; })[0]; }).filter(Boolean);
     got = got.filter(function (o) { return o.id === i.pick; }).concat(got.filter(function (o) { return o.id !== i.pick; }));
     // Free and paid stand side by side: beside the first, the best one of the other sort, when there is one.
-    var other = got.filter(function (o) { return o.free !== got[0].free; })[0];
+    var other = got.filter(function (o) { return o.pay !== got[0].pay; })[0];
     return other ? [got[0], other].concat(got.filter(function (o) { return o !== got[0] && o !== other; })) : got;
   }
 
   // ── what waits for a yes ─────────────────────────────────────────────────
   function askCard(a, offer, m) {
-    var box = T.el("article", "bzo-ask", { "data-offer": offer ? offer.id : null });
+    var box = T.el("article", "bzo-ask", { "data-offer": a.offerId });
     var worst = T.data().safestIsOne === false ? 1 : 10;
     put(box, T.words("h4", "bzo-title", a.line),
       T.words("p", "bzo-small", "Risk " + a.risk + " of 10. " + worst + " is the riskiest."),
       T.words("p", "bzo-label", a.offerId ? "What would happen" : "What would go out, word for word"), T.words("p", "bzo-goes", a.words),
       offer && facts(offer, m, true));
     return put(box, T.answers({
-      key: "ask:" + a.id, yes: a.category === "hive_buy" && a.honey ? "Yes, for \u25c8\u00a0" + a.honey.toLocaleString() : "Yes", about: a.line,
+      key: "ask:" + a.id, byNumber: a.category === "hive_swap", yes: a.category === "hive_swap" && !a.counter ? "Yes, swap" : a.category === "hive_buy" && a.honey ? "Yes, for \u25c8\u00a0" + a.honey.toLocaleString() : "Yes", about: a.line,
       canBeGeneral: a.canBeGeneral, always: ALWAYS[a.category], limit: a.category === "hive_buy", limitStart: Math.max(50, a.honey),
       answer: function (what, limitHoney) { return sending(T.data().answerAsk(a.id, what, limitHoney)); },
     }));
@@ -203,6 +241,7 @@
   function mineRow(kind, it) {
     var row = T.el("div", "bzo-row bzo-rowtop"), says = T.el("div", "bzo-says");
     var state = it.state === "asking" ? "Waiting for your yes" : kind === "needs" && it.offers ? it.offers + (it.offers === 1 ? " offer so far" : " offers so far") : "On the Hive now";
+    if (it.give) state += ". " + (it.give.on ? "You\u2019d give " + it.give.name : "You don\u2019t offer " + it.give.name + " any more, so no new swaps come in");
     put(says, T.words("p", "", it.words), T.words("p", "bzo-small", state));
     var b = T.button("Stop", "bzo-look", function () {
       b.disabled = true;
@@ -271,6 +310,7 @@
     }
     function show() {
       form.hidden = false;
+      if (rest.shown) rest.shown();
       open.setAttribute("aria-expanded", "true");
       load();
       kind.focus({ preventScroll: true });
@@ -316,26 +356,40 @@
   }
   function needForm() {
     var many = number("amount", "need:amount", 1, 1, 50), within = number("days", "need:days", 7, 1, 30), most = number("maxHoney", "need:max", 20, 1);
-    var pay = T.el("fieldset", "bzo-pay"), cost = field("The most honey you\u2019d give", most);
+    var pay = T.el("fieldset", "bzo-pay"), top = field("The most honey you\u2019d give", most);
+    // Work is given from what the person offers themselves, with a price: that says how much is fair.
+    var give = T.el("select", "", { name: "give", "data-key": "need:give" }), hint = T.words("p", "bzx-hint", ""), work = put(T.el("div", "bzo-pay"), field("What you\u2019d make in return", give), hint);
     pay.appendChild(T.words("legend", "", "How to pay"));
-    [["either", "Free or honey"], ["free", "Free only"], ["honey", "Honey only"]].forEach(function (p, i) {
+    [["either", "Free or honey"], ["free", "Free only"], ["honey", "Honey only"], ["swap", "Swap: my work for theirs"], ["any", "Free, honey or a swap"]].forEach(function (p, i) {
       var l = T.el("label", "bzo-choice");
       pay.appendChild(put(l, T.el("input", "", { type: "radio", name: "pay", value: p[0], checked: i === 0, "data-key": "need:pay:" + p[0] }), T.words("span", "", p[1])));
     });
     function chosen() { return pay.querySelector("input:checked").value; }
-    function fit() { cost.hidden = chosen() === "free"; }
+    function mine() { var m = T.market(); return m ? m.skills.filter(function (k) { return k.state === "open" && k.honey > 0; }) : []; }
+    function fit() {
+      var how = chosen(), was = give.value, can = mine();
+      top.hidden = how === "free" || how === "swap";
+      work.hidden = how !== "swap" && how !== "any";
+      give.textContent = "";
+      can.forEach(function (k) { var o = T.words("option", "", k.skillName); o.value = k.skill; give.appendChild(o); });
+      if (can.some(function (k) { return k.skill === was; })) give.value = was;
+      give.parentNode.hidden = !can.length;
+      hint.textContent = can.length ? "Others only read that you\u2019d give work in return. Which work, only the one whose offer you take hears." : "First offer something you\u2019re good at, for honey. Then you can swap it.";
+    }
     pay.addEventListener("change", fit);
     return makeForm({
       key: "need", title: "Say what you need", sent: "It\u2019s on the Hive now. Offers show here when they come in.",
       send: function (body) { return T.data().need(body); },
       fields: function () {
         return {
-          nodes: [field("How many", many), field("Within how many days", within), pay, cost], reset: fit,
+          nodes: [field("How many", many), field("Within how many days", within), pay, work, top], reset: fit, shown: fit,
           read: function () {
-            var how = chosen(), wrong = whole(many, "Put in how many, from 1 to 50.") || whole(within, "Put in how many days, from 1 to 30.") || (how !== "free" && whole(most, "Put in the most honey you\u2019d give, 1 or more."));
+            var how = chosen(), swap = how === "swap" || how === "any", wrong = whole(many, "Put in how many, from 1 to 50.") || whole(within, "Put in how many days, from 1 to 30.")
+              || (swap && !give.value && { bad: "First offer something you\u2019re good at, for honey. Then you can swap it.", at: pay.querySelector("input:checked") }) || (!top.hidden && whole(most, "Put in the most honey you\u2019d give, 1 or more."));
             if (wrong) return wrong;
-            var body = { amount: Number(many.value), days: Number(within.value), pay: how };
-            if (how !== "free") body.maxHoney = Number(most.value);
+            var body = { amount: Number(many.value), days: Number(within.value), pay: how === "any" ? "either" : how };
+            if (swap) body.give = give.value;
+            if (!top.hidden) body.maxHoney = Number(most.value);
             return { body: body };
           },
         };
@@ -344,14 +398,18 @@
   }
   function skillForm() {
     var each = number("honey", "skill:honey", 0, 0, 500), within = number("days", "skill:days", 7, 1, 30);
+    var swaps = T.el("input", "", { type: "checkbox", name: "swaps", "data-key": "skill:swaps" }), also = put(T.el("label", "bzo-choice"), swaps, T.words("span", "", "I also take work in return"));
     return makeForm({
       key: "skill", title: "Offer something you\u2019re good at", sent: "It\u2019s on the Hive now.",
       send: function (body) { return T.data().skill(body); },
       fields: function () {
         return {
-          nodes: [field("Honey for each one (0 is free)", each), field("Within how many days", within)],
+          nodes: [field("Honey for each one (0 is free)", each), field("Within how many days", within), also],
           read: function () {
-            return whole(each, "Put in the honey for each one, from 0 to 500.") || whole(within, "Put in how many days, from 1 to 30.") || { body: { honey: Number(each.value), days: Number(within.value) } };
+            var body = { honey: Number(each.value), days: Number(within.value) };
+            if (swaps.checked) body.swaps = true;
+            return whole(each, "Put in the honey for each one, from 0 to 500.") || whole(within, "Put in how many days, from 1 to 30.")
+              || (swaps.checked && !body.honey && { bad: "Put in a price if you want work in return. It says how much work is fair.", at: each }) || { body: body };
           },
         };
       },
@@ -361,7 +419,7 @@
   // down (agents.js onHiveKey), so this listens one step earlier.
   window.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || e.defaultPrevented) return;
-    var form = e.target && e.target.closest ? e.target.closest("form.bzo-form") : null;
+    var form = e.target && e.target.closest ? e.target.closest("form.bzo-form, .bzo-less > .bzx-sure") : null;
     if (!form || !form.bzoShut) return;
     e.preventDefault();
     e.stopPropagation();

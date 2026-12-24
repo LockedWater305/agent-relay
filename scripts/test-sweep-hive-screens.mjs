@@ -25,7 +25,7 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
   const { D, sent } = load({ mode: "lockdown" });
   const m = await D.market();
   assert.deepEqual([m.locked, m.needs.length, m.offers.length, m.asks.length, m.say], [true, 0, 0, 0, "Lockdown is on, so nothing goes to the Hive."]);
-  for (const r of [await D.answerOffer("o-free", "yes"), await D.answerAsk("a-free", "always"), await D.need({ skill: "logos" }), await D.skill({ skill: "logos", honey: 1 }), await D.stop("needs", "n-mine"),
+  for (const r of [await D.answerOffer("o-free", "yes"), await D.askForLess("o-paid", 10), await D.answerAsk("a-free", "always"), await D.need({ skill: "logos" }), await D.skill({ skill: "logos", honey: 1 }), await D.stop("needs", "n-mine"),
     await D.trade("t-buy", "accept"), await D.answerQuestion("a-free", "ok"), await D.catalogue(), await D.honeyLines()]) assert.equal(r.code, "lockdown");
   assert.equal((await D.question()).question, null);
   assert.deepEqual(sent, [], "nothing goes to the Hive");
@@ -44,6 +44,21 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
   assert.deepEqual([m.offers[0].honey, m.offers[0].free], [35, false]);
   const items = (await D.approvals()).items;
   assert.equal(items.find((a) => a.id === "cheaper_way").risk, 10);
+}
+{ // Work asked for in return is never shown as free, and nothing that says so half is shown at all
+  const swapped = (change) => load({ hive: hiveStandIn().addSwaps(), change }).D.market();
+  const o = (await swapped()).offers.find((x) => x.id === "o-swap");
+  assert.deepEqual(plain([o.free, o.pay, o.honey, o.swap.title, o.counter.choices]), [false, "swap", 0, "2 logos", [{ value: 1, words: "1 logo" }]]);
+  for (const lose of [(x) => { x.swap = null; }, (x) => { x.swap.title = ""; }, (x) => { delete x.pay; x.swap = { title: null }; }]) {
+    const m = await swapped((j) => { const x = (j.offers || []).find((k) => k.id === "o-swap"); if (x) lose(x); return j; });
+    assert.ok(!m.offers.some((x) => x.id === "o-swap"), "a swap that doesn't say what it asks for is left out");
+  }
+  const t = (await swapped()).trades[0];
+  assert.deepEqual([t.swap.make.title, t.swap.get.state, t.canStop], ["2 logos", "in", true]);
+  const { D, sent } = load({ hive: hiveStandIn().addSwaps() });
+  await D.askForLess("o-swap", 1);
+  await D.trade("t-swap", "stop");
+  assert.deepEqual(plain(sent), [["POST", "/api/buzzy/hive/offers/o-swap/answer", { answer: "less", to: 1 }], ["POST", "/api/buzzy/hive/trades/t-swap/stop", {}]]);
 }
 { // The answer that was given is the answer that is sent, and only then
   const { D, sent, events } = load();
@@ -81,7 +96,7 @@ for (const f of ["hive.js", "hive-offers.js", "hive-trades.js", "ask-bar.js", "a
   for (const f of ["agents.js", "hive.js", "hive-offers.js", "hive-trades.js", "ask-bar.js", "approvals.html"]) assert.doesNotMatch(read(f), /safety check|trades with other people/, f);
   const words = readFileSync(new URL("../src/lib/buzzy/hive/words.ts", import.meta.url), "utf8");
   const lines = words.slice(words.indexOf("export function askLine"), words.indexOf("export const lookWords")).match(/case "hive_[^\n]+/g);
-  assert.equal(lines.length, 6);
+  assert.equal(lines.length, 7);
   for (const l of lines) {
     assert.match(l, /practice Hive|made-up (?:maker|buyer)/, l);
     assert.doesNotMatch(l, /\} honey\b/, l);

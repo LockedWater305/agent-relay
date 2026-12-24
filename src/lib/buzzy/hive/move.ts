@@ -8,16 +8,22 @@
 import type { Sql } from "@/lib/db";
 import { accept, agree, callOff, deliver, runOut } from "./deals";
 import { madeUpCrowd } from "./madeUp";
-import { askMaker, buy, insertNeed, makeOffer, openPost, rankFor, sellersOf, shownBy, stopPost, suggest, type Seller } from "./market";
-import { AMOUNTS, DAYS, HONEY_STEPS, MADE_UP_INSTALLS } from "./settings";
+import {
+  askAboutLess, askedFor, askForLess, askMaker, buy, givingOf, insertNeed, lessThan, makeOffer, openPost, rankFor, sellersOf, settleCounter, shownBy, stopPost, suggest, swapping, type Seller,
+} from "./market";
+import { AGREE_DAYS, AMOUNTS, DAYS, HONEY_STEPS, MADE_UP_INSTALLS } from "./settings";
 import { stepUp } from "./numbers";
-import { fillHive, locked, notLocked, paceOf, type Actor, type HiveOptions, type PostRow, type TradeRow } from "./store";
+import { madeUpTakes, swapFor } from "./swap";
+import { handIn, runOutSwaps, sayGood } from "./swapDeals";
+import { fillHive, installOf, locked, notLocked, paceOf, type Actor, type HiveOptions, type OfferRow, type PostRow, type TradeRow } from "./store";
 
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)]!;
 const shuffled = <T>(list: readonly T[]): T[] => list.map((v) => ({ v, at: Math.random() })).sort((a, b) => a.at - b.at).map((x) => x.v);
 
 const FREE_OFFERS = 2;
 const PAID_OFFERS = 3;
+/** For a need that also takes swaps. One that takes nothing else gets PAID_OFFERS of them. */
+const SWAP_OFFERS = 2;
 /** The most made-up buyers for one skill in a day, so an open window doesn't fill the tables. */
 const BUYERS_A_DAY = 6;
 
@@ -31,10 +37,12 @@ export async function move(sql: Sql, me: Actor, o: HiveOptions): Promise<void> {
   const madeUp = o.madeUp ?? MADE_UP_INSTALLS;
   if (madeUp > 0) await fillHive(sql, me, madeUpCrowd(madeUp));
   await runOut(sql, me.hive);
+  await runOutSwaps(sql, me.hive);
   await endOldSignals(sql, me.hive);
   await pickUp(sql, me.hive, o);
   if (madeUp > 0) await madeUpBuyers(sql, me, o);
   await bringOffers(sql, me.hive, o);
+  await answerCounters(sql, me.hive, o);
   await chooseOffers(sql, me.hive, o);
   await nextSteps(sql, me.hive, o);
 }
@@ -106,7 +114,7 @@ async function bringOffers(sql: Sql, hive: string, o: HiveOptions): Promise<void
     const all = await sellersOf(sql, hive, need.skill);
     const fits = (s: Seller) => {
       const honey = s.terms.honey * Number(need.amount);
-      return s.actor.id !== need.install_id && !had.has(s.actor.id) && s.terms.days <= Number(need.days)
+      return need.swap !== "only" && s.actor.id !== need.install_id && !had.has(s.actor.id) && s.terms.days <= Number(need.days)
         && (need.pay !== "free" || honey === 0) && (need.pay !== "honey" || honey > 0)
         // A person's offer over the limit goes out too and is simply never suggested. If it didn't, a
         // few installs with different prices could read off what somebody is willing to pay.
@@ -121,11 +129,45 @@ async function bringOffers(sql: Sql, hive: string, o: HiveOptions): Promise<void
       ...madeUp.filter((s) => s.terms.honey === 0).slice(0, FREE_OFFERS),
       ...madeUp.filter((s) => s.terms.honey > 0).slice(0, PAID_OFFERS),
     ];
+    await bringSwaps(sql, need, all, new Set([...had, ...people.map((s) => s.actor.id), ...few.map((s) => s.actor.id), need.install_id]), from.some((f) => f.by === "made_up"), o);
     for (const s of shuffled([...people, ...few])) {
       const shown = shownBy(s, all, o);
       if (!shown.ok || shown.days > Number(need.days)) continue;
       await makeOffer(sql, s, shown, need.install_id, { needId: need.id, skill: need.skill, amount: Number(need.amount) }, paceOf(o).gather, o);
     }
+  }
+}
+
+/**
+ * Offers to work in return for work. A person who asked for honey as well makes their offer in honey
+ * (it is one offer for each), so theirs comes here only when a swap is all that is wanted.
+ */
+async function bringSwaps(sql: Sql, need: NeedRow, all: readonly Seller[], not: ReadonlySet<string>, madeUpCame: boolean, o: HiveOptions): Promise<void> {
+  const giving = await givingOf(sql, need, o);
+  if (!giving) return;
+  const could = swapping(all, o, need.install_id).filter(({ seller, shown }) => !not.has(seller.actor.id) && shown.days <= Number(need.days)
+    && swapFor({ honey: shown.honey, amount: Number(need.amount) }, giving.shown.honey));
+  const people = could.filter((x) => x.seller.actor.kind === "person"), few = madeUpCame ? [] : shuffled(could.filter((x) => x.seller.actor.kind === "made_up"));
+  // As with honey, a made-up buyer hears from the person and at most one other.
+  const some = need.by === "made_up" && people.length + not.size > 1 ? (Math.random() < 0.5 ? 0 : 1) : need.swap === "only" ? PAID_OFFERS : SWAP_OFFERS;
+  for (const { seller, shown } of shuffled([...people, ...few.slice(0, some)])) {
+    await makeOffer(sql, seller, shown, need.install_id, { needId: need.id, skill: need.skill, amount: Number(need.amount) }, paceOf(o).gather, o, giving);
+  }
+}
+
+/** Somebody asked for less. A made-up maker answers by itself, a person has a question waiting; no answer is a no. */
+async function answerCounters(sql: Sql, hive: string, o: HiveOptions): Promise<void> {
+  const asked = await sql<OfferRow & { by: Actor["kind"]; due: boolean; over: boolean; waits: boolean; broken: boolean }>`
+    SELECT f.*, i.kind AS by, f.counter_at <= now() - make_interval(secs => ${paceOf(o).work}) AS due, f.counter_at < now() - make_interval(days => ${AGREE_DAYS}) AS over,
+           f.counter_at < now() - make_interval(secs => ${BROKEN_OFF}) AS broken,
+           EXISTS (SELECT 1 FROM buzzy_hive_asks a WHERE a.subject = 'counter:' || f.id AND a.state = 'waiting') AS waits
+      FROM buzzy_hive_offers f JOIN buzzy_hive_installs i ON i.id = f.from_install WHERE f.hive = ${hive} AND f.state = 'waiting' AND f.counter_state = 'asked'`;
+  for (const f of asked) {
+    const maker = await installOf(sql, f.from_install);
+    if (!maker) continue;
+    if (f.over) await settleCounter(sql, maker, f.id, false, o);
+    else if (f.by === "made_up") { if (f.due) await settleCounter(sql, maker, f.id, madeUpTakes(askedFor(f), Number(f.counter_to)), o); }
+    else if (!f.waits && f.broken) await askAboutLess(sql, maker, f, o);
   }
 }
 
@@ -150,12 +192,26 @@ async function madeUpBuyers(sql: Sql, me: Actor, o: HiveOptions): Promise<void> 
     if (!buyers.length) continue;
     const b = pick(buyers);
     const buyer: Actor = { id: b.id, userId: b.user_id, hive: me.hive, kind: "made_up" };
-    const need = await insertNeed(sql, buyer, {
+    // Whoever also takes work in return hears about that half of the time.
+    const swap = s.swap_ok && Math.random() < 0.5 ? await swapFrom(sql, s, amount) : null;
+    const need = await insertNeed(sql, swap?.buyer ?? buyer, {
+      ...(swap ? { swap: "only" as const, give: swap.give } : {}),
       skill: s.skill, amount, days: pick(DAYS.filter((d) => d >= Math.max(7, Number(s.days)))), pay: "either",
       maxHoney: stepUp(HONEY_STEPS, Math.max(price, 10)), matters: pick(["best", "time", "honey"] as const),
     });
     await openPost(sql, need.id, o);
   }
+}
+
+/** A made-up install that can give about as much in return for this many pieces of this skill. */
+async function swapFrom(sql: Sql, s: PostRow, amount: number): Promise<{ buyer: Actor; give: string } | null> {
+  const rows = await sql<{ id: string; user_id: string; skill: string; honey: number }>`
+    SELECT i.id, i.user_id, k.t->>'skill' AS skill, (k.t->>'honey')::int AS honey
+      FROM buzzy_hive_installs i CROSS JOIN LATERAL jsonb_array_elements(i.skills) AS k(t) WHERE i.hive = ${s.hive} AND i.kind = 'made_up' AND k.t->>'skill' <> ${s.skill}`;
+  const fair = rows.filter((r) => swapFor({ honey: Number(s.honey), amount }, Number(r.honey)));
+  if (!fair.length) return null;
+  const r = pick(fair);
+  return { buyer: { id: r.id, userId: r.user_id, hive: s.hive, kind: "made_up" }, give: r.skill };
 }
 
 /** Offers have had time to come in: a person gets a suggestion, a made-up install just takes the best one. */
@@ -168,12 +224,19 @@ async function chooseOffers(sql: Sql, hive: string, o: HiveOptions): Promise<voi
       if (!waiting.length) await suggest(sql, by, need, o);
       continue;
     }
-    const best = (await rankFor(sql, need)).pick;
-    if (best) await buy(sql, by, best, o);
+    const ranked = await rankFor(sql, need);
+    // Told no to less, a made-up buyer comes back for the offer as it was: that is what there is to practise.
+    const best = ranked.rows.find((r) => r.counter_state === "no") ?? ranked.rows.find((r) => r.id === ranked.pick);
+    // While somebody thinks about less, the made-up buyer waits, as a person would.
+    if (!best || ranked.rows.some((r) => r.counter_state === "asked")) continue;
+    const less = lessThan(best)[0];
+    const maker = less && Math.random() < (o.counters ?? 0) ? await installOf(sql, best.from_install) : null;
+    if (less && maker?.kind === "person" && await askForLess(sql, by, best.id, less, o).then(() => true, () => false)) continue;
+    await buy(sql, by, best.id, o);
   }
   // A made-up need nobody could answer goes away again, so the next one can come.
   const stale = (await openNeeds(sql, hive, gather * 10 + 1)).filter((n) => n.by === "made_up");
-  for (const need of stale) await stopPost(sql, actorOf(need), "need", need.id, "ended").catch(() => null);
+  for (const need of stale) if (!(await sql`SELECT 1 FROM buzzy_hive_offers WHERE need_id = ${need.id} AND state = 'waiting' AND counter_state = 'asked'`).length) await stopPost(sql, actorOf(need), "need", need.id, "ended").catch(() => null);
 }
 
 /** The made-up side of each trade takes its next step, and approved work is handed over. */
@@ -188,10 +251,26 @@ async function nextSteps(sql: Sql, hive: string, o: HiveOptions): Promise<void> 
     const buyer: Actor = { id: t.buyer_install, userId: t.to_user_id, hive, kind: t.buyer_kind };
     if (t.state === "agreeing" && t.seller_kind === "made_up") {
       if ((await agree(sql, seller, t.id, o)) === "no_honey") await callOff(sql, t.id, "not_enough_honey", false);
+    } else if (t.give_skill && t.state !== "agreeing") {
+      await nextInSwap(sql, t, seller, buyer, o);
     } else if (t.state === "making" && (t.seller_kind === "made_up" || t.approved)) {
       await deliver(sql, seller, t.id, o);
     } else if (t.state === "delivered" && t.buyer_kind === "made_up") {
       await accept(sql, buyer, t.id, pick([5, 5, 5, 4, 4, 3]));
+    }
+  }
+}
+
+/** Each made-up side of a swap hands in its part, or looks at what came. A person's part goes in by itself only under an approval. */
+async function nextInSwap(sql: Sql, t: TradeRow, seller: Actor, buyer: Actor, o: HiveOptions): Promise<void> {
+  for (const [who, mine, theirs] of [[seller, t.seller_half, t.buyer_half], [buyer, t.buyer_half, t.seller_half]] as const) {
+    if (t.state === "making" && mine === "making") {
+      const may = who.kind === "made_up" || (await sql`
+        SELECT 1 FROM buzzy_hive_asks a WHERE a.install_id = ${who.id} AND a.category = 'hive_swap' AND a.state = 'yes' AND a.decided_by = 'approval'
+           AND (a.trade_id = ${t.id} OR a.offer_id = ${t.offer_id})`).length > 0;
+      if (may) await handIn(sql, who, t.id, o);
+    } else if (t.state === "delivered" && theirs === "in" && who.kind === "made_up") {
+      await sayGood(sql, who, t.id, pick([5, 5, 5, 4, 4, 3]));
     }
   }
 }

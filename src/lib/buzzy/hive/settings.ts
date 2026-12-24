@@ -48,6 +48,9 @@ export const SIGNAL_DAYS = 30;
 export const AGREE_DAYS = 3;
 export const LOOK_AT_DAYS = 7;
 
+/** How often a made-up buyer first asks a person for less, from 0 to 1. The app uses it; tests say their own. */
+export const PRACTICE_COUNTERS = 0.3;
+
 /**
  * Amounts, days and honey go out in these steps only. "37 honey" would be a fingerprint; "40 or
  * less" is something many people say.

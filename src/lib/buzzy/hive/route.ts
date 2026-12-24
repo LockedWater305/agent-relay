@@ -8,10 +8,11 @@ import type { Sql } from "@/lib/db";
 import { lockdownState } from "../lockdown";
 import { CATALOGUE } from "./catalogue";
 import { accept, deliver, giveItBack } from "./deals";
-import { addNeed, addSkill, answerAsk, answerOffer, look, refuse, Refusal, stopPost, type Outcome } from "./market";
+import { addNeed, addSkill, answerAsk, answerOffer, askForLess, look, refuse, Refusal, stopPost, type Outcome } from "./market";
 import { leaveHive, move } from "./move";
 import { isId } from "./numbers";
 import { myInstall, purseOf, type Actor, type HiveOptions } from "./store";
+import { handIn, sayGood, sendBack, stopSwap } from "./swapDeals";
 import type { Reply } from "./types";
 import { askViews, emptyMarket, honeyLines, marketView, needView, offerView, questionFor, readOffer, readTrade, skillView } from "./views";
 import { RETURN_REASONS, SAYS } from "./words";
@@ -96,6 +97,11 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
 
   if (what === "asks" && !act) return reply(200, await answered(sql, me, id, body, o));
   if (what === "offers" && act === "answer") {
+    // Not a yes and not a no: the offer stays, with a question to its maker.
+    if (wordOf(body, "answer") === "less") {
+      await askForLess(sql, me, id, wordOf(body, "to"), o);
+      return reply(200, await outcome(sql, me, { offerId: id }));
+    }
     return reply(200, await outcome(sql, me, await answerOffer(sql, me, id, body, o)));
   }
   if (what === "question" && !act) {
@@ -116,16 +122,18 @@ async function answer(sql: Sql, userId: string, method: string, parts: string[],
       if (!t) throw refuse.notNow();
       return reply(200, { ok: true, trade: await readTrade(sql, me, id), honey: (await purseOf(sql, me.id)).honey });
     };
-    if (act === "deliver") return done(await deliver(sql, me, id, o));
+    // A honey trade and a swap each have their own step, and each leaves the other's alone.
+    if (act === "deliver") return done((await deliver(sql, me, id, o)) ?? (await handIn(sql, me, id, o)));
+    if (act === "stop") return done(await stopSwap(sql, me, id));
     if (act === "accept") {
       const stars = wordOf(body, "stars") ?? null;
       if (stars !== null && !(typeof stars === "number" && Number.isInteger(stars) && stars >= 1 && stars <= 5)) throw refuse.bad();
-      return done(await accept(sql, me, id, stars as number | null));
+      return done((await accept(sql, me, id, stars as number | null)) ?? (await sayGood(sql, me, id, stars as number | null)));
     }
     if (act === "return") {
       const reason = wordOf(body, "reason");
       if (!(RETURN_REASONS as readonly unknown[]).includes(reason)) throw refuse.bad();
-      return done(await giveItBack(sql, me, id, reason as string));
+      return done((await giveItBack(sql, me, id, reason as string)) ?? (await sendBack(sql, me, id, reason as string)));
     }
   }
   throw refuse.notFound();

@@ -7,7 +7,8 @@ export type NeedState = "asking" | "open" | "closed" | "stopped" | "ended";
 export type SkillState = "asking" | "open" | "stopped";
 export type OfferState = "waiting" | "yes" | "no" | "gone";
 export type TradeState = "agreeing" | "making" | "delivered" | "done" | "returned" | "called_off";
-export type Pay = "either" | "free" | "honey";
+/** "swap": only for work in return. */
+export type Pay = "either" | "free" | "honey" | "swap";
 export type Matters = "best" | "time" | "honey";
 
 /** A track record as others see it: ranges only. */
@@ -23,15 +24,21 @@ export interface NeedView {
   skill: string; skillName: string; words: string;
   amount: number; days: number; pay: Pay; maxHoney: number | null;
   until: string; state: NeedState;
+  /** Also (or only) for work in return. Which work is on `give`, and only on your own. */
+  swap: "only" | "also" | null;
   /** Only on your own. */
   matters?: Matters;
   offers?: number;
+  /** What you'd make in return. `on`: you still offer it, so new swaps can come in. */
+  give?: { skill: string; skillName: string; on: boolean } | null;
 }
 
 export interface SkillView {
   id: string; mine: true; skill: string; skillName: string; words: string;
   /** For one piece. */
   honey: number; days: number; record: TrackRecord | null; until: string; state: SkillState;
+  /** You also take work in return for it. */
+  swaps: boolean;
 }
 
 export interface OfferView {
@@ -40,7 +47,15 @@ export interface OfferView {
   /** For the whole job. */
   honey: number; split: Split | null; record: TrackRecord | null; days: number;
   state: OfferState; tradeId: string | null; auto: boolean;
+  /** How it is paid. A swap has honey 0 and is not free. */
+  pay: "free" | "honey" | "swap";
+  /** A swap made to you: what you would make in return, and what you'd ask for that in honey. Null on your own offers. */
+  swap: { skill: string; skillName: string; title: string; days: number; worth: number } | null;
+  /** Asking for less, once: what you may ask for, or what you asked and what came of it. Null on your own offers. */
+  counter: { choices: CounterChoice[]; asked: CounterChoice | null; state: "asked" | "yes" | "no" | null } | null;
 }
+/** `value` is honey for the whole job, or pieces in a swap. */
+export interface CounterChoice { value: number; words: string }
 
 export interface IdeaView {
   id: string; needId: string; title: string; why: string;
@@ -55,6 +70,8 @@ export interface AskView {
   honey: number; canBeGeneral: boolean;
   needId: string | null; skillId: string | null; offerId: string | null; tradeId: string | null;
   at: string;
+  /** Somebody asks for less than you offered. Asked each time, whatever was approved. */
+  counter: boolean;
 }
 
 export interface QuestionView { id: string; line: string; kind: "permission"; detail: string; offerId: string | null }
@@ -66,6 +83,16 @@ export interface TradeView {
   skill: string; title: string; honey: number; split: Split | null;
   state: TradeState; paused: boolean; turn: "you" | "them" | null;
   days: number; delivery: Delivery | null; why: string | null; stars: number | null;
+  /** A swap: both parts, from where you stand. In one, `title` and `skill` are the seller's part. */
+  swap: { make: PartView; get: PartView } | null;
+  /** You can stop it now, and each side keeps its own. */
+  canStop: boolean;
+}
+/** "making", "in" (BeeZilla keeps it, nobody has it yet) or "good" (the one it is for said so). */
+export interface PartView {
+  skill: string; title: string; days: number; state: "making" | "in" | "good"; stars: number | null;
+  /** Only of the part you get. */
+  record: TrackRecord | null; delivery: Delivery | null;
 }
 
 export interface NoteView { id: number; at: string; line: string }

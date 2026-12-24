@@ -41,6 +41,9 @@ async function main() {
     assert.match(needs[1]!, /^need,infographics,2,7,either,40,,/);
     const trades = await lines(zip, "hive_practice_trades.csv");
     assert.match(trades[1]!, /^buying,infographics,2,/);
+    // A swap is in it too, in columns after the ones that were there.
+    assert.match(needs[0]!, /,created_at,swap,work_in_return$/);
+    assert.match(trades[0]!, /,created_at,swapped_for,swapped_pieces,stars_in_return$/);
     const said = [approvals, needs, trades].flat().join("\n");
     const others = await sql<{ id: string; user_number: string }>`
       SELECT i.id, p.user_number FROM buzzy_hive_installs i LEFT JOIN buzzy_hive_posts p ON p.install_id = i.id WHERE i.kind = 'made_up' AND i.user_id = ${ME}`;

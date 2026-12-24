@@ -10,11 +10,12 @@ import { CATEGORIES } from "../approvals";
 import { blend, trackRecord } from "./blend";
 import { kindOf } from "./catalogue";
 import { splitOf } from "./deals";
-import { rankFor, sellersOf, takeCategory } from "./market";
+import { askedFor, inWords, isCounter, lessThan, payOf, rankFor, sellersOf, takeCategory } from "./market";
 import { HIVE_REAL_TRADING } from "./settings";
+import { swapTurn } from "./swap";
 import { purseOf, type Actor, type AskRow, type HiveOptions, type OfferRow, type PostRow, type TradeRow } from "./store";
-import type { AskView, HoneyLine, IdeaView, Market, NeedView, NoteView, OfferView, QuestionView, SkillView, TradeView } from "./types";
-import { askLine, HONEY_WHY, lookWords, needWords, offerTitle, PRACTICE_ASK, recordWords, SAYS, skillWords, TRADE_WHY } from "./words";
+import type { AskView, HoneyLine, IdeaView, Market, NeedView, NoteView, OfferView, PartView, QuestionView, SkillView, TradeView } from "./types";
+import { askLine, counterLine, HONEY_WHY, lookWords, needWords, offerTitle, partWords, PRACTICE_ASK, PRACTICE_NOTE, recordWords, SAYS, skillWords, SWAP_KEPT, TRADE_WHY } from "./words";
 
 const iso = (v: unknown): string => (v instanceof Date ? v : new Date(String(v))).toISOString();
 /** A day, not a moment. */
@@ -23,31 +24,37 @@ const byId = <T extends { id: string }>(list: T[]): T[] => [...list].sort((a, b)
 
 const categoryNamed = (id: string) => CATEGORIES.find((c) => c.id === id);
 
-export function needView(p: PostRow, mine: boolean, offers = 0): NeedView {
-  const kind = kindOf(p.skill)!;
-  const n = { amount: Number(p.amount), days: Number(p.days), pay: p.pay, maxHoney: !mine || p.max_honey === null ? null : Number(p.max_honey) };
+/** `giving`: the kinds of work this person has up, to say on their own need whether new swaps can come in. */
+export function needView(p: PostRow, mine: boolean, offers = 0, giving?: ReadonlySet<string>): NeedView {
+  const kind = kindOf(p.skill)!, give = mine && p.swap ? kindOf(p.give_skill) : null;
+  const n = { amount: Number(p.amount), days: Number(p.days), pay: p.swap === "only" ? "swap" as const : p.pay, swap: p.swap ?? null, maxHoney: !mine || p.max_honey === null ? null : Number(p.max_honey) };
   return {
     id: p.id, who: p.user_number, install: p.install_number, mine, skill: kind.id, skillName: kind.name, words: needWords(kind, n), ...n,
-    until: day(p.ends_at), state: p.state, ...(mine ? { matters: p.matters, offers } : {}),
+    until: day(p.ends_at), state: p.state, ...(mine ? { matters: p.matters, offers, give: give ? { skill: give.id, skillName: give.name, on: giving?.has(give.id) ?? true } : null } : {}),
   };
 }
 
 export function skillView(p: PostRow): SkillView {
   const kind = kindOf(p.skill)!;
   const record = trackRecord({ delivered: Number(p.delivered), starsSum: Number(p.stars_sum), starsCount: Number(p.stars_count) });
-  const t = { honey: Number(p.honey), days: Number(p.days), record };
+  const t = { honey: Number(p.honey), days: Number(p.days), record, swaps: !!p.swap_ok };
   return { id: p.id, mine: true, skill: kind.id, skillName: kind.name, words: skillWords(kind, t), ...t, until: day(p.ends_at),
     // One that ran out reads as stopped: either way it is down, and the person can put it up again.
     state: p.state === "asking" || p.state === "open" ? p.state : "stopped" };
 }
 
 export function offerView(f: OfferRow, mine: boolean, tradeId: string | null): OfferView {
-  const kind = kindOf(f.skill)!;
+  const kind = kindOf(f.skill)!, give = kindOf(f.give_skill);
   const honey = Number(f.honey);
+  const choice = (value: number) => ({ value, words: inWords(f, value) });
   return {
-    id: f.id, needId: f.need_id, who: f.user_number, install: f.install_number, mine, category: mine ? "hive_offer" : takeCategory(honey),
+    id: f.id, needId: f.need_id, who: f.user_number, install: f.install_number, mine, category: mine ? "hive_offer" : takeCategory(f),
     skill: kind.id, title: offerTitle(kind, Number(f.amount)), does: `${kind.about}.`, honey, split: honey > 0 ? splitOf(honey) : null,
     record: f.record ?? null, days: Number(f.days), state: f.state, tradeId, auto: mine && f.auto,
+    pay: payOf(f),
+    // Not on somebody's own offer: what the other one would give is told with the question, after a yes.
+    swap: !mine && give ? { skill: give.id, skillName: give.name, title: offerTitle(give, Number(f.give_amount)), days: Number(f.give_days), worth: Number(f.give_worth) } : null,
+    counter: mine ? null : { choices: lessThan(f).map(choice), asked: f.counter_to ? choice(Number(f.counter_to)) : null, state: f.counter_state ?? null },
   };
 }
 
@@ -57,30 +64,74 @@ export function tradeView(t: TradeRow & { paused?: boolean }, me: Actor): TradeV
   const honey = Number(t.honey);
   const seller = selling ? "you" as const : "them" as const;
   const buyer = selling ? "them" as const : "you" as const;
+  const swap = t.give_skill ? partsOf(t, selling) : null;
   return {
     id: t.id, side: selling ? "selling" : "buying",
     who: selling ? t.buyer_user_number : t.seller_user_number, install: selling ? t.buyer_install_number : t.seller_install_number,
     skill: kind.id, title: offerTitle(kind, Number(t.amount)), honey,
     split: honey > 0 ? { maker: Number(t.maker_honey), platform: Number(t.bee_honey) } : null,
     state: t.state, paused: !!t.paused,
-    turn: t.paused ? null : t.state === "agreeing" || t.state === "making" ? seller : t.state === "delivered" ? buyer : null,
-    days: Number(t.days), delivery: t.delivery ?? null, why: t.why ? TRADE_WHY[t.why] ?? null : null, stars: t.stars === null ? null : Number(t.stars),
+    turn: t.paused ? null : t.give_skill ? swapTurn({ state: t.state, seller: t.seller_half!, buyer: t.buyer_half! }, selling ? "seller" : "buyer") : t.state === "agreeing" || t.state === "making" ? seller : t.state === "delivered" ? buyer : null,
+    days: Number(t.days), delivery: swap ? swap.get.delivery : t.delivery ?? null, why: t.why ? TRADE_WHY[t.why] ?? null : null, stars: swap ? swap.get.stars : t.stars === null ? null : Number(t.stars),
+    swap, canStop: !!swap && t.state === "making" && !t.paused,
   };
+}
+
+/** Both parts of a swap, from where this person stands. What came shows once both parts are in, and until the end. */
+function partsOf(t: TradeRow, selling: boolean): NonNullable<TradeView["swap"]> {
+  const sellers = { skill: t.skill, amount: t.amount, days: t.days, half: t.seller_half, stars: t.stars };
+  const buyers = { skill: t.give_skill!, amount: t.give_amount!, days: t.give_days!, half: t.buyer_half, stars: t.give_stars };
+  const part = (p: typeof buyers): PartView => ({
+    skill: p.skill, title: offerTitle(kindOf(p.skill)!, Number(p.amount)), days: Number(p.days), state: p.half ?? "making",
+    stars: p.stars === null ? null : Number(p.stars), record: null, delivery: null,
+  });
+  const get = part(selling ? buyers : sellers);
+  // The buyer read the maker's record on the offer. The maker hears the buyer's here.
+  if (selling) get.record = t.give_record ?? null;
+  if (t.state === "delivered" || t.state === "done") get.delivery = { title: get.title, pieces: Number(selling ? t.give_amount : t.amount), note: PRACTICE_NOTE };
+  return { make: part(selling ? sellers : buyers), get };
 }
 
 /** What each waiting question is about, with the exact words that go out after a yes. */
 export async function askViews(sql: Sql, me: Actor, asks: readonly AskRow[], o: HiveOptions): Promise<AskView[]> {
   const out: AskView[] = [];
   for (const a of asks) {
-    const kind = kindOf(a.skill);
     const c = categoryNamed(a.category);
     if (!c) continue;
+    const counter = isCounter(a);
     out.push({
-      id: a.id, category: a.category, name: c.name, risk: c.risk, line: askLine(a.category, kind, Number(a.honey)), words: await wordsFor(sql, me, a, o),
-      honey: Number(a.honey), canBeGeneral: c.canBeGeneral, needId: a.need_id, skillId: a.skill_id, offerId: a.offer_id, tradeId: a.trade_id, at: iso(a.created_at),
+      id: a.id, category: a.category, name: c.name, risk: c.risk, ...(await saysFor(sql, me, a, o)),
+      honey: Number(a.honey), counter, canBeGeneral: c.canBeGeneral && !counter, needId: a.need_id, skillId: a.skill_id, offerId: a.offer_id, tradeId: a.trade_id, at: iso(a.created_at),
     });
   }
   return out;
+}
+
+/** The question, and what a yes to it means. A swap and "for less?" read their terms from the offer or the trade. */
+async function saysFor(sql: Sql, me: Actor, a: AskRow, o: HiveOptions): Promise<{ line: string; words: string }> {
+  const kind = kindOf(a.skill);
+  if (isCounter(a)) {
+    const f = (await sql<OfferRow>`SELECT * FROM buzzy_hive_offers WHERE id = ${a.offer_id}`)[0];
+    if (!f || !kind) return { line: askLine(a.category, kind, 0), words: "" };
+    const was = inWords(f, askedFor(f)), now = inWords(f, Number(f.counter_to)), title = offerTitle(kind, Number(f.amount));
+    const s = splitOf(Number(f.counter_to));
+    const deal = f.give_skill ? `${partWords("You make", title, Number(f.days))} ${partWords("You get", now, Number(f.give_days), f.give_record)} ${SWAP_KEPT}`
+      : `You make ${title} and get ${s.maker} trial honey when they're happy with it; BeeZilla keeps ${s.platform}.`;
+    return { line: counterLine(kind, was, now), words: `Yes is a deal: ${deal[0]!.toLowerCase()}${deal.slice(1)} No leaves your offer at ${was}.` };
+  }
+  if (a.category !== "hive_swap") return { line: askLine(a.category, kind, Number(a.honey)), words: await wordsFor(sql, me, a, o) };
+  // The offer and the trade name the same things. On the trade I'm the one who makes `skill`, on the offer the one who gets it.
+  const t = a.trade_id ? (await sql<TradeRow>`SELECT * FROM buzzy_hive_trades WHERE id = ${a.trade_id}`)[0] : null;
+  const f = !a.trade_id && a.offer_id ? (await sql<OfferRow>`SELECT * FROM buzzy_hive_offers WHERE id = ${a.offer_id}`)[0] : null;
+  const x = t ?? f, theirs = kindOf(x?.skill), give = kindOf(x?.give_skill);
+  if (!x || !theirs || !give) return { line: askLine(a.category, kind, 0), words: "" };
+  const maker = { kind: theirs, title: offerTitle(theirs, Number(x.amount)), days: Number(x.days) };
+  const asker = { kind: give, title: offerTitle(give, Number(x.give_amount)), days: Number(x.give_days) };
+  const [make, get, record] = t ? [maker, asker, t.give_record] : [asker, maker, f!.record];
+  return {
+    line: askLine(a.category, get.kind, 0, make.kind),
+    words: `${partWords("You make", make.title, make.days)} ${partWords("You get", get.title, get.days, record)} ${SWAP_KEPT}`,
+  };
 }
 
 async function wordsFor(sql: Sql, me: Actor, a: AskRow, o: HiveOptions): Promise<string> {
@@ -98,7 +149,7 @@ async function wordsFor(sql: Sql, me: Actor, a: AskRow, o: HiveOptions): Promise
     const others = (await sellersOf(sql, me.hive, p.skill)).filter((s) => s.actor.id !== me.id).map((s) => s.terms);
     const b = blend({ honey: Number(p.honey), days: Number(p.days), delivered: Number(p.delivered), starsSum: Number(p.stars_sum), starsCount: Number(p.stars_count) },
       others, { crowdMin: o.crowdMin, alikeMin: o.alikeMin });
-    return b.ok ? skillWords(kind, b) : SAYS.crowd;
+    return b.ok ? skillWords(kind, { ...b, swaps: p.swap_ok }) : SAYS.crowd;
   }
   if (a.offer_id) {
     const f = (await sql<OfferRow>`SELECT * FROM buzzy_hive_offers WHERE id = ${a.offer_id}`)[0];
@@ -167,7 +218,7 @@ export async function marketView(sql: Sql, me: Actor, o: HiveOptions): Promise<M
   const trades = await sql.query<TradeRow & { paused: boolean }>(
     `SELECT t.*, ${PAUSED} FROM buzzy_hive_trades t WHERE $1::text IN (t.seller_install, t.buyer_install)
       ORDER BY (t.state IN ('agreeing', 'making', 'delivered')) DESC, t.updated_at DESC LIMIT 60`, [me.id]);
-  const waiting = await waitingAsks(sql, me);
+  const waiting = await waitingAsks(sql, me), giving = new Set(mySkills);
   const purse = await purseOf(sql, me.id);
 
   const myNeeds = posts.filter((p) => p.kind === "need");
@@ -182,14 +233,14 @@ export async function marketView(sql: Sql, me: Actor, o: HiveOptions): Promise<M
     ideas.push({
       id: need.id, needId: need.id, title: `Best offer for ${kindOf(need.skill)!.name}`,
       why: chosen.id === ranked.pick ? ranked.why : "Suggested when the first offers were in. Another one may suit you better now.",
-      offerIds: [chosen.id, ...ranked.ids.filter((i) => i !== chosen.id)], pick: chosen.id, category: takeCategory(Number(chosen.honey)), askId: ask?.id ?? null,
+      offerIds: [chosen.id, ...ranked.ids.filter((i) => i !== chosen.id)], pick: chosen.id, category: takeCategory(chosen), askId: ask?.id ?? null,
     });
   }
   const notes = await sql<{ id: number; line: string; created_at: unknown }>`
     SELECT id, line, created_at FROM buzzy_hive_notes WHERE install_id = ${me.id} ORDER BY id DESC LIMIT 20`;
   return {
     ok: true, locked: false, trial: true, realTrading: HIVE_REAL_TRADING, honey: purse.honey, held: purse.held,
-    needs: [...myNeeds.map((p) => needView(p, true, count(p.id))), ...others.map((p) => needView(p, false))],
+    needs: [...myNeeds.map((p) => needView(p, true, count(p.id), giving)), ...others.map((p) => needView(p, false))],
     skills: posts.filter((p) => p.kind === "skill").map(skillView),
     offers: byId(offers).map((f) => offerView(f, f.from_install === me.id, f.trade_id)),
     ideas, asks: await askViews(sql, me, waiting, o), question: await questionFor(sql, me, o),

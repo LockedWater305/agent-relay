@@ -24,6 +24,9 @@
   function amt(n) { return Number(n).toLocaleString() + (trial() ? " trial honey" : " honey"); }
   function maker(t) { return t.split ? t.split.maker : t.honey; }
   function cut(t) { return t.split ? t.split.platform : 0; }
+  function dayz(n) { return n ? ", within " + n + (n === 1 ? " day" : " days") : ""; }
+  // Both parts of a swap in a few words: what you make first, because that is what it asks of you.
+  function name(t) { return t.swap ? t.swap.make.title + " for " + t.swap.get.title : t.title; }
   function para(cls) {
     var p = T.el("p", cls);
     Array.prototype.slice.call(arguments, 1).forEach(function (k) { if (k !== null && k !== "") p.appendChild(typeof k === "string" ? document.createTextNode(k) : k); });
@@ -142,13 +145,13 @@
   }
   function goodPanel(card, t) {
     return function (node) {
-      node.appendChild(T.words("p", "", !t.honey ? "It was free, so no honey moves. This finishes the trade."
+      node.appendChild(T.words("p", "", t.swap ? "When you\u2019ve both said so, you get " + t.swap.get.title + " and they get " + t.swap.make.title + ". Until then each keeps their own." : !t.honey ? "It was free, so no honey moves. This finishes the trade."
         : "The honey then goes to the maker: " + amt(maker(t)) + " to them" + (cut(t) ? ", " + cut(t) + " to BeeZilla." : ".")));
       node.appendChild(T.words("p", "bzt-ask", "How good is it? You can skip this."));
       var stars = pickOne("bz-fold bzt-stars", "How good is it, from 1 to 5", "stars:" + t.id, STARS.map(function (w, i) { return [String(i + 1), String(i + 1), ", " + w]; }));
       node.appendChild(stars);
       node.appendChild(T.words("p", "bzx-hint", "1 is poor, 5 is great."));
-      var said = t.honey ? "Done. " + amt(maker(t)) + " went to the maker" + (cut(t) ? " and " + cut(t) + " to BeeZilla." : ".") : "Done. This trade is finished.";
+      var said = t.swap ? (t.swap.make.state === "good" ? "Done. You each have the other\u2019s work." : "Thanks. It\u2019s done when they say yours is good too.") : t.honey ? "Done. " + amt(maker(t)) + " went to the maker" + (cut(t) ? " and " + cut(t) + " to BeeZilla." : ".") : "Done. This trade is finished.";
       node.appendChild(T.fold("Finish: " + t.title, [
         T.button("Finish", "is-yes", function () {
           var n = picked(stars);
@@ -162,16 +165,26 @@
   }
   function backPanel(card, t) {
     return function (node) {
-      node.appendChild(T.words("p", "", "What\u2019s wrong with it?" + (t.honey ? " Your " + amt(t.honey) + " comes back to you." : "")));
+      node.appendChild(T.words("p", "", "What\u2019s wrong with it?" + (t.swap ? " The swap then ends, and you each keep your own work." : t.honey ? " Your " + amt(t.honey) + " comes back to you." : "")));
       var why = pickOne("bzt-why", "What\u2019s wrong with it", "why:" + t.id, REASONS);
       node.appendChild(why);
       node.appendChild(T.fold("Send it back: " + t.title, [
         T.button("Send it back", "is-yes", function () {
           var r = picked(why);
           if (!r) { T.say("Pick what\u2019s wrong with it first.", true); why.querySelector("input").focus({ preventScroll: true }); return; }
-          send(card, t, "return", { reason: r }, "Sent back." + (t.honey ? " Your " + amt(t.honey) + " came back to you." : ""));
+          send(card, t, "return", { reason: r }, "Sent back." + (t.swap ? " You each keep your own work." : t.honey ? " Your " + amt(t.honey) + " came back to you." : ""));
         }, { "data-key": t.id + ":sendback" }),
         T.button("Not now", "", function () { shutPanel(true); }, { "data-key": t.id + ":back-notnow" }),
+      ]));
+    };
+  }
+
+  function stopPanel(card, t) {
+    return function (node) {
+      node.appendChild(T.words("p", "", "Stop this swap? You each keep your own work, and nobody gets the other\u2019s."));
+      node.appendChild(T.fold("Stop the swap: " + name(t), [
+        T.button("Stop it", "is-yes", function () { send(card, t, "stop", {}, "Stopped. You each keep your own work."); }, { "data-key": t.id + ":stopnow" }),
+        T.button("Not now", "", function () { shutPanel(true); }, { "data-key": t.id + ":stop-notnow" }),
       ]));
     };
   }
@@ -179,9 +192,34 @@
   // ── one trade ────────────────────────────────────────────────────────────
   // What the person gets for it, or what it costs them, split out.
   function price(t) {
+    if (t.swap) return para("bzt-meta", "You make " + t.swap.make.title + dayz(t.swap.make.days) + ". You get " + t.swap.get.title + ".");
     if (!t.honey) return para("bzt-meta", T.honey(0));
     if (t.selling) return para("bzt-meta", T.honey(t.honey), ": " + maker(t) + " to you" + (cut(t) ? ", " + cut(t) + " to BeeZilla" : ""));
     return para("bzt-meta", T.honey(t.honey), ": " + maker(t) + " to the maker" + (cut(t) ? ", " + cut(t) + " to BeeZilla" : ""));
+  }
+  function opener(li, t) {
+    return function (what, label, cls, fill) {
+      return T.button(label, cls, function (b) { openPanel(li, b, fill(li, t)); }, { "data-key": t.id + ":" + what, "aria-expanded": "false", "aria-controls": "bzt-q-" + what + "-" + t.id, "aria-label": label + ": " + name(t) });
+    };
+  }
+  // Your turn in a swap: hand in your part, or look at theirs. The way out is said and is one press away.
+  function yourSwap(li, t) {
+    var s = t.swap, open = opener(li, t);
+    li.appendChild(T.words("p", "bzt-meta", "A swap with " + T.who(t.who)));
+    li.appendChild(price(t));
+    if (t.state === "making") {
+      li.appendChild(T.words("p", "", s.get.state === "in" ? "Their part is in. BeeZilla keeps it until yours is in too." : "They\u2019re making theirs. BeeZilla keeps both parts until you\u2019ve both looked."));
+      li.appendChild(T.words("p", "bzx-hint", "If one of you stops, or a part isn\u2019t in on time, you each keep your own."));
+      li.appendChild(T.fold("Your part: " + name(t), [
+        T.button("Hand it over", "is-yes", function () { send(li, t, "deliver", {}, s.get.state === "in" ? "Both parts are in. Have a look at theirs." : "Handed over. BeeZilla keeps it until theirs is in too."); }, { "data-key": t.id + ":deliver", "aria-label": "Hand it over: " + s.make.title }),
+        t.canStop ? open("stop", "Stop", "", stopPanel) : null,
+      ]));
+    } else {
+      if (s.get.delivery) li.appendChild(delivery(s.get.delivery, t.id));
+      if (s.make.state === "good") li.appendChild(T.words("p", "", "They said yours is good."));
+      li.appendChild(T.fold("Your answer: " + name(t), [open("good", "Looks good", "is-yes", goodPanel), open("back", "Send it back", "", backPanel)]));
+    }
+    return li;
   }
   function delivery(d, id) {
     var box = T.el("div", "bzt-came"), n = Array.isArray(d.pieces) ? d.pieces.length : d.pieces;
@@ -193,17 +231,18 @@
   }
   function yours(x) {
     var li = T.el("li", "bzt-card"), t = x.trade, a = x.ask;
-    li.appendChild(T.words("h4", "", a ? a.line : t.title));
+    li.appendChild(T.words("h4", "", a ? a.line : name(t)));
     if (a) {
       var risk = para("bzt-meta", "Risk " + a.risk + " of 10");
       risk.appendChild(T.words("span", "bzx-sr", T.data().safestIsOne ? ". 10 is the riskiest." : ". 1 is the riskiest."));
       li.appendChild(risk);
       li.appendChild(T.words("p", "", a.words));
       if (t && t.split) li.appendChild(price(t));
-      li.appendChild(T.answers({ key: "ask:" + a.id, canBeGeneral: a.canBeGeneral, limit: a.category === "hive_buy", byNumber: a.category === "hive_work", about: a.line,
+      li.appendChild(T.answers({ key: "ask:" + a.id, canBeGeneral: a.canBeGeneral, limit: a.category === "hive_buy", byNumber: a.category === "hive_work" || a.category === "hive_swap", yes: a.category === "hive_swap" ? "Yes, swap" : null, about: a.line,
         answer: function (what, limitHoney) { return T.data().answerAsk(a.id, what, limitHoney); } }));
       return li;
     }
+    if (t.swap) return yourSwap(li, t);
     li.appendChild(T.words("p", "bzt-meta", (t.selling ? "You\u2019re making this for " : "Made for you by ") + T.who(t.who)));
     li.appendChild(price(t));
     if (t.selling && t.state === "making") {
@@ -211,9 +250,7 @@
       li.appendChild(T.button("Hand it over", "is-yes", function () { send(li, t, "deliver", {}, "Handed over. Now it\u2019s their turn to look at it."); }, { "data-key": t.id + ":deliver", "aria-label": "Hand it over: " + t.title }));
     } else if (!t.selling && t.state === "delivered") {
       if (t.delivery) li.appendChild(delivery(t.delivery, t.id));
-      var open = function (what, label, cls, fill) {
-        return T.button(label, cls, function (b) { openPanel(li, b, fill(li, t)); }, { "data-key": t.id + ":" + what, "aria-expanded": "false", "aria-controls": "bzt-q-" + what + "-" + t.id, "aria-label": label + ": " + t.title });
-      };
+      var open = opener(li, t);
       li.appendChild(T.fold("Your answer: " + t.title, [open("good", "Looks good", "is-yes", goodPanel), open("back", "Send it back", "", backPanel)]));
     } else li.appendChild(T.words("p", "", "BeeZilla will ask you about this one in a moment."));
     return li;
@@ -229,27 +266,30 @@
   }
   function turnWords(t) {
     if (t.paused) return "Paused while Lockdown is on.";
+    if (t.swap && t.state === "making") return "Yours is in, and BeeZilla keeps it. Waiting for theirs. If it isn\u2019t in on time, yours comes back to you and nobody saw it.";
+    if (t.swap && t.state === "delivered") return "You said theirs is good. Waiting for them to look at yours. If they don\u2019t, you each keep your own.";
     return "Waiting for them" + (t.state === "agreeing" ? " to say yes" : t.state === "making" ? " to finish it" : t.state === "delivered" ? " to look at it" : "") + ".";
   }
   function underWay(t) {
     var li = T.el("li", "bzt-way"), aside = t.state === "making" || t.state === "delivered";
-    li.appendChild(T.words("h4", "", t.title));
-    li.appendChild(para("bzt-meta", (t.selling ? "For " : "From ") + T.who(t.who) + ". ", T.honey(t.honey), !t.honey ? "" : aside ? " is set aside." : " once you both agree."));
+    li.appendChild(T.words("h4", "", name(t)));
+    li.appendChild(t.swap ? para("bzt-meta", "With " + T.who(t.who) + ". You make " + t.swap.make.title + ", they make " + t.swap.get.title + ".") : para("bzt-meta", (t.selling ? "For " : "From ") + T.who(t.who) + ". ", T.honey(t.honey), !t.honey ? "" : aside ? " is set aside." : " once you both agree."));
     li.appendChild(steps(t));
     li.appendChild(T.words("p", "bzt-turn", turnWords(t)));
+    if (t.swap && t.canStop) li.appendChild(opener(li, t)("stop", "Stop the swap", "is-quiet", stopPanel));
     return li;
   }
   function finished(t) {
     var li = T.el("li", "bzt-line"), what, honey = null;
     if (t.state === "done") {
-      what = "Done" + (t.stars ? (t.selling ? ", they gave it " : ", you gave it ") + t.stars + " of 5" : "");
-      honey = para("bzt-end", T.honey(t.selling ? maker(t) : t.honey), t.selling && t.honey ? " to you" : "");
+      what = "Done" + (t.stars ? (t.selling && !t.swap ? ", they gave it " : ", you gave it ") + t.stars + " of 5" : "");
+      honey = t.swap ? para("bzt-end", "You got " + t.swap.get.title) : para("bzt-end", T.honey(t.selling ? maker(t) : t.honey), t.selling && t.honey ? " to you" : "");
     } else {
       var back = t.state === "returned";
-      what = !t.why ? (back ? "Sent back" : "Called off") : (back ? /back/i : /called off/i).test(t.why) ? t.why : (back ? "Sent back. " : "Called off. ") + t.why;
-      honey = back && t.honey && !t.selling ? para("bzt-end", T.honey(t.honey), " came back") : para("bzt-end", "No honey moved");
+      what = !t.why ? (back ? "Sent back" : "Called off") : (back ? /back/i : /called off/i).test(t.why) ? t.why : (t.swap && back ? "Ended. " : back ? "Sent back. " : "Called off. ") + t.why;
+      honey = t.swap ? para("bzt-end", "You each kept your own") : back && t.honey && !t.selling ? para("bzt-end", T.honey(t.honey), " came back") : para("bzt-end", "No honey moved");
     }
-    li.appendChild(T.words("b", "", t.title));
+    li.appendChild(T.words("b", "", name(t)));
     li.appendChild(T.words("span", "bzt-what", what));
     li.appendChild(honey);
     return li;
