@@ -39,7 +39,8 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **Team account** | The account chosen in the account menu or Share → Selected team: My account or an active team. The browser remembers it for team management, document review and outbound approvals. Joining a team never changes the choice; profile, billing and other personal settings remain yours | "company", "colony" for an account |
 | **recipe** | A saved, re-runnable chain of steps made on the Idea Board | "workflow", "template" in UI copy |
 | **Honey Drops** | BeeZilla's credits; the place where they live is called **Honey** | "credits", "tokens" in UI copy |
-| **modes** | Open (green), Advocate (yellow), Lockdown (red): what may leave BeeZilla and be shared. Everyone starts on Advocate; Open asks first (`docs/decisions/the-modes-do-what-they-say.md`) | "privacy setting" alone |
+| **modes** | Lockdown (red), Advocate (yellow), Open (green): what may leave BeeZilla and be shared. One main setting, first in Settings. Everyone starts on Advocate; Open asks first (`docs/decisions/the-modes-do-what-they-say.md`, `docs/decisions/the-mode-is-a-main-setting.md`) | "privacy setting" alone |
+| **the mode's sign** | The button beside the settings gear, on every page, that shows the mode you are on in its colour and opens Settings at it | "pill", "chip", "privacy button" |
 | **build on** | Copy a board someone shares in Open into your own account, as a new conversation | "fork", "remix" in UI copy |
 | **send back** | Offer a board's owner what you added or improved on your copy; they accept or decline. Removals are never sent | "pull request", "merge" in UI copy |
 | **the cloud** | The person's BeeZilla account on the website (beezilla.net), as seen from the BeeZilla app on a computer | "server", "remote", "sync server" in UI copy |

@@ -53,5 +53,10 @@ Because Open now shares, two things follow:
 server's words), `scripts/test-open-boards-ui.mjs`, and the real-browser
 `scripts/probe-open-boards.mjs`.
 
+**Changed since:** where the mode is chosen. Since 2026-12-24 it is the first setting in Settings, with a
+sign beside the gear, not a pop-up on the Talk bar ([decision](the-mode-is-a-main-setting.md)). What each
+mode does, the words and the question before Open are as above; the question is drawn by
+`public/buzzy/mode-setting.js` now.
+
 **Supersedes:** the descriptions in `public/buzzy/privacy.js` from the roadmap's phase 5 (Open as
 the website's default, "Publishing is not switched on yet"; Advocate as "nothing is published").
