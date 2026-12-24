@@ -8,7 +8,7 @@
 // The real /api/buzzy handlers over PGlite; the provider is a stub, and any other address fails.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -178,6 +178,15 @@ try {
     });
     await ok("the app shows no plan of its own", async () => {
       assert.deepEqual((await call("GET", "/api/buzzy/entitlement")).json, { ok: true, plan: null, onThisComputer: true });
+      const nav = readFileSync(new URL("../public/buzzy/nav.js", import.meta.url), "utf8");
+      const at = nav.indexOf("    function planUnavailable(app) {");
+      const note = { textContent: "", hidden: false };
+      const paint = new Function("q", "sec", nav.slice(at, nav.indexOf("\n    }\n", at) + 6) + "\nreturn planUnavailable;")(() => note, () => note) as (app: boolean) => void;
+      paint(true);
+      assert.match(note.textContent, /on this computer uses the AI connected in its Settings/);
+      paint(false);
+      assert.match(note.textContent, /couldn\u2019t be loaded/);
+      assert.match(nav, /planUnavailable\(!!\(d && d\.ok && d\.onThisComputer\)\)/);
     });
   }
 
