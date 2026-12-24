@@ -1,0 +1,38 @@
+/* The Hive window's views (hive.js, hive-offers.js, hive-trades.js), inside #bzHive (agents.css).
+   Everything here is named bzx-. No rounded corners (shapes.css) and nothing wider than the window. */
+#bzHive .bzx-views { flex: 0 0 auto; padding: 10px 14px 0; }
+#bzHive .bzx-views[hidden], #bzHive .bzx-live[hidden] { display: none; }
+#bzHive .bzx-view {
+  all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  flex: 1 1 0; min-width: 0; min-height: 40px; cursor: pointer; text-align: center;
+  background: #1d1d1d; color: #cfcfcf; font: 600 13px/1.2 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+#bzHive .bzx-view > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+#bzHive .bzx-view:hover { background: #2a2a2a; color: #fff; }
+#bzHive .bzx-view[aria-selected="true"] { background: var(--bz-accent); color: var(--bz-accent-ink); }
+#bzHive .bzx-count { flex: 0 0 auto; min-width: 18px; padding: 1px 4px; background: #fff; color: #141414; font-size: 11.5px; font-weight: 800; }
+#bzHive .bzx-pane { overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px 18px; gap: 14px; display: flex; flex-direction: column; }
+#bzHive .bzx-pane:focus { outline: none; }
+#bzHive .bzx-pane > * { flex: 0 0 auto; }
+#bzHive .bzx-none { margin: 0; padding: 10px 8px; color: #b5b5b5; line-height: 1.55; }
+#bzHive .bzx-live { flex: 0 0 auto; margin: 0; padding: 0 14px; font-size: 13px; line-height: 1.4; color: #e8e8e8; }
+#bzHive .bzx-live:not(:empty) { padding-block: 10px; border-top: 1px solid #2a2a2a; }
+#bzHive .bzx-live.is-bad { color: #ffb4a8; }
+
+.bzx-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bzx-honey { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bzx-btn { font: 600 13px/1.25 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 40px; padding-block: 6px; border: 0; background: #2a2a2a; color: #f2f2f2; cursor: pointer; }
+.bzx-btn:hover { background: #363636; }
+.bzx-btn.is-yes { background: var(--bz-accent); color: var(--bz-accent-ink); }
+.bzx-btn.is-yes:hover { background: color-mix(in srgb, var(--bz-accent) 85%, white); }
+.bzx-btn.is-quiet { width: 100%; background: #1d1d1d; color: #dcdcdc; }
+.bzx-btn:disabled { opacity: .5; cursor: default; }
+.bzx-answers { display: flex; flex-direction: column; gap: 6px; }
+.bzx-answers > .bzx-btn { --bz-fold-tip: 0px; }
+.bzx-hint { margin: 0; font-size: 12.5px; color: #a5a5a5; }
+.bzx-sure { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: #1d1d1d; border-left: 3px solid var(--bz-accent); }
+.bzx-sure p { margin: 0; font-size: 13px; line-height: 1.45; }
+.bzx-field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #cfcfcf; }
+.bzx-field input, .bzx-field select { font: inherit; font-size: 16px; min-height: 40px; width: 100%; padding: 6px 10px; background: #121212; color: #f2f2f2; border: 1px solid #5a5a5a; }
+@media (pointer: coarse), (max-width: 700px) { .bzx-btn, #bzHive .bzx-view, .bzx-field input, .bzx-field select { min-height: 44px; } }
+@media (forced-colors: active) { #bzHive .bzx-view[aria-selected="true"], .bzx-btn.is-yes { outline: 2px solid Highlight; outline-offset: -4px; } }

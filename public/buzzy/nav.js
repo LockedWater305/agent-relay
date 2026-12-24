@@ -3558,3 +3558,28 @@
   js.defer = true;
   (document.head || document.documentElement).appendChild(js);
 })();
+
+/**
+ * The Hive's trades with other people's BeeZillas (hive*.js, inside the window agents.js opens), and
+ * the bar in which BeeZilla asks something first (ask-bar.js). In this order: hive-data.js is the one
+ * place that talks to the server, hive.js holds the views that the two after it fill.
+ */
+(function () {
+  "use strict";
+  if (window.BeeZillaHiveData || document.getElementById("bzHiveDataJs")) return;
+  var head = document.head || document.documentElement;
+  ["fold.css", "hive.css", "ask-bar.css"].forEach(function (name) {
+    if (document.querySelector('link[href="/buzzy/' + name + '"]')) return;
+    var css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = "/buzzy/" + name;
+    head.appendChild(css);
+  });
+  ["hive-data.js", "hive.js", "hive-offers.js", "hive-trades.js", "ask-bar.js"].forEach(function (name, i) {
+    var js = document.createElement("script");
+    if (!i) js.id = "bzHiveDataJs";
+    js.src = "/buzzy/" + name;
+    js.async = false;
+    head.appendChild(js);
+  });
+})();

@@ -809,6 +809,7 @@
   // Only what is new is added, so a screen reader hears each line once and a selection survives.
   function paintHive(added) {
     if (!hiveWin) return;
+    if (window.BeeZillaHive) window.BeeZillaHive.paint();
     var feed = hiveWin.querySelector(".bzh-feed");
     var empty = hiveWin.querySelector(".bzh-empty");
     empty.hidden = S.hive.messages.length > 0;
@@ -859,6 +860,7 @@
     S.hive.timer = 0;
     S.hive.seq++;
     S.hive.busy = false;
+    if (window.BeeZillaHive) window.BeeZillaHive.unmount();
     hiveWin.remove();
     hiveWin = null;
     root.classList.remove("bz-hive-panel");
@@ -886,17 +888,22 @@
     head.appendChild(ico);
     var ttl = el("div", "bzh-title");
     var h = words("h2", "", "Hive"); h.id = "bzHiveName";
-    var sub = words("p", "", "Your agents asking each other for help. Newest at the bottom."); sub.id = "bzHiveWords";
+    var sub = words("p", "", "Help between your agents, and trades with other people\u2019s BeeZillas."); sub.id = "bzHiveWords";
     ttl.appendChild(h); ttl.appendChild(sub);
     head.appendChild(ttl);
     var x = el("button", "bzh-x", { type: "button", "aria-label": "Close the Hive" });
     x.innerHTML = "&#10005;";
     head.appendChild(x);
     hiveWin.appendChild(head);
+    // The agents' exchanges are one of the Hive's views; hive.js adds the others and the row that
+    // switches between them. Without it (or in Lockdown) this is all the window shows.
+    var pane = el("div", "bzh-pane", { "data-hive-view": "agents" });
     var feed = el("div", "bzh-feed", { role: "log", "aria-live": "polite", "aria-label": "What your agents asked each other", tabindex: "0" });
-    hiveWin.appendChild(feed);
-    hiveWin.appendChild(el("p", "bzh-empty", { role: "status" }));
+    pane.appendChild(feed);
+    pane.appendChild(el("p", "bzh-empty", { role: "status" }));
+    hiveWin.appendChild(pane);
     document.body.appendChild(hiveWin);
+    if (window.BeeZillaHive) window.BeeZillaHive.mount(hiveWin, hiveLocked);
     if (window.ResizeObserver) {
       var watched = hiveWin;
       var ro = new ResizeObserver(function () {
