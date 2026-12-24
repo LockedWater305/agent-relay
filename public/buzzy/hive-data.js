@@ -112,7 +112,7 @@
   function fromApproval(a) {
     return { id: ref(a.id), name: text(a.name, 120), does: text(a.does, 300), risk: risk(a.risk), answer: one(a.answer, ["ask", "general", "dont_ask", "never"], "ask"), canBeGeneral: !!a.canBeGeneral, yesOrNo: !!a.yesOrNo,
       limit: a.limit ? { honey: amount(a.limit.honey), count: amount(a.limit.count), usedHoney: amount(a.limit.usedHoney) || 0, usedCount: amount(a.limit.usedCount) || 0 } : null,
-      here: a.here !== false, decidedAt: a.decidedAt || null, lastUsedAt: a.lastUsedAt || null, paused: !!a.paused };
+      here: a.here !== false, decidedAt: a.decidedAt || null, lastUsedAt: a.lastUsedAt || null, paused: !!a.paused, staysHere: !!a.staysHere };
   }
   function fromQuestion(q) {
     if (!q || !q.id || !q.line) return null;

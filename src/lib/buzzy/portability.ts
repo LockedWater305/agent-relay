@@ -125,6 +125,11 @@ export async function buildExportBundle(sql: Sql, userId: string): Promise<Expor
     yield* csv("privacy_notes.csv", rows(`SELECT kind, shown_at FROM buzzy_privacy_notes_seen
       WHERE user_id = $1 AND kind > $2 ORDER BY kind LIMIT $3`, [""], ["kind"], PAGE_ROWS, true),
     (n) => ({ kind: n.kind, shown_at: n.shown_at }), true);
+    // The last checkup (0114): when it was, and how many kinds of weak spot are still open. Which ones is
+    // on the Checkup page and not in here: this file is made to be passed on, and that list is not.
+    yield* csv("checkup.csv", rows(`SELECT user_id, checked_at, by_itself, jsonb_array_length(found) AS kinds FROM buzzy_checkups
+      WHERE user_id = $1 AND user_id > $2 AND checked_at IS NOT NULL ORDER BY user_id LIMIT $3`, [""], ["user_id"], 1, true),
+    (c) => ({ checked_at: c.checked_at, started_by: c.by_itself ? "BeeZilla, with your standing yes" : "you", kinds_still_open: c.kinds }), true);
     yield* csv("templates.csv", rows(`SELECT id, name, kind, structure FROM buzzy_templates
       WHERE user_id = $1 AND id > $2 ORDER BY id LIMIT $3`, [""], ["id"], 1),
     (t) => ({ id: t.id, name: t.name, kind: t.kind, headings: (t.structure?.headings ?? []).join(" | ") }));
@@ -363,6 +368,8 @@ export const DELETION_STATEMENTS: Record<string, string> = {
   buzzy_setup: "DELETE FROM buzzy_setup WHERE user_id = $1 RETURNING 1",
   // Which privacy notes they were shown (0112).
   buzzy_privacy_notes_seen: "DELETE FROM buzzy_privacy_notes_seen WHERE user_id = $1 RETURNING 1",
+  // The last checkup: which kinds of weak spot it found, by id (0114).
+  buzzy_checkups: "DELETE FROM buzzy_checkups WHERE user_id = $1 RETURNING 1",
   buzzy_outbound_actions: "DELETE FROM buzzy_outbound_actions WHERE user_id = $1 RETURNING 1",
   buzzy_telemetry: "DELETE FROM buzzy_telemetry WHERE user_id = $1 RETURNING 1",
   buzzy_documents: "DELETE FROM buzzy_documents WHERE user_id = $1 RETURNING 1",

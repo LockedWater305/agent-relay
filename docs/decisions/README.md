@@ -23,6 +23,7 @@ and the memo is deleted or marked superseded.
 | Decision | Date |
 |---|---|
 | [Work for work in the Hive, and asking for less once](work-for-work-in-the-hive.md) (implementation choice) | 2026-12-24 |
+| [A checkup that stays here](a-checkup-that-stays-here.md) (implementation choice) | 2026-12-24 |
 | [A privacy note beside the work](a-privacy-note-beside-the-work.md) (implementation choice) | 2026-12-24 |
 | [BeeZilla notices in your own work, and asks](she-notices-and-asks-once.md) (implementation choice) | 2026-12-24 |
 | [Lockdown reaches only the AI that answers](lockdown-reaches-only-the-ai-that-answers.md) (implementation choice) | 2026-12-24 |

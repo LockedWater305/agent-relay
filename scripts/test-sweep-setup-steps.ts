@@ -90,7 +90,9 @@ async function main() {
     assert.ok(isLevel(0) && isLevel(20) && !isLevel(5) && !isLevel("3") && !isLevel(null));
   });
 
-  await ok("no code outside setup reads the background amount", () => {
+  // aiUse.ts reads it to show it, and asks backgroundRoom.ts what it comes to. That nothing spends it is
+  // held by test-sweep-background-room.ts.
+  await ok("no code outside setup reads the background amount, but the page that shows it", () => {
     const files: string[] = [];
     const walk = (d: string) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (/\.(ts|tsx)$/.test(n)) files.push(p); } };
     walk(join(ROOT, "src"));
@@ -98,7 +100,8 @@ async function main() {
       const rel = p.slice(ROOT.length + 1).split("\\").join("/");
       if (/^src\/lib\/buzzy\/setup(Steps|\.nitro)?\.ts$/.test(rel)) continue;
       const src = readFileSync(p, "utf8");
-      assert.doesNotMatch(src, /\b(readSetup|getSetup|LEVEL_CHOICES|isLevel)\b/, `${rel} reads the level`);
+      const shows: Record<string, RegExp> = { "src/lib/buzzy/aiUse.ts": /\breadSetup\b/g, "src/lib/buzzy/backgroundRoom.ts": /\bisLevel\b/g };
+      assert.doesNotMatch(shows[rel] ? src.replace(shows[rel], "") : src, /\b(readSetup|getSetup|LEVEL_CHOICES|isLevel)\b/, `${rel} reads the level`);
       // The account's own export and deletion hold it; openBoards.ts asks only whether setup is open.
       if (/buzzy_setup/.test(src)) {
         assert.ok(["src/lib/buzzy/portability.ts", "src/lib/buzzy/openBoards.ts"].includes(rel), `${rel} reads buzzy_setup`);

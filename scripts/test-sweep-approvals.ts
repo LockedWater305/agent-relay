@@ -31,8 +31,8 @@ console.log("\nApprovals: the deciding\n");
 
 ok("the categories, their risks and what is possible for each", () => {
   const want: [string, number, boolean, boolean, string | null][] = [
-    ["cheaper_way", 1, false, true, null], ["hive_look", 2, true, true, null], ["look_through", 3, true, true, null], ["web_search", 3, false, true, null],
-    ["hive_take_free", 4, true, true, null], ["security_check", 4, false, true, null], ["hive_seek", 5, true, true, null],
+    ["cheaper_way", 1, true, true, null], ["hive_look", 2, true, true, null], ["look_through", 3, true, true, null], ["web_search", 3, false, true, null],
+    ["hive_take_free", 4, true, true, null], ["security_check", 4, true, true, null], ["hive_seek", 5, true, true, null],
     ["hive_buy", 6, true, true, "honey"], ["hive_offer", 7, true, true, null], ["hive_work", 8, true, true, "count"], ["hive_swap", 8, true, true, "count"],
     ["security_fix", 8, false, false, null], ["cloud_push", 9, false, false, null], ["share_board", 9, false, false, null],
     ["send_file", 9, false, false, null], ["open_mode", 10, false, false, null], ["real_money", 10, false, false, null],
@@ -40,6 +40,8 @@ ok("the categories, their risks and what is possible for each", () => {
   ];
   assert.deepEqual(CATEGORIES.map((c) => [c.id, c.risk, c.here, c.canBeGeneral, c.limited]), want);
   assert.equal(SAFEST_RISK, 1);
+  // The only two that Lockdown doesn't pause. Both read this account and nothing else (test-sweep-checkup.ts).
+  assert.deepEqual(CATEGORIES.filter((c) => c.staysHere).map((c) => c.id), ["cheaper_way", "security_check"]);
 });
 
 ok("every answer in every category, in Lockdown and out of it", () => {
@@ -47,7 +49,7 @@ ok("every answer in every category, in Lockdown and out of it", () => {
   for (const c of CATEGORIES) for (const answer of [undefined, ...ANSWERS]) for (const locked of [false, true]) {
     const stored = answer === undefined ? null : row(answer, c.limited === "honey" ? { limit_honey: 100 } : {});
     const want: Verdict =
-      locked ? "paused"
+      locked && !["cheaper_way", "security_check"].includes(c.id) ? "paused"
       : answer === "never" ? "no"
       : !c.canBeGeneral ? "ask"
       : answer === "general" ? "go_and_tell"
@@ -75,6 +77,8 @@ ok("Lockdown wins over everything, and not knowing counts as Lockdown", () => {
   assert.equal(mayDo("no_such_thing", null, { locked: true }), "paused");
   assert.equal(mayDo("hive_look", row("never"), { locked: true }), "paused");
   assert.equal(mayDo("hive_look", row("dont_ask"), { locked: undefined as unknown as boolean }), "paused");
+  // Nor by handing in a category that says it stays here: the list is what counts.
+  assert.equal(mayDo({ ...cat("hive_look"), staysHere: true }, row("dont_ask"), { locked: true }), "paused");
 });
 
 ok("a kind nobody knows is asked", () => {

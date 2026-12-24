@@ -27,6 +27,8 @@ const WRITES: [file: string, method: string, path: string][] = [
   ["conversations", "DELETE", "/api/buzzy/conversations/s_1"],
   ["hiveTrading", "POST", "/api/buzzy/hive/needs"],
   ["approvals", "PUT", "/api/buzzy/approvals/hive_seek"],
+  ["checkup", "POST", "/api/buzzy/checkup"],
+  ["checkup", "POST", "/api/buzzy/checkup/daily"],
   ["boardNodes", "POST", "/api/buzzy/nodes/api-call"],
 ];
 const ask = async (file: string, method: string, path: string, headers: Record<string, string>) => {

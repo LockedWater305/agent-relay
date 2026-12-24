@@ -74,6 +74,8 @@ list, don't use those words for it. Add a term here in the same pull request tha
 | **ask for less** | Answering an offer with a lower price or fewer pieces, once. Then it's yes or no | "counter-offer", "haggle", "negotiate" |
 | **set aside** | Honey that left the buyer's purse when both said yes, and is nobody's until the buyer is happy with the work | "escrow" |
 | **approvals** | What BeeZilla may do without asking, by kind, each with a risk from 1 (safest) to 10 (riskiest). Listed on the **Approvals** page, where a yes can be taken back | "permissions" |
+| **checkup** | The page on which BeeZilla shows weak spots in how an account is set up, where its AI use goes, and what she may spend and did by herself. Rules only, no AI, nothing sent (`docs/decisions/a-checkup-that-stays-here.md`) | "scan", "audit", "security report" |
+| **weak spot** | One thing a checkup found: "to fix" when it is a weakness, "to look at" when the person chose it | "vulnerability", "threat" |
 | **question bar** | The bar at the top of the page in which BeeZilla raises one thing first. OK shows more; only Yes is a yes | "notification", "banner" |
 | **idea (from BeeZilla)** | What she noticed in your own finished work and brings up in the question bar: something you could offer in the Hive, or something others may do faster or for less. One waits at a time (`docs/decisions/she-notices-and-asks-once.md`) | "insight", "profile", "recommendation" |
 | **made with** | The person's own flow or recipe behind something they offer in the Hive. Only they see it | "package", "attachment" |

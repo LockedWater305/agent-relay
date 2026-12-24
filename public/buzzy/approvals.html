@@ -29,6 +29,7 @@
     #apMain [hidden] { display: none !important; }
     #apMain h1 { font-size: 1.7rem; margin: 0 0 0.5rem; color: #fff; letter-spacing: -0.01em; }
     .ap-lede { margin: 0 0 1.4rem; color: #C8C8C8; font-size: 0.95rem; }
+    .ap-link { display: inline-block; padding: 0.3rem 0; color: var(--bzag-text, var(--bz-accent)); }
     .ap-card { background: var(--bz-panel); border: 1px solid var(--bz-line); padding: 1rem 1.1rem; margin: 0 0 1rem; }
     .ap-paused { margin: 0 0 1rem; padding: 0.7rem 0.9rem; background: #1d1d1d; border-left: 3px solid var(--bz-accent); font-size: 0.92rem; }
     .ap-muted { margin: 0; color: var(--bz-muted); font-size: 0.86rem; }
@@ -78,6 +79,7 @@
     .ap-out { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem 1rem; }
     @media (pointer: coarse), (max-width: 700px) {
       .ap-pick, .ap-btn, .ap-form input { min-height: 44px; }
+      .ap-link { padding: 0.7rem 0; }
     }
     @media (max-width: 560px) {
       #apMain { padding: 1.6rem 0.9rem 3.5rem; }
@@ -114,6 +116,7 @@
   <main id="apMain">
     <h1>Approvals</h1>
     <p class="ap-lede" id="apLede">BeeZilla asks first unless you say otherwise.</p>
+    <p class="ap-lede"><a class="ap-link" href="/buzzy/checkup">See what BeeZilla checked and did</a></p>
     <p class="ap-paused" id="apPaused" role="status" hidden></p>
 
     <div class="ap-card" id="apCard">
@@ -178,6 +181,8 @@
   function day(at) { var d = new Date(at); return at && !isNaN(d) ? d.toLocaleDateString([], { month: "short", day: "numeric" }) : ""; }
   function state(id) { return ui[id] || (ui[id] = { more: false, asking: null, busy: false, draft: null, says: "", bad: false }); }
   function label(it, answer) { return (it.yesOrNo && YESNO[answer]) || LABEL[answer]; }
+  // Lockdown pauses everything but the two kinds that only look through this account's own numbers and set-up.
+  function halted(it) { return paused && !it.staysHere; }
   function approved(answer) { return answer === "general" || answer === "dont_ask"; }
   // Which end of the scale is safest is one setting in hive-data.js; the words follow it.
   function scale() { return data().safestIsOne ? "Risk" : "Safety"; }
@@ -225,7 +230,7 @@
     var s = state(it.id);
     if (s.busy) return;
     if (answer === it.answer) { if (s.asking) { s.asking = null; s.draft = null; paint(); } return; }
-    if (paused && CARE[answer] <= CARE[it.answer]) return refuse(it, unread ? UNREAD : STRICTER);
+    if (halted(it) && CARE[answer] <= CARE[it.answer]) return refuse(it, unread ? UNREAD : STRICTER);
     var most = it.limit && approved(it.answer) ? unit(it).most : null;
     // Never "from now on" without an amount where there is one to set: that is asked first.
     if (it.limit && approved(answer) && most == null) {
@@ -264,7 +269,7 @@
   function choice(it, answer) {
     var s = state(it.id), on = it.answer === answer;
     var b = el("button", "ap-pick", { type: "button", role: "radio", "aria-checked": on ? "true" : "false", tabindex: on ? "0" : "-1", "data-key": it.id + ":" + answer });
-    if (s.busy || (!on && paused && CARE[answer] <= CARE[it.answer])) b.setAttribute("aria-disabled", "true");
+    if (s.busy || (!on && halted(it) && CARE[answer] <= CARE[it.answer])) b.setAttribute("aria-disabled", "true");
     if (on) b.innerHTML = TICK;
     b.appendChild(words("span", "", label(it, answer)));
     b.addEventListener("click", function () { pick(it, answer); });
@@ -322,7 +327,7 @@
     var s = state(it.id), box = el("div", "ap-answer"), line = el("div", "ap-line"), meansId = "ap-" + it.id + "-means";
     var extra = it.canBeGeneral ? ["dont_ask", "never"] : ["never"];
     var shown = s.more ? extra : extra.filter(function (a) { return a === it.answer; });
-    var group = el("div", "ap-group", { role: "radiogroup", "aria-label": "Your answer: " + it.name, "aria-describedby": meansId + (paused ? " apPaused" : "") });
+    var group = el("div", "ap-group", { role: "radiogroup", "aria-label": "Your answer: " + it.name, "aria-describedby": meansId + (halted(it) ? " apPaused" : "") });
     if (it.yesOrNo) group.appendChild(fold([choice(it, "general"), choice(it, "never")]));
     else if (it.canBeGeneral) {
       group.appendChild(fold([choice(it, "ask"), choice(it, "general")]));
@@ -342,7 +347,7 @@
     if (s.asking && u) box.appendChild(askForm(it, u));
     if (approved(it.answer)) {
       if (u && !s.asking) {
-        if (!paused) box.appendChild(limitForm(it, u));
+        if (!halted(it)) box.appendChild(limitForm(it, u));
         else if (usedWords(u)) box.appendChild(words("p", "ap-muted", usedWords(u)));
       }
       var since = el("div", "ap-since");
@@ -410,7 +415,9 @@
       later.appendChild(li);
     });
     pausedLine.hidden = !paused;
-    var line = !paused ? "" : unread ? "Your privacy mode couldn\u2019t be read, so all of these are paused for now. Your answers are kept. Try again in a moment." : "Lockdown is on, so all of these are paused. Your answers are kept.";
+    var going = here.filter(function (i) { return i.staysHere; }).map(function (i) { return "\u201c" + i.name + "\u201d"; });
+    var stopped = going.length ? "these are paused, except " + going.join(" and ") + ", which send nothing anywhere" : "all of these are paused";
+    var line = !paused ? "" : unread ? "Your privacy mode couldn\u2019t be read, so " + stopped + " for now. Your answers are kept. Try again in a moment." : "Lockdown is on, so " + stopped + ". Your answers are kept.";
     if (pausedLine.textContent !== line) pausedLine.textContent = line;
   }
   function tell(line, again) { note.textContent = line; note.hidden = !line; retry.hidden = !again; }
