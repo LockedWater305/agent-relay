@@ -143,6 +143,8 @@ if (setting) {
   let p = await page({ account: { mode: "lockdown", saved: true } });
   check("a saved Lockdown shows on load, on the sign and in Settings", p.mode() === "lockdown" && p.on() === "lockdown" && p.id("privacyBtn").attrs["data-mode"] === "lockdown" && /Lockdown/.test(p.id("privacyBtn").innerHTML));
   check("loading changes nothing on the account", p.puts.length === 0);
+  await p.press(p.radio("lockdown"));
+  check("nor does pressing the mode the account already has", p.puts.length === 0);
   check("the sign stands before the gear", p.dock.kids.map((k) => k.id).join() === "privacyBtn,bzGear,bzSettings", p.dock.kids.map((k) => k.id).join());
   await p.press(p.id("privacyBtn"));
   check("pressing the sign opens Settings with focus on the mode that is on", !p.panel.hidden && p.focus() === "lockdown" && p.id("privacyBtn").attrs["aria-expanded"] === "true");
@@ -151,6 +153,12 @@ if (setting) {
 
   p = await page();
   check("someone who never chose is on Advocate, and it isn't written down as a choice", p.on() === "advocate" && !p.store.has("bz.privacy") && p.puts.length === 0);
+  await p.press(p.radio("advocate"));
+  check("pressing the mode it already shows makes it their choice", JSON.stringify(p.puts) === '[{"mode":"advocate"}]' && p.on() === "advocate" && p.win.BeeZillaMode.saved() && /Your mode is Advocate/.test(p.id("privacySaid").textContent), [p.puts, p.id("privacySaid").textContent]);
+  await p.press(p.radio("advocate"));
+  check("…once", p.puts.length === 1);
+
+  p = await page();
   await p.press(p.id("privacyBtn"));
   await p.key("ArrowRight");
   check("Open asks first: nothing is sent or changed, and the Yes has focus", p.id("privacyConfirm").hidden === false && p.puts.length === 0 && p.mode() === "advocate" && p.on() === "advocate" && p.focus() === "privacyYes");

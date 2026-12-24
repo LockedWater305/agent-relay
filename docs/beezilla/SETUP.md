@@ -27,6 +27,10 @@ signed out is 401. `keysOff` is there when this BeeZilla has nothing to lock a k
 The mode is saved with `PUT /api/buzzy/privacy` and an AI key with `PUT /api/buzzy/ai-key`, as everywhere
 else. The page never keeps a key: the box is emptied once it is saved.
 
+Until someone new has chosen a mode or finished setup, Advocate looks through none of their work and says
+to choose one first (`opportunities` in `openBoards.ts`), also after Later. Who had a conversation before
+they started setup is not made to wait.
+
 `window.BeeZillaSetup` lets another part of the page lead someone through (its contract is at the top of
 `setup.js`): it can show a step, suggest a choice without saving it, and save one. Open still needs a yes.
 

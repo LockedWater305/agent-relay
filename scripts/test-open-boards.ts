@@ -176,6 +176,40 @@ await ok("BZ002: catalog and detail titles use shared card words, never the priv
   assert.equal((original.rows[0] as { title: string }).title, privateTitle, "the owner's private title stays intact");
 });
 
+await ok("setup under way: only someone new waits for a mode before their work is looked through", async () => {
+  const { setupRoute } = await import("../src/lib/buzzy/setup");
+  const says = async (who: string) => String((await openBoardsRoute(sql, who, "GET", "opportunities", null, {})).body.message ?? "");
+  const waits = async (who: string) => /Choose a mode in Setup/.test(await says(who));
+  const step = async (who: string, body: unknown) => assert.equal((await setupRoute(sql, who, "PUT", body, {})).status, 200);
+  const talk = (who: string) => sql.query("INSERT INTO buzzy_sessions (id, user_id, title) VALUES ($1, $2, 'Bakery logo')", ["s_gate_" + who, who]);
+
+  // Used BeeZilla before setup existed, never chose a mode: Advocate as it was.
+  await talk("gate-old");
+  await sql.query("INSERT INTO buzzy_chat_messages (user_id, role, content) VALUES ('gate-words', 'user', 'A bakery logo')");
+  await new Promise((r) => setTimeout(r, 5));
+  for (const who of ["gate-old", "gate-words"]) {
+    await step(who, { step: "privacy" });
+    assert.equal(await waits(who), false, `${who}: one saved step`);
+    await step(who, { later: true });
+    assert.equal(await waits(who), false, `${who}: Later`);
+  }
+  // New: waits, also after Later and after a first conversation, until a mode is chosen or setup is finished.
+  for (const who of ["gate-new", "gate-done"]) {
+    await step(who, { step: "privacy" });
+    assert.equal(await waits(who), true, "one saved step");
+    await step(who, { later: true });
+    await new Promise((r) => setTimeout(r, 5));
+    await talk(who);
+    assert.equal(await waits(who), true, "Later, then a first conversation");
+  }
+  await setMode(sql, "gate-new", { mode: "advocate" }, {});
+  assert.equal(await waits("gate-new"), false, "a mode ends the wait");
+  await step("gate-done", { finished: true });
+  assert.equal(await waits("gate-done"), false, "and so does finishing");
+  await sql.query("DELETE FROM buzzy_sessions WHERE user_id LIKE 'gate-%'");
+  await sql.query("DELETE FROM buzzy_chat_messages WHERE user_id LIKE 'gate-%'");
+});
+
 await ok("BZ002: opportunities expose and match only the other person's shared words", async () => {
   const matching = await route("title-viewer", "GET", "opportunities");
   const item = (matching.body.opportunities as Array<{ title: string; words: string[] }>)[0]!;

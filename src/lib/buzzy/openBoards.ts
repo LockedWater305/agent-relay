@@ -1083,6 +1083,15 @@ async function myWork(sql: Sql, userId: string): Promise<MyWork> {
   return work;
 }
 
+/** Did this person have a conversation before they started setup? Dates only: no word of one is read. */
+async function talkedBeforeSetup(sql: Sql, userId: string): Promise<boolean> {
+  const r = await sql<{ before: boolean }>`
+    SELECT (EXISTS (SELECT 1 FROM buzzy_sessions c WHERE c.user_id = s.user_id AND c.created_at < s.created_at)
+      OR EXISTS (SELECT 1 FROM buzzy_chat_messages m WHERE m.user_id = s.user_id AND m.created_at < s.created_at)) AS before
+    FROM buzzy_setup s WHERE s.user_id = ${userId}`;
+  return r[0]?.before === true;
+}
+
 async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise<Reply> {
   if (mode.mode !== "advocate") {
     return reply(200, {
@@ -1094,11 +1103,12 @@ async function opportunities(sql: Sql, userId: string, mode: ModeState): Promise
     });
   }
   // Setup is under way and no mode has been chosen: Advocate is only the default then, not the
-  // person's choice, so their work isn't looked through yet. People who never opened setup
-  // have no row and are answered as before.
+  // person's choice, so a new person's work isn't looked through yet, whether they go on with setup
+  // or put it off. Who never opened setup (no row), or had a conversation before they did, is
+  // answered as before: Advocate already worked for them, and opening setup doesn't take it away.
   if (!mode.saved) {
     const waiting = await sql`SELECT 1 FROM buzzy_setup WHERE user_id = ${userId} AND finished_at IS NULL LIMIT 1`;
-    if (waiting.length) {
+    if (waiting.length && !(await talkedBeforeSetup(sql, userId))) {
       return reply(200, { ok: true, mode: "advocate", active: true, opportunities: [], message: "Choose a mode in Setup first. In Advocate, BeeZilla looks here for shared work that could help with yours." });
     }
   }
