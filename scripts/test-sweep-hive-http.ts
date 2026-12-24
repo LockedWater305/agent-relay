@@ -103,7 +103,8 @@ await ok("a body that is missing, broken, huge or of another kind: a plain refus
       assert.deepEqual(await send(path, method, JSON.stringify({ skill: "logos", answer: "dont_ask", limitHoney: 10_000 }), "text/plain", origin), [403, "bad_origin"], `${origin} ${path}`);
     }
   }
-  assert.equal((await ask("/api/buzzy/approvals/%00", { cookie: signedIn, method: "PUT", body: { answer: "general" }, origin: ORIGIN })).status, 404);
+  // The built server's own router may turn such a name away (405) before our 404 does. Either is a plain no.
+  assert.ok([404, 405].includes((await ask("/api/buzzy/approvals/%00", { cookie: signedIn, method: "PUT", body: { answer: "general" }, origin: ORIGIN })).status));
   assert.equal(await waiting(), before);
 });
 
