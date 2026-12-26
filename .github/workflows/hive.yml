@@ -1,0 +1,78 @@
+# Throwaway: the project's quick tests, typecheck and lint on the newest version, split in parts that run at the same time.
+name: hive
+on:
+  push:
+    branches: [beezilla/one-button-hive]
+permissions:
+  contents: read
+concurrency:
+  group: quick-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  quick:
+    name: quick ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["0", "1", "2", "3", "4", "5", "types", "lint"]
+    env:
+      NODE_ENV: development
+      CI: "true"
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: LockedWater305/agent-relay
+          ref: beezilla/one-button-try
+      - uses: actions/setup-node@v7
+        with: { node-version: "22", cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - if: matrix.part == 'types'
+        run: npm run typecheck
+      - if: matrix.part == 'lint'
+        run: npm run lint -- --quiet
+      - name: Build
+        if: matrix.part != 'types' && matrix.part != 'lint'
+        env: { NODE_ENV: production }
+        run: npm run build > /tmp/build.log 2>&1 || (tail -40 /tmp/build.log; exit 1)
+      - name: Every sixth test
+        if: matrix.part != 'types' && matrix.part != 'lint'
+        run: |
+          cat > /tmp/part.mjs <<'JS'
+          import { spawnSync } from "node:child_process"; import { readFileSync } from "node:fs";
+          const S = JSON.parse(readFileSync("package.json", "utf8")).scripts;
+          // A group of tests ("npm run test:video") is run one by one, so one that fails doesn't hide the others.
+          const open = (c) => { const m = /^npm run ([\w:.-]+)$/.exec(c); return m && (S[m[1]] || "").includes(" && ") ? S[m[1]].split(" && ").flatMap((x) => open(x.trim())) : [c]; };
+          const all = S["test:ci"].split(" && ").flatMap((c) => open(c.trim()));
+          const mine = all.filter((_, i) => i % 6 === Number(process.env.PART)); let bad = 0;
+          for (const c of mine) { const t = Date.now(), r = spawnSync("sh", ["-c", c], { encoding: "utf8", timeout: 400000, env: { ...process.env, PATH: process.cwd() + "/node_modules/.bin:" + process.env.PATH } });
+            if (r.status !== 0) { bad++; const all = ((r.stdout || "") + (r.stderr || "")).trim().split("\n"); console.log(`FAILED ${r.status} ${Math.round((Date.now() - t) / 1000)}s: ${c}\n${[...all.filter((l) => /^\s*(?:FAIL |✖|not ok)|[1-9]\d* (?:FAILED|failed)/.test(l)).slice(0, 12), "...", ...all.slice(-25)].join("\n")}`); } }
+          console.log(`${mine.length - bad} of ${mine.length} passed (part ${process.env.PART} of ${all.length} in all)`); process.exit(bad ? 1 : 0);
+          JS
+          node /tmp/part.mjs
+  screens:
+    name: screens ${{ matrix.probe }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [probe-getting-started, probe-ask-bar, probe-board-share, probe-hive-page, probe-privacy-notes, probe-hive-trade]
+    env: { NODE_ENV: development, CI: "true" }
+    steps:
+      - uses: actions/checkout@v7
+        with: { repository: LockedWater305/agent-relay, ref: beezilla/one-button-try }
+      - uses: actions/setup-node@v7
+        with: { node-version: "22", cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - name: Build
+        env: { NODE_ENV: production }
+        run: npm run build > /tmp/build.log 2>&1 || (tail -40 /tmp/build.log; exit 1)
+      - run: npx playwright install --with-deps chromium > /tmp/pw.log 2>&1
+      - env: { SHOTS: "${{ github.workspace }}/shots" }
+        run: node scripts/probe-hive-screens.mjs ${{ matrix.probe }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "shots-${{ matrix.probe }}", path: shots }
