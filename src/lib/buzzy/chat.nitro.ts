@@ -79,6 +79,8 @@ import { brainRoute, noteTurn } from "./brain";
 import type { VoiceHandlers } from "./voice";
 import { hush, speakingNow } from "./liveVoice";
 import { lockdownVoiceSays, saidLockdown, voiceAccountFor } from "./voiceAccount";
+import { readBeatNow } from "./onBeat";
+import type { BeatEvent } from "./beatVoice";
 import { summarizeSessionNow } from "./sessions";
 import { AGENT_PARAM, listSessions, patchSession, pinFields } from "./sessionList";
 import { publicCategories } from "./sessionCategories";
@@ -2538,6 +2540,8 @@ export default defineEventHandler(async (event) => {
       onTalk?: (e: TalkEvent) => void;
       /** The "How it works" box: each step the turn takes and each model call (boardTrace.ts). */
       onTrace?: TraceSink;
+      /** Words for the page to put on the beat (beatVoice.ts). */
+      onBeat?: (e: BeatEvent) => void;
     }) =>
       withLlmOverride(ownKey, () => withSameModelOnly(privacy === "lockdown" || (() => lockdownNow(sql, userId)), () => withBoardTrace(opts?.onTrace, { message, surface }, async () => {
         const done = await chatLoop({
@@ -2560,6 +2564,8 @@ export default defineEventHandler(async (event) => {
         surface,
         speech: opts?.speech,
         live,
+        beatNow: readBeatNow(body.beat),
+        onBeat: opts?.onBeat,
         voiceName,
         onText: opts?.onText,
         // Drop this and the SSE sink above is dead code: the loop fires, nothing
@@ -2619,7 +2625,7 @@ export default defineEventHandler(async (event) => {
       });
 
     // ── Voice lane: text + audio streamed as Server-Sent Events ────────
-    // Events: text {t} · audio {b64,format} · done {ChatResponse} · error {error}
+    // Events: text {t} · audio {b64,format} · beat {BeatEvent} · done {ChatResponse} · error {error}
     // The final `done` payload is the SAME ChatResponse the text lane returns,
     // so the client runs one post-processing path for both.
     if (voice) {
@@ -2667,6 +2673,8 @@ export default defineEventHandler(async (event) => {
               onTalk: (t) => send("talk", t),
               // trace {turn,id,kind,label,detail,…} — the "How it works" box on the board (boardTrace.ts).
               onTrace: (e) => send("trace", e),
+              // beat {parts,clips,beat,…} — words for the page to say in exact time (beatVoice.ts).
+              onBeat: (set) => send("beat", set),
             });
             send("done", result);
             if (result.timings) {
@@ -2751,6 +2759,7 @@ export default defineEventHandler(async (event) => {
               onFlow: (f) => send("flow", f),
               onTalk: (t) => send("talk", t),
               onTrace: (e) => send("trace", e),
+              onBeat: (set) => send("beat", set),
             });
             send("done", result);
           } catch (err) {
