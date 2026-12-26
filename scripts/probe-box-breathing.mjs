@@ -46,7 +46,7 @@ const SENTENCES = {
   300: "Guide me through box breathing.", 400: "Slower.", 500: "How many rounds have we done?", 600: "Two, three, four.",
   700: "Mm-hmm.", 800: "Stop.", 900: "Make it five.", 1000: "Tell me what box breathing does, then guide me through it.",
   1100: "I'm dizzy. Count to ten for me.", 1200: "Three, four, stop.", 1300: "My lips are blue.", 1400: "I'm on the bus, guide me through box breathing.",
-  1500: "I'm pregnant, guide me through box breathing.", 1600: "I'm so tense.", 1700: "Yes, with a joke at the end.",
+  1500: "I'm pregnant, guide me through box breathing.", 1600: "I'm so tense.", 1700: "Yes, with a joke at the end.", 1800: "Yes please.", 1900: "Box breathing for two people please.",
 };
 const pitchOf = (say) => Number(Object.keys(SENTENCES).find((k) => SENTENCES[k] === say));
 function transcript(wav) {
@@ -108,7 +108,8 @@ const provider = createServer((req, res) => {
     }
     if (body.modalities?.includes("audio")) {
       const system = String(body.messages[0].content), read = /Read the last assistant message/.test(system);
-      const text = read ? body.messages.at(-2).content : /so tense/.test(String(body.messages.filter((m) => m.role === "user").at(-1)?.content)) ? "Shall I lead you through box breathing?" : REPLY;
+      const text = read ? body.messages.at(-2).content : /so tense/.test(String(body.messages.filter((m) => m.role === "user").at(-1)?.content)) ? "Shall I lead you through box breathing?"
+        : /They mention a breathing exercise/.test(JSON.stringify(body.messages)) ? "Let's do box breathing together." : REPLY;
       seen.voice.push({ text, read, messages: body.messages });
       const all = spoken(system, text);
       res.writeHead(200, { "content-type": "text/event-stream" });
@@ -125,9 +126,14 @@ const provider = createServer((req, res) => {
       const said = String(body.messages.at(-1).content);
       seen.care.push(said);
       await sleep(300);
-      return json({ choices: [{ message: { content: /lips are blue|pregnant/.test(said) ? "BETTERNOT" : "FINE" }, finish_reason: "stop" }] });
+      return json({ choices: [{ message: { content: /lips are blue|pregnant|dizzy/.test(said) ? "BETTERNOT" : "FINE" }, finish_reason: "stop" }] });
     }
-    json({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] });
+    // A written answer.
+    const content = /They mention a breathing exercise/.test(JSON.stringify(body.messages)) ? "Let's do box breathing together." : body.stream ? REPLY : "{}";
+    if (!body.stream) return json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    for (const choice of [{ delta: { content } }, { delta: {}, finish_reason: "stop" }]) res.write(`data: ${JSON.stringify({ choices: [choice] })}\n\n`);
+    res.end("data: [DONE]\n\n");
   });
 });
 
@@ -233,8 +239,8 @@ try {
   console.log(`${checks} checks passed`);
 } catch (err) {
   failed = true;
+  console.error(serverLog.slice(-1500));
   console.error("FAIL", err);
-  console.error(serverLog.slice(-2500));
 } finally {
   await browser?.close().catch(() => {});
   app.kill();
@@ -257,8 +263,10 @@ async function open(cookie, live = true) {
   const p = await ctx.newPage();
   p.errors = [];
   // What this page sends to BeeZilla. (Three people are at it at the same time, so the stand-in's own list is no measure for one.)
-  p.turns = 0;
-  p.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/buzzy/chat") p.turns++; });
+  p.turns = p.answered = 0;
+  const isTurn = (r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/buzzy/chat";
+  p.on("request", (r) => { if (isTurn(r)) p.turns++; });
+  for (const end of ["requestfinished", "requestfailed"]) p.on(end, (r) => { if (isTurn(r)) p.answered++; });
   p.on("pageerror", (e) => p.errors.push(e.message));
   await p.route((u) => u.origin !== ORIGIN, (r) => r.abort());
   await p.addInitScript(`{
@@ -409,7 +417,8 @@ async function otherWays(cookie) {
   await p.click("#chatSend");
   await beating("the count, once more");
   await until("the composer", () => p.locator("#chatInput").isEnabled());
-  const asked = p.turns, write = async (text) => { await p.fill("#chatInput", text); await p.click("#chatSend"); };
+  // (A page that is still being answered keeps what is written in its box.)
+  const asked = p.turns, write = async (text) => { await until("the answer before to end", () => p.answered === p.turns, 20000); await sleep(200); await p.fill("#chatInput", text); await p.click("#chatSend"); };
   await write("a bit slower please");
   await until("a slower beat, asked in writing", async () => Math.abs((await p.beat()).beat - 1.2) < 1e-6, 5000);
   await write("ok, I want to stop for now");
@@ -421,6 +430,27 @@ async function otherWays(cookie) {
   await beating("the count, a third time");
   await p.evaluate(() => document.getElementById("newChatBtn")?.click());
   await over("silence in a new conversation");
+  // (A new conversation empties the box a moment later. What is written before that is gone, and Send with it.)
+  const settled = async () => { await sleep(2500); await until("the composer", () => p.locator("#chatInput").isEnabled()); };
+  await settled();
+  await write("box breathing");
+  await beating("the count in the new conversation");
+  await until("the composer", () => p.locator("#chatInput").isEnabled());
+  const before = p.turns;
+  await write("dont stop");
+  await sleep(1200);
+  assert.ok(await p.beat(), "“dont stop” is no stop, also without its apostrophe");
+  await write("i dont feel well");
+  await over("silence for somebody who writes that they are not well");
+  await until("BeeZilla to be asked", () => p.turns > before, 6000);
+  ok("“i dont feel well” in writing ends it, and BeeZilla answers");
+  // In words no rule knows, BeeZilla's written answer says that it starts, and so it does.
+  await until("that answer to end", () => p.answered === p.turns, 20000);
+  await p.evaluate(() => document.getElementById("newChatBtn")?.click());
+  await settled();
+  await write("box breathing for two people please");
+  await beating("the count BeeZilla's written answer announced");
+  ok("asked in writing in words no rule knows, BeeZilla's answer starts it");
   ok("“again” is the same once more, and a new conversation starts in silence");
   assert.deepEqual(p.errors, []);
   await p.context().close();
@@ -512,15 +542,31 @@ async function changes(cookie) {
   await sleep(4000);
   assert.equal(await p.beat(), null, "no count for somebody who is dizzy");
   ok("“three, four, stop” stops it, and somebody dizzy is answered instead of counted for");
+  // It is not forgotten one sentence later: BeeZilla offers, they say yes, and still nothing is counted for them.
+  const quiet = () => until("that answer to end", async () => !(await p.live())?.playing && !(await p.live())?.busy, 15000);
+  const offer = async () => { await quiet(); await sleep(800); await p.say("I'm so tense."); await until("the offer", async () => (await p.live())?.playing, 12000); await quiet(); await sleep(800); };
+  await offer();
+  const had3 = answers().length;
+  await p.say("Yes please.");
+  await until("an answer to the yes", () => answers().length > had3, 12000);
+  assert.match(seen.care.at(-1), /^Earlier: I'm dizzy/);
+  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /unwise for them right now/);
+  await quiet();
+  assert.equal(await p.beat(), null, "no count for somebody who was dizzy a moment ago");
+  ok("a yes to an offer doesn't make “I'm dizzy” a moment before undone");
   // Its own offer, and a yes with a wish in it: the wish is answered, and then it counts.
-  await until("that answer to end", async () => !(await p.live())?.playing && !(await p.live())?.busy, 15000);
-  await sleep(800); await p.say("I'm so tense.");
-  await until("the offer", async () => (await p.live())?.playing, 12000);
-  await until("the offer to end", async () => !(await p.live())?.playing && !(await p.live())?.busy, 12000);
-  await sleep(800); await p.say("Yes, with a joke at the end.");
+  await p.evaluate(() => document.getElementById("newChatBtn")?.click());
+  await sleep(2500); await offer();
+  await p.say("Yes, with a joke at the end.");
   await until("the joke", async () => (await p.live())?.playing, 12000);
   await until("the count after a yes", async () => (await p.beat())?.count >= 0, 20000);
   ok("a yes to BeeZilla's own offer, with a wish in it, gets both");
+  // In words no rule knows BeeZilla's own AI understands it, and its sentence starts the count.
+  await p.evaluate(() => document.getElementById("newChatBtn")?.click());
+  await sleep(2500); await p.say("Box breathing for two people please.");
+  await until("the count BeeZilla announced", async () => (await p.beat())?.count >= 0, 20000);
+  assert.match(answers().at(-1).messages.map((m) => m.content).join("\n"), /They mention a breathing exercise/);
+  ok("asked in words no rule knows, BeeZilla's own answer starts it");
   assert.deepEqual(p.errors, []);
   await p.context().close();
 }

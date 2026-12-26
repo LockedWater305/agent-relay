@@ -26,7 +26,9 @@
   // Said between two breaths, so in every way there is: "no, stop", "I'd like to stop for now", "three, four, stop".
   // No list of whole sentences, then: the word that matters, with nothing around it that changes what it means.
   function words(text) {
-    return String(text || "").toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+    // (Typed without its apostrophe, "dont stop" is not a stop either.)
+    return String(text || "").toLowerCase().replace(/[’‘`´]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\b(ca|do|wo|is|does|did|was|could|should|would|have|has|are)nt\b/g, "$1n't")
+      .replace(/\bi(m|ve)\b/g, "i'$1").replace(/\b(what|that)s\b/g, "$1's").split(/\s+/).filter(Boolean);
   }
   function among(list) { var has = new Set(list.split(" ")); return function (w) { return has.has(w); }; }
   /** Words that change nothing about an order. */
@@ -48,7 +50,8 @@
     "(?:room|everything|everything's|head|head's) (?:is )?spinning|heart (?:is |was |keeps )?(?:racing|pounding|hurts?|beating (?:so |too |really |very )?(?:fast\\w*|hard\\w*))|palpitations|nause\\w+|throw(?:ing)? up|vomit\\w*|emergency|ambulance|call (?:911|for help|a doctor)|" +
     "my (?:body|heart|head) (?:\\w+ ){0,2}not right|(?:i'm|i am|to be|gonna be|been|got|getting) (?:\\w+ )?(?:sick(?! of\\b| and tired\\b)|ill|unwell|scared|afraid|frightened|terrified|in pain|shaky|weak|not (?:ok|okay|well|alright|good))|feel(?:s|ing)? (?:\\w+ ){0,2}(?:sick|ill|unwell|weird|strange|funny|off|bad|awful|terrible|horrible|worse|wrong|weak|shaky|scared)|" +
     "(?:feel|feeling) (?:\\w+ )?rough|(?:can't|cannot) feel my|face (?:\\w+ ){0,2}droop\\w*|arm (?:\\w+ ){0,3}(?:aches?|numb|heavy|weak)|jaw (?:\\w+ ){0,2}(?:hurts?|aches?|numb|tight)|" +
-    "(?:don't|doesn't|not|isn't|never) (?:\\w+ )?(?:feel|feeling) (?:\\w+ ){0,2}(?:(?:well|right|normal|myself)(?! (?:rested|prepared|enough)\\b)|(?:ok|okay|good|great)(?! (?:about|enough|with|to|on)\\b))|i (?:can't|cannot) (?:do (?:this|it)|go on|continue|take (?:this|it)|keep going))\\b");
+    "(?:don't|doesn't|not|isn't|never) (?:\\w+ )?(?:feel|feeling) (?:\\w+ ){0,2}(?:(?:well|right|normal|myself)(?! (?:rested|prepared|enough)\\b)|(?:ok|okay|good|great)(?! (?:about|enough|with|to|on)\\b))|i (?:can't|cannot) (?:do (?:this|it)|go on|continue|take (?:this|it)|keep going)|" +
+    "want to die|(?:don't|do not) want to (?:live|be here|be alive|wake up)|(?:kill|hurt|harm|cut)(?:ing)? myself|suicid\\w*|end (?:my life|it all))\\b");
   var HURTS = /\b(?:hurts?|hurting|pains?|ow+|ouch|chest(?! of\b)|sick(?! of\b| and tired\b)|scared|asthma)\b/;
   var HELP = /^(?:(?:please|somebody|someone|oh|god|beezilla) )*help(?: me)?(?: please| me)*$|\bi need help\b|\bget (?:me )?help\b/;
 

@@ -23,8 +23,9 @@ press of anything:
 `scripts/probe-box-breathing.mjs` runs exactly this against the built server in a real browser, records what
 the page plays, and measures the recording. `scripts/test-on-the-beat.ts` holds the rules.
 
-Measured on 2026-12-26, five rounds and on, on GitHub's computers: 82 counts, the worst 1.0 ms from its second, no
-drift, 0.9 s from the end of the sentence to the first sound.
+Measured on 2026-12-26, five rounds and on, on GitHub's computers, with made-up words whose moment is known exactly: 82
+counts, the worst a millisecond or less from its second in every run, no drift, about a second from the end of the sentence
+to the first sound. (Real words add what nobody can know to the millisecond: when they are heard. See below.)
 
 **BeeZilla's real voice** (`gpt-audio-mini`, "alloy"), asked on beezilla.net the same day: 17 of 17 phrases came out as
 separate words that can be cut, seven and eight counts too, each whole phrase within about two seconds. Laid out as
@@ -59,7 +60,8 @@ clock says when. Every spoken turn is told so (`NEVER_COUNT_YOURSELF`): it offer
 sounds late. The rule is Marcus's (1981): 0.65 of the way from the first sound to the vowel, plus a quarter
 of the rest. On the nine digits that Morton, Marcus and Frankish had people line up by ear
 ([1976, figure 1](https://johnmorton.co.uk/wp-content/uploads/2014/11/1976-p-centres.pdf)) it is right to about
-10 ms, where the start of the sound and the start of the vowel miss by up to 80. People notice about 25 ms at
+10 ms, where the start of the sound and the start of the vowel miss by up to 80. Where a vowel starts is found in two ways;
+when they put the word more than 25 ms apart, the voice is asked to say it again (one word in some hundreds, `clear`). People notice about 25 ms at
 one beat a second ([Friberg and Sundberg, 1995](https://www.diva-portal.org/smash/get/diva2%3A1246561/FULLTEXT01.pdf)).
 
 **The sound card owns the time.** Each word gets its exact moment, `start + n beats`, never "a second after the
@@ -89,7 +91,14 @@ of at once instead of waiting for a pause, so "stop" is heard in the middle of i
 - **Together with something else:** "tell me what it does, then guide me through it" is answered first, by the AI, and
   the count starts the moment that answer ends (`beatAfter`).
 
-"What is box breathing?", "write a box breathing script" and "I'll do some box breathing later" are ordinary turns.
+An order has its verb right before the name ("guide me through", "can you do", "let's try"), or it is the name and everyday
+words (`ordered`). "Rename this board to box breathing please" is a job, and "invoice 478" is an invoice. No list knows every way
+to ask, so when it is named in any other words, the AI that answers decides, spoken or written: for an order it says "Let's do
+box breathing together." and that sentence starts it (`BEAT_MAYBE`, `beatPromised`). Better a second later than a count over
+somebody's work.
+
+"What is box breathing?", "write a box breathing script", "I'll do some box breathing later", "why do kids count to ten?" and
+"count to ten in French" are ordinary turns.
 
 ## Who is not counted for
 
@@ -97,15 +106,19 @@ Holding the breath is not for everybody, so this comes before everything else a 
 
 - Somebody dizzy or faint, with pain in the chest or without air is answered, never counted for (`UNWELL` in `onBeat.ts`),
   and the same words end a count that is on (`UNWELL` in `on-the-beat.js`).
+- Somebody who may not want to go on living ("I don't want to live", "I can't go on") gets a warm answer and a person to call
+  (988 in Canada and the United States), and nothing else (`DESPAIR`).
 - Somebody frightened gets a kind word first (`SCARED`), and then it starts.
-- No list holds every way of being unwell, and none tells "my lips are blue" from "my coffee is cold". So a request made of
-  nothing but everyday words starts at once ("I'm so stressed, box breathing please"), and with any other word in it, now or
-  in their last two messages, one short question goes to the small AI first (`beatCare.ts`: is it fine for them to hold
-  their breath?). The count starts on its FINE, about half a second later.
+- No list holds every way of being unwell, and none tells "my lips are blue" from "my coffee is cold". So it starts at once only
+  when all they say about themselves is one of the plain things ("I'm so stressed", "I can't sleep", "I had a long day":
+  `PLAIN_REMARK`). With anything else in it, now or in their last two messages, one short question goes to the small AI first
+  (`beatCare.ts`: is it fine for them to hold their breath?), also when they say yes to an offer. From "I'm dizzy" or "I'm
+  pregnant" on, everything they have said since goes along with it. The count starts on its FINE, about half a second later.
 - While it counts, everything they say is asked about, and BETTERNOT ends the count.
 - When the small AI takes more than a second, the AI that answers is asked as well. Without any answer nothing starts (somebody
-  frightened is the exception) and BeeZilla offers it instead; a yes to that starts it. A count that is on ends at a strange
-  remark, not at a question. In Lockdown nobody else is asked, so it is the same there.
+  frightened is the exception) and BeeZilla offers it instead; a yes to that starts it, but never for somebody who has said
+  what everybody knows to speak against it ("I'm dizzy", "I have asthma", "I'm driving", "my lips are blue": `speaksAgainst`). A count that is
+  on ends at a strange remark, not at a question. In Lockdown nobody else is asked, so it is the same there.
 - The AI that answers in the middle of a count can end it as well, with its words "Let's stop here." (`beatEnds`).
 - Where minutes matter (pain in the chest, no air, a drooping face, an overdose) every note to the AI has it say first to call
   the emergency number (`EMERGENCY`). Tried with the voice model on 26 December 2026: it does.
