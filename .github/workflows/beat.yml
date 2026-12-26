@@ -1,0 +1,77 @@
+# Throwaway: Live voice and counting on the beat, checked on GitHub's computers. Real Chrome, the built server, and spoken takes from two free voices.
+name: beat
+on:
+  push:
+    branches: [beezilla/beat-check]
+permissions:
+  contents: read
+concurrency:
+  group: beat-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  beat:
+    name: beat ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["voice", "spoken", "room", "0", "1", "2", "3", "4", "5", "types", "lint"]
+    env:
+      NODE_ENV: development
+      CI: "true"
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: LockedWater305/agent-relay
+          ref: beezilla/live-voice-on-the-beat
+      - uses: actions/setup-node@v7
+        with: { node-version: "22", cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - if: matrix.part == 'types'
+        run: npm run typecheck
+      - if: matrix.part == 'lint'
+        run: npm run lint -- --quiet
+      - name: Build
+        if: matrix.part != 'types' && matrix.part != 'lint' && matrix.part != 'room'
+        env: { NODE_ENV: production }
+        run: npm run build > /tmp/build.log 2>&1 || (tail -40 /tmp/build.log; exit 1)
+      - name: The counting, measured
+        if: matrix.part == 'voice'
+        run: |
+          npx tsx scripts/test-on-the-beat.ts && node scripts/test-live-voice.mjs
+          bad=0
+          node scripts/probe-live-voice.mjs || bad=1
+          node scripts/probe-box-breathing.mjs --rounds 5 --save /tmp/beat || bad=1
+          exit $bad
+      - name: The same with spoken words from three voices, and an independent ear
+        if: matrix.part == 'spoken'
+        run: |
+          pip install -q piper-tts faster-whisper numpy
+          git fetch -q --depth 1 origin beezilla/beat-check && git show FETCH_HEAD:beat/takes.py > /tmp/takes.py && git show FETCH_HEAD:beat/hear.py > /tmp/hear.py
+          (cd /tmp && python takes.py /tmp/takes)
+          mkdir -p /tmp/takes/beezilla && git archive FETCH_HEAD beat/beezilla | tar -x -C /tmp && cp /tmp/beat/beezilla/*.wav /tmp/takes/beezilla/ && rm -rf /tmp/beat/beezilla
+          bad=0
+          for v in /tmp/takes/*; do n=$(basename $v); echo "== $n"; node scripts/probe-box-breathing.mjs --rounds 4 --takes $v --save /tmp/beat/$n || bad=1; python /tmp/hear.py /tmp/beat/$n/box-breathing.wav 4 $v || bad=1; cp -r $v /tmp/beat/$n/takes; done
+          exit $bad
+      - name: Speech in a room
+        if: matrix.part == 'room'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng > /dev/null
+          BZ_CHROMIUM=/usr/bin/google-chrome node scripts/probe-live-room.mjs
+      - uses: actions/upload-artifact@v7
+        if: always() && (matrix.part == 'voice' || matrix.part == 'spoken')
+        with: { name: "beat-${{ matrix.part }}", path: /tmp/beat, if-no-files-found: ignore }
+      - name: Every sixth test
+        if: contains(fromJSON('["0","1","2","3","4","5"]'), matrix.part)
+        run: |
+          cat > /tmp/part.mjs <<'JS'
+          import { spawnSync } from "node:child_process"; import { readFileSync } from "node:fs";
+          const all = JSON.parse(readFileSync("package.json", "utf8")).scripts["test:ci"].split(" && ").map((c) => c.trim());
+          const mine = all.filter((_, i) => i % 6 === Number(process.env.PART)); let bad = 0;
+          for (const c of mine) { const t = Date.now(), r = spawnSync("sh", ["-c", c], { encoding: "utf8", timeout: 400000, env: { ...process.env, PATH: process.cwd() + "/node_modules/.bin:" + process.env.PATH } });
+            if (r.status !== 0) { bad++; console.log(`FAILED ${r.status} ${Math.round((Date.now() - t) / 1000)}s: ${c}\n${((r.stdout || "") + (r.stderr || "")).trim().split("\n").slice(-25).join("\n")}`); } }
+          console.log(`${mine.length - bad} of ${mine.length} passed (part ${process.env.PART} of ${all.length} in all)`); process.exit(bad ? 1 : 0);
+          JS
+          node /tmp/part.mjs
